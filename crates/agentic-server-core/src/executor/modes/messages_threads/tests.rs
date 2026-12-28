@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage::messages::MAX_CHECKPOINT_BYTES;
 use crate::types::messages::thread::MESSAGE_THREADS_BETA;
 use serde_json::json;
 

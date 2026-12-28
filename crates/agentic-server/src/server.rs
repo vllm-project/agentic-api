@@ -107,6 +107,7 @@ async fn serve_gateway(
     let shutdown_on_error = shutdown_token.clone();
     let cleanup_service = state.exec_ctx.file_handler.service().cloned();
     let background_jobs = state.exec_ctx.background_jobs().clone();
+    let agent_sessions = state.exec_ctx.agent_sessions.clone();
     let router = build_router_with_auth(state, &server_config, authenticator);
     let listener = TcpListener::bind(&addr).await?;
     let addr = listener.local_addr()?;
@@ -139,10 +140,12 @@ async fn serve_gateway(
     )
     .with_graceful_shutdown({
         let background_jobs = background_jobs.clone();
+        let agent_sessions = agent_sessions.clone();
         async move {
             shutdown_token.cancelled().await;
             // Stop admitting and stop running jobs while connections drain.
             background_jobs.begin_shutdown();
+            agent_sessions.begin_shutdown();
         }
     })
     .into_future();
@@ -177,6 +180,7 @@ async fn serve_gateway(
     messages_threads.shutdown().await;
     // Each stopped job records its row `failed` within the drain timeout.
     background_jobs.shutdown().await;
+    agent_sessions.shutdown().await;
     result?;
     Ok(())
 }

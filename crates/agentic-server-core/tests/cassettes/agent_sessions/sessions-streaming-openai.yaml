@@ -1,0 +1,2128 @@
+turns:
+- scenario: stream
+  filename: t1
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_ef1ce0e4880744d99baafecf85e16a662433dc7bb5d64b298c","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933553,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_a943d7b2dacd4e3d4e8b2ce25befd6629d4fc49608ff185bd1","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"queued","created_at":1797933553,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1eebf36f0a07e688218e97f89b85158d2f64fbc21064ffcca4","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":null,"item":{"type":"message","id":"msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_8b765cc6e1d7ebadc6645de09675f297261ae5480f5717cfa2","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933553,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_93e1d6ecee964f29536f07702494efecb954f2aefa642e228e","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"in_progress","created_at":1797933553,"started_at":1797933556,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_d6a33162054f7e0c5054cbd884b8ae19b8ebb6aa0e8885e14c","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":0,"item":{"type":"message","id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_6649e40b6668f12fadf42418bd14bed37712dbe2aa21e5c294","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c3d63d09be9d742df5f51175efb815a976434ad8f58711e467","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"delta":"OK"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_78dc3f1912dae39f3d9bb9e2adb655e71a94a1ca1f59d12c40","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"text":"OK"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_8f46441ae7e63d5daf650db9d048a539fad07c65f7cabb549e","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","item_id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_d32c6f4123d6d03ca5bd534936f81f23d0df38d1ef67226915","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","output_index":0,"item":{"type":"message","id":"msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_499b2fd0088c6bb9f5d9666c5c734552f7680c4438ea360a1a","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","turn_id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","turn":{"prompt_cache_options":null,"id":"turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6","object":"agent.session.turn","session_id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","agent_id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","subagent_id":null,"status":"completed","created_at":1797933553,"started_at":1797933556,"completed_at":1797933557,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_58ccec2d63d2cf4c4045dce3e6b2fca7215b566283d1c73648","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22","object":"agent.session","created_at":1797933553,"last_active_at":1797933557,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: stream
+  filename: t2
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: retrieve
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 0
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session
+      created_at: 1797933553
+      last_active_at: 1797933557
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 7634
+        input_tokens_details:
+          cached_tokens: 7631
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 7639
+      review: none
+- scenario: stream
+  filename: t3
+  request:
+    method: GET
+    path: /v1/agents/sessions
+    query_params:
+      limit: '1'
+      metadata[suite]: agentic-api-sessions-parity
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: list
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - spend_control:
+          limit: null
+          consumed: null
+        metadata:
+          suite: agentic-api-sessions-parity
+        id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        object: agent.session
+        created_at: 1797933553
+        last_active_at: 1797933557
+        expires_after: null
+        status: idle
+        required_actions: []
+        error: null
+        agent:
+          id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+          name: null
+          model: gpt-6-astra
+          reasoning:
+            effort: medium
+            summary: null
+          text:
+            format:
+              type: text
+            verbosity: medium
+          service_tier: auto
+          instructions: Answer briefly.
+          tools: []
+          multi_agent:
+            enabled: false
+            max_concurrent_subagents: null
+          compaction:
+            async: false
+          experimental:
+            time_awareness: false
+        environment:
+          type: none
+        vault_ids: []
+        usage:
+          input_tokens: 7634
+          input_tokens_details:
+            cached_tokens: 7631
+          output_tokens: 5
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7639
+        review: none
+      first_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      last_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      has_more: false
+- scenario: stream
+  filename: t4
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        object: agent.session.turn
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        subagent_id: null
+        status: completed
+        created_at: 1797933553
+        started_at: 1797933556
+        completed_at: 1797933557
+        error: null
+        usage:
+          input_tokens: 7634
+          input_tokens_details:
+            cached_tokens: 7631
+          output_tokens: 5
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7639
+      first_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+      last_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+      has_more: false
+- scenario: stream
+  filename: t5
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      first_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+      last_id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+      has_more: false
+- scenario: stream
+  filename: t6
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns/turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: retrieve-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+      object: agent.session.turn
+      session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+      subagent_id: null
+      status: completed
+      created_at: 1797933553
+      started_at: 1797933556
+      completed_at: 1797933557
+      error: null
+      usage:
+        input_tokens: 7634
+        input_tokens_details:
+          cached_tokens: 7631
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 7639
+- scenario: stream
+  filename: t7
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns/turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      first_id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+      last_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+      has_more: false
+- scenario: stream
+  filename: t8
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      metadata:
+        updated: 'yes'
+      agent:
+        reasoning:
+          effort: low
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 0
+      metadata:
+        updated: 'yes'
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session
+      created_at: 1797933553
+      last_active_at: 1797933557
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 7634
+        input_tokens_details:
+          cached_tokens: 7631
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 7639
+      review: none
+- scenario: stream
+  filename: t9
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: retrieve-updated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 0
+      metadata:
+        updated: 'yes'
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session
+      created_at: 1797933553
+      last_active_at: 1797933557
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 7634
+        input_tokens_details:
+          cached_tokens: 7631
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 7639
+      review: none
+- scenario: stream
+  filename: t10
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: What word did I ask you to remember?
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: stream
+  filename: t11
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: followup-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: user
+        content:
+        - type: input_text
+          text: Remember the word violet. Reply with OK.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_07bdc6129c76516e016b2a49f5482087d2bfed9a17f1df5301
+        turn_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        role: assistant
+        content:
+        - type: output_text
+          text: OK
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_03da3391fa682a602c1398176b2ec02682f1bcde71834011cc
+        turn_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
+        role: user
+        content:
+        - type: input_text
+          text: What word did I ask you to remember?
+        status: completed
+        phase: null
+      - type: message
+        id: msg_07bdc6129c76516e016b2a49ff770087d29f5f1712084def1a
+        turn_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
+        role: assistant
+        content:
+        - type: output_text
+          text: violet
+        status: completed
+        phase: final_answer
+      first_id: msg_3e4955d49b1473afa6723b246685ca198e1f38399eccdeebaa
+      last_id: msg_07bdc6129c76516e016b2a49ff770087d29f5f1712084def1a
+      has_more: false
+- scenario: stream
+  filename: t12
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: followup-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
+        object: agent.session.turn
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        subagent_id: null
+        status: completed
+        created_at: 1797933565
+        started_at: 1797933566
+        completed_at: 1797933567
+        error: null
+        usage:
+          input_tokens: 7654
+          input_tokens_details:
+            cached_tokens: 7651
+          output_tokens: 6
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7660
+      - prompt_cache_options: null
+        id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+        object: agent.session.turn
+        session_id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+        agent_id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        subagent_id: null
+        status: completed
+        created_at: 1797933553
+        started_at: 1797933556
+        completed_at: 1797933557
+        error: null
+        usage:
+          input_tokens: 7634
+          input_tokens_details:
+            cached_tokens: 7631
+          output_tokens: 5
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7639
+      first_id: turn_03162d44a5241990806b2a49fd8dac81a283b74a015895f8e0
+      last_id: turn_03162d44a5241990806b2a49f1f2e881a284aef31fdfc6c5c6
+      has_more: false
+- scenario: stream
+  filename: t13
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      metadata: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: clear-metadata
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 1
+      metadata: {}
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session
+      created_at: 1797933553
+      last_active_at: 1797933567
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 15288
+        input_tokens_details:
+          cached_tokens: 15282
+        output_tokens: 11
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 15299
+      review: none
+- scenario: stream
+  filename: t14
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      agent:
+        tools:
+        - type: function
+          name: get_weather
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: update-tools-missing-description
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''agent.tools[0].description''.'
+        param: agent.tools[0].description
+- scenario: stream
+  filename: t15
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      agent:
+        tools:
+        - type: function
+          name: get_weather
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+          description: Get the weather.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: update-tools
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 1
+      metadata: {}
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session
+      created_at: 1797933553
+      last_active_at: 1797933567
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_7fadef330f9f451faa6f90c636caef30cdffe6cfba084c248c
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: low
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get the weather.
+          parameters:
+            type: object
+            properties: {}
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 15288
+        input_tokens_details:
+          cached_tokens: 15282
+        output_tokens: 11
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 15299
+      review: none
+- scenario: stream
+  filename: t16
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      unexpected: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: unknown-update-field
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''unexpected''.'
+        param: unexpected
+- scenario: stream
+  filename: t17
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body:
+      agent:
+        instructions: changed
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: immutable-instructions
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''agent.instructions''.'
+        param: agent.instructions
+- scenario: stream
+  filename: t18
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.cancel
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: cancel-idle
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: stream
+  filename: t19
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session.deleted
+      deleted: true
+- scenario: stream
+  filename: t20
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: retrieve-deleted
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent session found: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22'
+        param: null
+- scenario: stream
+  filename: t21
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete-again
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_03162d44a5241990806b2a49f1f2d881a2b091134bc3eb8e22
+      object: agent.session.deleted
+      deleted: true
+- scenario: disconnect
+  filename: t22
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Write the numbers 1 through 40, one per line.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: create-disconnect
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_e427496e1e384315bf31f3244d967e558719914287894d7dab","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","object":"agent.session","created_at":1797933580,"last_active_at":1797933580,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_536fb55c6b33878a4ae83a82436fcf24f3eaa303ac257d3574","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","turn":{"prompt_cache_options":null,"id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","object":"agent.session.turn","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","agent_id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","subagent_id":null,"status":"queued","created_at":1797933580,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_c7b322ef4cd64ec97c5e0e224a1e85f6ddd65063c935bc6df6","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","output_index":null,"item":{"type":"message","id":"msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","role":"user","content":[{"type":"input_text","text":"Write
+      the numbers 1 through 40, one per line."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_482d734117f26fdf25de1b9884fd1d3c1ebed0c3bbb4d13e0f","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","object":"agent.session","created_at":1797933580,"last_active_at":1797933580,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_9607cc8263bd6e328e09c24cfe3ffe646bcaa25d0c1ae03d43","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","turn_id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","turn":{"prompt_cache_options":null,"id":"turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7","object":"agent.session.turn","session_id":"sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268","agent_id":"agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf","subagent_id":null,"status":"in_progress","created_at":1797933580,"started_at":1797933582,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    client_closed: true
+- scenario: disconnect
+  filename: t23
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: completed-after-disconnect
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 1
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+      object: agent.session
+      created_at: 1797933580
+      last_active_at: 1797933584
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Answer briefly.
+        tools: []
+        multi_agent:
+          enabled: false
+          max_concurrent_subagents: null
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 7638
+        input_tokens_details:
+          cached_tokens: 7618
+        output_tokens: 83
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 7721
+      review: none
+- scenario: disconnect
+  filename: t24
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: items-after-disconnect
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d
+        turn_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+        role: user
+        content:
+        - type: input_text
+          text: Write the numbers 1 through 40, one per line.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_000e6384149f294e016b2a4a0fcd5887d28281e4ee3b156a55
+        turn_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+        role: assistant
+        content:
+        - type: output_text
+          text: '1
+
+            2
+
+            3
+
+            4
+
+            5
+
+            6
+
+            7
+
+            8
+
+            9
+
+            10
+
+            11
+
+            12
+
+            13
+
+            14
+
+            15
+
+            16
+
+            17
+
+            18
+
+            19
+
+            20
+
+            21
+
+            22
+
+            23
+
+            24
+
+            25
+
+            26
+
+            27
+
+            28
+
+            29
+
+            30
+
+            31
+
+            32
+
+            33
+
+            34
+
+            35
+
+            36
+
+            37
+
+            38
+
+            39
+
+            40'
+        status: completed
+        phase: final_answer
+      first_id: msg_5f647562765525465e9de16a08329266c1b06dbd26929bd90d
+      last_id: msg_000e6384149f294e016b2a4a0fcd5887d28281e4ee3b156a55
+      has_more: false
+- scenario: disconnect
+  filename: t25
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268/turns
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: turns-after-disconnect
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+        object: agent.session.turn
+        session_id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+        agent_id: agent_a18cfc8840284961a334959136aaec3be898f8a27d374b3faf
+        subagent_id: null
+        status: completed
+        created_at: 1797933580
+        started_at: 1797933582
+        completed_at: 1797933584
+        error: null
+        usage:
+          input_tokens: 7638
+          input_tokens_details:
+            cached_tokens: 7618
+          output_tokens: 83
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 7721
+      first_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+      last_id: turn_0f42a766280eb36c806b2a4a0ce268819f8306d93a6b3879b7
+      has_more: false
+- scenario: disconnect
+  filename: t26
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0f42a766280eb36c806b2a4a0ce250819fbab3e08570d70268
+      object: agent.session.deleted
+      deleted: true
+- scenario: stream-options
+  filename: t27
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: padding-None
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_d45bc131296948bd9a2cb76016f0c3278f1d47c43b524f568e","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933591,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"0KtQyhFVGifdsSe"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_fed3a729467f697e9d23f5e3cea408e24d8c48f72573a5b5b9","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"queued","created_at":1797933591,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"DK7xikqeD5Zlx2q"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_63d5a8a2ece72fb6d1fe42bf63b801b67e44c9ba0a0687ba84","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":null,"item":{"type":"message","id":"msg_f5370ae96ba37d9dae54895eb6ae5993bf2af82bb30f5c0f43","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"swAU"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_3c810eabd3a0b621f09d5f7899c3dd7f10f0864313f8cc92fe","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933591,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"X6hvvKRYQKg"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_59b497bf0aa1322257ae4f6d5fd7cf7f88f99e28b67dd1b07a","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"in_progress","created_at":1797933591,"started_at":1797933593,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_80f290adfd16b11f65ef75f0f7588b41d7fdbf7390049666de","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":0,"item":{"type":"message","id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"gc3KDwCMVRx39"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_081a0b36a10166425cedeeeac61944794aa67dab6bbac6df33","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"Bi"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_08067e2ad4b30d5f002df6cbf5b3fc0b042f1e691f33feedd3","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"delta":"OK","obfuscation":"1qb4TWzJ0rSjlJ"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_662d0a0c36ff09ec370b5ee648e58c8ad5764a3352964415a9","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_8420babb0dc36535f062e7795b4f7155a067887a8797b44e53","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","item_id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"c"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_4cde03d4db7f2eaabfbc8f3a0b4d01c1aa3e7891fcc9d31b3a","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","output_index":0,"item":{"type":"message","id":"msg_0dbdbb60b899adc3016b2a4a1ae75087d2b8903cd7843cfa8e","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"mOSeVQ8bDKMpsT"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_08c05e3adbf6d927d8b1fc4081df232d7638dcb6eb71fd2974","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","turn_id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","turn":{"prompt_cache_options":null,"id":"turn_055a42435d5d5213806b2a4a176de4819ca96df7e20d289d59","object":"agent.session.turn","session_id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","agent_id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","subagent_id":null,"status":"completed","created_at":1797933591,"started_at":1797933593,"completed_at":1797933595,"error":null,"usage":null},"usage":null,"obfuscation":"8"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_ffcb9337289afdad4bae849713634c4289b5458c87bfb8529d","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225","object":"agent.session","created_at":1797933591,"last_active_at":1797933595,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_ae511a1eaf8e44ae98f1b153922baf3163e1f5c4e543496980","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"ZXf4WXaFMVg7"}
+
+      '
+    - '
+
+      '
+- scenario: stream-options
+  filename: t28
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_055a42435d5d5213806b2a4a176dd0819c8fd79d5334593225
+      object: agent.session.deleted
+      deleted: true
+- scenario: stream-options
+  filename: t29
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: padding-True
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_2890b07142534686a28c4a2f03c2ea0df05375b622604be4b1","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933598,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"},"obfuscation":"Cl1qKgcvkMHpSgW"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_6c0a5d20271e885f962bffdf267e8d5673726becb3e62d72cd","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"queued","created_at":1797933598,"started_at":null,"completed_at":null,"error":null,"usage":null},"obfuscation":"uP57dVdFvUCBoxu"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_2e9cdd1b65c85e3696fb042e6d6e81f699a68c47e293861b25","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":null,"item":{"type":"message","id":"msg_0be2ff7139127d7962d9bec238d76e51fa0223d10b4c6ed954","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null},"obfuscation":"LwUI"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_3b5660386eec0375392473b93f108d9d776026cd3e22419e5a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933598,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"V4UzYm6Wmm8"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_2a9b81c6cd0c9d47e92e3e98cab927a1046074de457e5d5b2c","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"in_progress","created_at":1797933598,"started_at":1797933599,"completed_at":null,"error":null,"usage":null},"obfuscation":""}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_27b780f64817baf65025df42a4730e9c8ace47daf3199abdd2","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":0,"item":{"type":"message","id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"},"obfuscation":"yYBCkFikcqw79"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_e551e93b23d8d37474c157570bb46854be7cbf50fcb6601001","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"part":{"type":"output_text","text":""},"obfuscation":"6Z"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ed6648858511e2d5a1d23998826dc54d44e238eb3dbd1523c5","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"delta":"OK","obfuscation":"Qgu2CF207G7Gcn"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_272592d69e75ddb225c853c695be6807b61b8ad58fe9535097","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"text":"OK","obfuscation":""}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_6b8cd963add8527c36fd4dceaedff5f437b2ad3eae3c39eed2","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","item_id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"},"obfuscation":"I"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_78e62a221f872cc9d2511e3de5840ab9018de9159d837118fa","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","output_index":0,"item":{"type":"message","id":"msg_00e1867c6c4687ff016b2a4a21381087d29d9cf730962e8e35","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"},"obfuscation":"aocPLZpnEpknmd"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_526022050d1f0a5cc8ecb2336857f90b92857f366f7938362d","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","turn_id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","turn":{"prompt_cache_options":null,"id":"turn_01a665964c46a400806b2a4a1e99cc81a2b9291bb92ab58517","object":"agent.session.turn","session_id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","agent_id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","subagent_id":null,"status":"completed","created_at":1797933598,"started_at":1797933599,"completed_at":1797933601,"error":null,"usage":null},"usage":null,"obfuscation":"c"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_bca0dba63ae5069090a980a6794667f179f7bc112329431272","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b","object":"agent.session","created_at":1797933598,"last_active_at":1797933601,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_1bc8a3be70a84c6b865ec1925fa2e9902e2f34010dde4e72a3","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null},"obfuscation":"4frCHrwbgEMU"}
+
+      '
+    - '
+
+      '
+- scenario: stream-options
+  filename: t30
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a665964c46a400806b2a4a1e99c481a2a35f7141d866b91b
+      object: agent.session.deleted
+      deleted: true
+- scenario: stream-options
+  filename: t31
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+      environment:
+        type: none
+      input: Remember the word violet. Reply with OK.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: padding-False
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_4343bbdf8fe945ceb84da35241f0f9f8babedb9cc0a94faab9","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933603,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_89b8f647899726d1ce9be94bc3148d7422bdd6ecc520ffa328","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"queued","created_at":1797933603,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_a7839a9b96df6f829c11718a1bb20709c63896a99e49ec0fe5","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":null,"item":{"type":"message","id":"msg_a0de165bcf88613073ef8ce8141234155fa98436dd24102442","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"user","content":[{"type":"input_text","text":"Remember
+      the word violet. Reply with OK."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_629ed9d9c5e3a80d8353498a8cc10ed3cbea35d08e5e3f103a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933603,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_e64fa1e035aae8a54e972db58d8ab6907efdf3f6046d598dbc","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"in_progress","created_at":1797933603,"started_at":1797933605,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_01c495f9f52e0ddecc57434253daafe6415e4d2d8a62cc2137","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":0,"item":{"type":"message","id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_92d4a1a2268d98029d21a124e9d65bbc619d277f523d4b4983","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_0b8e43ca0a8af6800ddb6754ba0e8553d617794a9cfa4b452d","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"delta":"OK"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_e8bd34703a9d5c488ced6fc9d7b8e7becc77f69b1c52a01fb5","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"text":"OK"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_664e714d583374f25e785719191f306cad3509046fc3ab830a","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","item_id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","output_index":0,"content_index":0,"part":{"type":"output_text","text":"OK"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_8427e04ff3bd73465b2dfd589351833b121d87eb1b644c0972","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","output_index":0,"item":{"type":"message","id":"msg_0eaa16edb0bf92d6016b2a4a26b44087d2ae3d5cc212998d61","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_72ad9286d36088542bc83c3aca483c087ab7700d60d3064915","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","turn_id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","turn":{"prompt_cache_options":null,"id":"turn_09ac9ab67742bbca806b2a4a2386ac81a1a54e20411d4bd863","object":"agent.session.turn","session_id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","agent_id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","subagent_id":null,"status":"completed","created_at":1797933603,"started_at":1797933605,"completed_at":1797933607,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_57fb4776e038aa8499a831631bbdff101391a607694c738ada","session":{"spend_control":{"limit":null,"consumed":0},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f","object":"agent.session","created_at":1797933603,"last_active_at":1797933607,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_cb95f3f7882c464e9308d8c316f52c3510b0c57ebc304336b2","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: stream-options
+  filename: t32
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_09ac9ab67742bbca806b2a4a2386a081a196a0efef82c0712f
+      object: agent.session.deleted
+      deleted: true
+- scenario: reasoning
+  filename: t33
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Answer briefly.
+        reasoning:
+          effort: high
+          summary: detailed
+      environment:
+        type: none
+      input: Calculate (17 * 23) + (19 * 31). Check the arithmetic, then give the
+        number.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: reasoning
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_67d90fdc3e514759bbf5be77b385ad673e1243d598834e1ba5","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933610,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_41e7e4b217a4107e84790db768b902ce205952a5414ec3bb0e","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"queued","created_at":1797933610,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_9098bd047723c93b227b260440fcec7d0572da170e29fcbe1b","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":null,"item":{"type":"message","id":"msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"user","content":[{"type":"input_text","text":"Calculate
+      (17 * 23) + (19 * 31). Check the arithmetic, then give the number."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_15287e42b95e5f1dceda68b27bf96badbb71c1a52c6ed5523a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933610,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_0db9f4650a3b76d2ffb2c14b07f3fd9b4f79f7ed2efe835ec0","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"in_progress","created_at":1797933610,"started_at":1797933612,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_5ca202e729247317b0f776a835095538eeed235156106281eb","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":0,"item":{"type":"reasoning","id":"rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_97ab40ffb159d50cfb79750979c42c29421e402eb7dd0ca64a","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":0,"item":{"type":"reasoning","id":"rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_473d4da861d3b6335e00d42bdb4fb25048ab74bbaa82eea883","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":1,"item":{"type":"message","id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_116a4160dd596d9b9a8418546524e5536aba28a53192063de9","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2af67d27a29638fd7e0f7b23d505cd29153b9d84eaba3ae9f8","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"delta":"980"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_25137545f80896d6b32512f91c491210a29733e0310e93225f","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"text":"980"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_51ae9f9d545bb6953b9a2ee617d2014ef94c1f47a3ca7ef362","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","item_id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","output_index":1,"content_index":0,"part":{"type":"output_text","text":"980"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_b343fdd407d8a2e1d305e2fbdf59023a8ff894b3136f2cd7fd","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","output_index":1,"item":{"type":"message","id":"msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","role":"assistant","status":"completed","content":[{"type":"output_text","text":"980"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_e415fcea5bb0c459aa8b5d5fd5f90427cd7729bd2bc48dc1a9","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","turn_id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","turn":{"prompt_cache_options":null,"id":"turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31","object":"agent.session.turn","session_id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","agent_id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","subagent_id":null,"status":"completed","created_at":1797933610,"started_at":1797933612,"completed_at":1797933613,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_c3e16f031aba5f25777ca402e9505d710ea749580f8c43ca9b","session":{"spend_control":{"limit":null,"consumed":9},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917","object":"agent.session","created_at":1797933610,"last_active_at":1797933613,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_1f4bb82947fa4f728071010b391bc8ba67c876b30277477295","name":null,"model":"gpt-6-astra","reasoning":{"effort":"high","summary":"detailed"},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Answer
+      briefly.","tools":[],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: reasoning
+  filename: t34
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
+        role: user
+        content:
+        - type: input_text
+          text: Calculate (17 * 23) + (19 * 31). Check the arithmetic, then give the
+            number.
+        status: completed
+        phase: null
+      - type: reasoning
+        id: rs_07b10bc09fe7eb07016b2a4a2d69c487d2836c554c9955b0a1
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
+        summary: []
+        status: completed
+      - type: message
+        id: msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488
+        turn_id: turn_006158783d6707b2806b2a4a2af0d8819e87c86fa4c75fcb31
+        role: assistant
+        content:
+        - type: output_text
+          text: '980'
+        status: completed
+        phase: final_answer
+      first_id: msg_57b636dcfb9c6e2d1d96d033b145f8c10a63d920dbea36c624
+      last_id: msg_07b10bc09fe7eb07016b2a4a2dc6f487d29c4764f4a2584488
+      has_more: false
+- scenario: reasoning
+  filename: t35
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_006158783d6707b2806b2a4a2af0cc819ead00b02d9f6e2917
+      object: agent.session.deleted
+      deleted: true

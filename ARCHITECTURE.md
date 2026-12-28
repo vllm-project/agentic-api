@@ -617,6 +617,57 @@ every other route answers in the OpenAI format. Both envelopes are typed `Serial
 structs, not ad hoc JSON. Callers add their own headers, such as `WWW-Authenticate` or
 the retry hints. Executor errors keep going through `handler/common.rs`.
 
+### Managed Agents sessions
+
+`handler/http/agent_sessions` implements the conversation-only Agents Sessions transport.
+`ExecutionContext.agent_sessions` is the mode owner. It schedules independently owned
+root-turn tasks with an owned `AgentRequestContext` containing the session, turn, and
+agent identity. After conversion, `rehydrate` dispatches an internal `session_id` to
+`rehydrate_agent_history`, which loads items through the agent mode. The existing Responses,
+Conversations, and WebSocket continuation paths retain their handlers.
+`RequestContext` remains unchanged for Responses and Conversations.
+Both modes use the same request preparation, `engine::execute_prepared`, tool registry,
+and `ResponseAccumulator`. `AgentRequestContext` retains the validated `AgentsRequestPayload`
+and converts it to `RequestPayload` only when entering shared execution;
+the existing `to_upstream_request` remains the single model-facing lowering boundary.
+The shared `persist.rs` dispatches the session turn to its mode handler and `AgentStore`,
+constructed and injected like `ResponseStore` and `ConversationStore`; an inference round's response ID
+never becomes its storage address. The shared stream relay presents normalized events
+with session and turn identifiers. There is no separate session SSE parser or output assembler.
+Client tool results enter the same input lowering path.
+
+Migration `0015_agent_sessions.sql` adds typed session and turn records and durable pending
+input/idempotency records. Canonical `items` rows carry `session_id`, `turn_id`, and `agent_id`;
+an item cannot belong to both a conversation and a session. No synthetic conversation,
+resource snapshot, or serialized checkpoint is created. Rehydration queries ordered session
+items and builds the existing `ResponseCheckpoint` in memory. Turn execution metadata uses
+the existing typed `ResponseMetadata` for continuation settings and tool state. Public session
+items, including tool status and error, are stored as their typed client-facing JSON in `items.data`;
+item metadata retains only the input/output kind. Initial historical context remains available to
+inference; trailing user input becomes the first public session item. A conditional terminal
+transaction publishes pending items and completes the turn. Cancellation targets the turn
+active at admission and is retired in that terminal transaction, together with queued tool
+results addressed to the finished turn. Queued messages retain their order for the next
+turn, and request keys remain available for idempotent retries. Deletion removes queued
+input and session history while retaining the resource tombstone needed for idempotent
+deletion and the provider's deleted-resource error.
+
+Memory and history stores are future independent resources. History-store membership must
+not own the session or its items: deleting a history store leaves source sessions intact.
+Memory notes have their own identity, path, content, and optimistic revision. The
+[extension plan](docs/api/agent-sessions.md#memory-and-history-extension-plan) records the
+documented contracts and proposed additive schema for the next PR.
+
+Execution and live delivery are process-local. Task ownership is independent of HTTP
+connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
+a bounded event buffer plus the configured maximum serialized event size; lagging readers
+receive an `error` event before termination. Waiting for client tools releases the inference
+permit. Pending input admission has entry and payload bounds. Cross-process live-event
+delivery is not implemented. A renewable database owner lease fences execution writes.
+After expiry, recovery fails interrupted execution without replaying tools, while stable
+client-tool waits retain their required actions and resume the same turn on new input. See the
+[Sessions guide](docs/api/agent-sessions.md) for supported fields and tool restrictions.
+
 ### The hard boundary: no direct storage access
 
 **Nothing in `agentic-server`'s request-handling code (`handler/*`, `app.rs`,
@@ -2132,7 +2183,7 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   list-tools records and public collaboration items are removed. In particular, MCP
   list-tools remains available long enough for the registry to remember which server labels have already been listed,
   but it is never serialized to vLLM.
-- **`conversation.rs`, `response.rs`** — `ConversationStore` and `ResponseStore`: one
+- **`conversation.rs`, `response.rs`, `agent.rs`** — `ConversationStore`, `ResponseStore`, and `AgentStore`: one
   typed function per operation, taking and returning `InOutItem` and storage types rather
   than rows (`create`, `get`, `rehydrate`, `persist`, and the item CRUD).
   `ResponseStore::get` decodes `ResponseData` at the store boundary; handlers and executor callers receive the
@@ -2145,7 +2196,7 @@ Retrieval reads by response ID with no principal check, like every stored-respon
   via
   `pool.begin()` / `tx.commit()`. **These are not to be called outside `executor/` and `storage/`
   themselves.** The only sanctioned callers are `executor/modes/conversation.rs` and
-  `executor/modes/response.rs`, described above. (Integration tests and benches import
+  `executor/modes/response.rs`, and `executor/modes/agent_sessions.rs`, described above. (Integration tests and benches import
   them directly for fixtures — that's expected and fine; production code paths should
   not.)
 

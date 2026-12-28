@@ -11,6 +11,7 @@ use crate::executor::multi_agent::{
 use crate::executor::rehydrate::rehydrate;
 use crate::executor::relay::StreamRelay;
 use crate::executor::response_events::ResponseCommitState;
+use crate::executor::telemetry::stages::CompactionTrigger;
 use crate::executor::{BoxStream, RunningResponse};
 use crate::tool::{GatewayExecutorRegistration, McpDiscoveredHandler, McpHandler};
 use crate::types::client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration};
@@ -718,9 +719,15 @@ async fn accepted_output_invalidates_inflight_compaction_without_losing_history(
         )
         .unwrap();
     let context = &run.contexts[&root];
-    let plan = CompactionPlan::prepare_explicit(&root, context.generation, &context.stored.history, &context.request)
-        .unwrap()
-        .unwrap();
+    let plan = CompactionPlan::resolved_prefix(
+        &root,
+        context.generation,
+        &context.stored.history,
+        &context.request,
+        CompactionTrigger::InputItem,
+    )
+    .unwrap()
+    .unwrap();
     assert!(matches!(
         run.accept_live_outputs(batch(&run.payload.id, &["proposal"])),
         OutputDecision::Accepted
@@ -868,10 +875,15 @@ async fn control_injection_before_during_and_after_compaction_keeps_call_linkage
                 ));
             }
             let context = &run.contexts[&root];
-            let plan =
-                CompactionPlan::prepare_explicit(&root, context.generation, &context.stored.history, &context.request)
-                    .unwrap()
-                    .unwrap();
+            let plan = CompactionPlan::resolved_prefix(
+                &root,
+                context.generation,
+                &context.stored.history,
+                &context.request,
+                CompactionTrigger::InputItem,
+            )
+            .unwrap()
+            .unwrap();
             let summary = plan.execute(&exec, None);
             tokio::pin!(summary);
             tokio::select! {
@@ -961,11 +973,12 @@ async fn sibling_output_and_mail_are_preserved_during_root_compaction() {
                 let child = AgentIdentity::try_from("/root/worker".to_owned()).unwrap();
                 let child_turn = register_race_call(&mut run, &child);
                 let context = &run.contexts[&root];
-                let plan = CompactionPlan::prepare_explicit(
+                let plan = CompactionPlan::resolved_prefix(
                     &root,
                     context.generation,
                     &context.stored.history,
                     &context.request,
+                    CompactionTrigger::InputItem,
                 )
                 .unwrap()
                 .unwrap();

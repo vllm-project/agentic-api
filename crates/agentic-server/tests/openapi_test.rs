@@ -177,6 +177,60 @@ async fn openapi_json_returns_valid_spec() {
     );
 }
 
+const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
+    ("get", "/v1/agents/sessions"),
+    ("post", "/v1/agents/sessions"),
+    ("get", "/v1/agents/sessions/{id}"),
+    ("post", "/v1/agents/sessions/{id}"),
+    ("delete", "/v1/agents/sessions/{id}"),
+    ("get", "/v1/agents/sessions/{id}/events"),
+    ("post", "/v1/agents/sessions/{id}/events"),
+    ("get", "/v1/agents/sessions/{id}/turns"),
+    ("get", "/v1/agents/sessions/{id}/turns/{turn_id}"),
+    ("get", "/v1/agents/sessions/{id}/items"),
+    ("get", "/v1/agents/sessions/{id}/turns/{turn_id}/items"),
+    ("get", "/v1/files"),
+    ("post", "/v1/files"),
+    ("get", "/v1/files/{file_id}"),
+    ("delete", "/v1/files/{file_id}"),
+    ("get", "/v1/files/{file_id}/content"),
+    ("get", "/v1/vector_stores"),
+    ("post", "/v1/vector_stores"),
+    ("get", "/v1/vector_stores/{store_id}"),
+    ("delete", "/v1/vector_stores/{store_id}"),
+    ("get", "/v1/vector_stores/{store_id}/files"),
+    ("post", "/v1/vector_stores/{store_id}/files"),
+    ("get", "/v1/vector_stores/{store_id}/files/{file_id}"),
+    ("delete", "/v1/vector_stores/{store_id}/files/{file_id}"),
+    ("post", "/v1/vector_stores/{store_id}/search"),
+    ("get", "/health"),
+    ("get", "/ready"),
+    ("post", "/v1/audio/transcriptions"),
+    ("post", "/v1/audio/translations"),
+    ("post", "/v1/chat/completions"),
+    ("post", "/v1/completions"),
+    ("post", "/v1/conversations"),
+    ("get", "/v1/conversations/{conversation_id}"),
+    ("post", "/v1/conversations/{conversation_id}"),
+    ("delete", "/v1/conversations/{conversation_id}"),
+    ("get", "/v1/conversations/{conversation_id}/items"),
+    ("post", "/v1/conversations/{conversation_id}/items"),
+    ("get", "/v1/conversations/{conversation_id}/items/{item_id}"),
+    ("delete", "/v1/conversations/{conversation_id}/items/{item_id}"),
+    ("post", "/v1/embeddings"),
+    ("post", "/v1/messages"),
+    ("post", "/v1/messages/count_tokens"),
+    ("get", "/v1/models"),
+    ("get", "/v1/models/{model}"),
+    ("get", "/v1/responses"),
+    ("post", "/v1/responses"),
+    ("post", "/v1/responses/compact"),
+    ("get", "/v1/responses/{response_id}"),
+    ("delete", "/v1/responses/{response_id}"),
+    ("get", "/v1/responses/{response_id}/input_items"),
+    ("post", "/v1/responses/{response_id}/cancel"),
+];
+
 #[tokio::test]
 async fn documented_operations_match_the_public_api_and_are_routable() {
     let (llm_url, _llm) = spawn_mock_llm().await;
@@ -199,56 +253,17 @@ async fn documented_operations_match_the_public_api_and_are_routable() {
             })
         })
         .collect::<BTreeSet<_>>();
-    let expected = [
-        ("get", "/v1/files"),
-        ("post", "/v1/files"),
-        ("get", "/v1/files/{file_id}"),
-        ("delete", "/v1/files/{file_id}"),
-        ("get", "/v1/files/{file_id}/content"),
-        ("get", "/v1/vector_stores"),
-        ("post", "/v1/vector_stores"),
-        ("get", "/v1/vector_stores/{store_id}"),
-        ("delete", "/v1/vector_stores/{store_id}"),
-        ("get", "/v1/vector_stores/{store_id}/files"),
-        ("post", "/v1/vector_stores/{store_id}/files"),
-        ("get", "/v1/vector_stores/{store_id}/files/{file_id}"),
-        ("delete", "/v1/vector_stores/{store_id}/files/{file_id}"),
-        ("post", "/v1/vector_stores/{store_id}/search"),
-        ("get", "/health"),
-        ("get", "/ready"),
-        ("post", "/v1/audio/transcriptions"),
-        ("post", "/v1/audio/translations"),
-        ("post", "/v1/chat/completions"),
-        ("post", "/v1/completions"),
-        ("post", "/v1/conversations"),
-        ("get", "/v1/conversations/{conversation_id}"),
-        ("post", "/v1/conversations/{conversation_id}"),
-        ("delete", "/v1/conversations/{conversation_id}"),
-        ("get", "/v1/conversations/{conversation_id}/items"),
-        ("post", "/v1/conversations/{conversation_id}/items"),
-        ("get", "/v1/conversations/{conversation_id}/items/{item_id}"),
-        ("delete", "/v1/conversations/{conversation_id}/items/{item_id}"),
-        ("post", "/v1/embeddings"),
-        ("post", "/v1/messages"),
-        ("post", "/v1/messages/count_tokens"),
-        ("get", "/v1/models"),
-        ("get", "/v1/models/{model}"),
-        ("get", "/v1/responses"),
-        ("post", "/v1/responses"),
-        ("post", "/v1/responses/compact"),
-        ("get", "/v1/responses/{response_id}"),
-        ("delete", "/v1/responses/{response_id}"),
-        ("get", "/v1/responses/{response_id}/input_items"),
-        ("post", "/v1/responses/{response_id}/cancel"),
-    ]
-    .into_iter()
-    .map(|(method, path)| (method.to_owned(), path.to_owned()))
-    .collect::<BTreeSet<_>>();
+    let expected = PUBLIC_API_OPERATIONS
+        .iter()
+        .map(|&(method, path)| (method.to_owned(), path.to_owned()))
+        .collect::<BTreeSet<_>>();
     assert_eq!(actual, expected, "update the public API inventory when routes change");
 
     let client = reqwest::Client::new();
     for path in paths.keys() {
         let request_path = path
+            .replace("{id}", "sess_example")
+            .replace("{turn_id}", "turn_example")
             .replace("{conversation_id}", "example-conversation")
             .replace("{item_id}", "example-item")
             .replace("{response_id}", "example-response")

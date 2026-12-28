@@ -1,6 +1,6 @@
 //! Conversation storage operations.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::convert::TryFrom;
 use std::sync::Arc;
 
@@ -267,12 +267,20 @@ impl ConversationStore {
         Ok(())
     }
 
-    /// The supplied public item IDs the tenant has stored.
+    /// Resolves supplied public item IDs to the tenant's stored client-facing items.
     ///
     /// # Errors
     /// Returns an error if storage is unavailable or the query fails.
-    pub async fn stored_item_ids(&self, tenant_id: &str, ids: &[String]) -> StoreResult<HashSet<String>> {
-        Ok(item::stored_public_ids(self.pool()?, tenant_id, ids).await?)
+    pub async fn get_input_items_by_id(
+        &self,
+        tenant_id: &str,
+        ids: &[String],
+    ) -> StoreResult<HashMap<String, InOutItem>> {
+        item::get_tenant_items_by_public_id(self.pool()?, tenant_id, ids)
+            .await?
+            .iter()
+            .map(|row| Ok((row.public_id.clone(), decode_public(row)?)))
+            .collect()
     }
 
     /// Append items in order, sharing sequence allocation with Responses persistence.

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::messages_threads::MessagesThreadStore;
+use super::modes::agent_sessions::AgentSessionHandler;
 use crate::config::{Config, ResponsesConfig, SqliteConfig, default_database_url};
 use crate::error::Error;
 use crate::executor::background::BackgroundJobs;
@@ -20,7 +21,8 @@ use crate::executor::telemetry::ExecutorMetrics;
 use crate::storage::backend::redact_database_urls;
 use crate::storage::schema::verify_persistence_ready;
 use crate::storage::{
-    ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore, create_pool_with_schema_and_configs,
+    AgentStore, ConversationStore, DatabaseBackend, ResponseCheckpoint, ResponseStore,
+    create_pool_with_schema_and_configs,
 };
 use crate::tool::{
     GatewayExecutorRegistration, GatewayExecutors, McpDiscoveryState, SelectedNames, ToolError,
@@ -166,6 +168,7 @@ pub struct ExecutionContext {
     pub gateway_executors: GatewayExecutors,
     /// Messages-specific runtime services and tool policy.
     pub messages: MessagesState,
+    pub agent_sessions: AgentSessionHandler,
     /// Base URL for the LLM backend, e.g. `"http://localhost:8000"`.
     pub llm_base_url: String,
     /// Maximum wait for the next body chunk in a streaming request, including HTTP error bodies.
@@ -312,6 +315,12 @@ impl ExecutionContext {
             .map_err(|error| database_open_error(database_backend, &error))?;
 
         let conv_handler = ConversationHandler::new(ConversationStore::new(pool.clone()));
+        let agent_sessions = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
+        match agent_sessions.recover().await {
+            Ok(0) => {}
+            Ok(failed) => tracing::info!(failed, "failed interrupted agent session turns"),
+            Err(error) => tracing::warn!(%error, "cannot recover agent session turns at startup"),
+        }
         let resp_handler = ResponseHandler::new(ResponseStore::new(pool.clone()));
         let background = BackgroundJobs::new(resp_handler.clone(), cfg.responses.background);
         // Rows whose owner stopped renewing are failed now; live instances keep theirs.
@@ -357,6 +366,7 @@ impl ExecutionContext {
                 ..settings.messages
             },
             llm_base_url: cfg.llm_api_base.clone(),
+            agent_sessions,
             streaming_timeout: settings.streaming_timeout,
             gateway_scheduler_policy: GatewaySchedulerPolicy::new(cfg.tools.max_concurrent_gateway_calls),
             responses_config: cfg.responses,

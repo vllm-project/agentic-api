@@ -1,3 +1,4 @@
+pub(crate) mod agent_sessions;
 pub(crate) mod audio;
 pub(crate) mod chat_completions;
 pub(crate) mod conversation_items;

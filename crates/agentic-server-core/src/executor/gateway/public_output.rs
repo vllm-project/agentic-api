@@ -94,7 +94,6 @@ pub(in crate::executor) fn mcp_list_tools_event_plans(
                 started_output: Some(started_list_tools_output_item(list_tools)),
                 completed_output: Some(item.clone()),
                 follow_up_output: None,
-                arguments: None,
             })
         })
         .collect()
@@ -113,7 +112,6 @@ pub(in crate::executor) fn compaction_event_plans(
             started_output: Some(item.clone()),
             completed_output: Some(item.clone()),
             follow_up_output: None,
-            arguments: None,
         })
         .collect()
 }

@@ -48,7 +48,24 @@ pub(crate) fn validate_frame(frame: &EventFrame) -> Result<ValidatedFrame<'_>, E
         SSEEventType::OutputItemDone => {
             validate_output_item(frame, event_name, true).map(|item| ValidatedFrame { item: Some(item) })
         }
-        SSEEventType::Keepalive
+        SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone => {
+            if !matches!(frame.payload, EventPayload::Session(_)) {
+                return Err(invalid("invalid session event envelope"));
+            }
+            Ok(ValidatedFrame { item: None })
+        }
+        SSEEventType::Error
+        | SSEEventType::Keepalive
         | SSEEventType::ResponseSteerAccepted
         | SSEEventType::ResponseSteerPending
         | SSEEventType::ResponseSteerFailed
@@ -102,7 +119,9 @@ pub(crate) fn expected_item_type(frame: &EventFrame) -> Option<SSEItemType> {
         | SSEEventType::ReasoningPartAdded
         | SSEEventType::ReasoningPartDone
         | SSEEventType::ReasoningSummaryTextDelta
-        | SSEEventType::ReasoningSummaryTextDone => Some(SSEItemType::Reasoning),
+        | SSEEventType::ReasoningSummaryTextDone
+        | SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone => Some(SSEItemType::Reasoning),
         SSEEventType::FileSearchCallInProgress
         | SSEEventType::FileSearchCallSearching
         | SSEEventType::FileSearchCallCompleted => Some(SSEItemType::FileSearchCall),
@@ -134,7 +153,19 @@ pub(crate) fn expected_item_type(frame: &EventFrame) -> Option<SSEItemType> {
         | SSEEventType::ResponseSteerFailed
         | SSEEventType::OutputItemAdded
         | SSEEventType::OutputItemDone
+        | SSEEventType::Error
         | SSEEventType::Keepalive
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone
         | SSEEventType::Other => None,
     }
 }
@@ -290,7 +321,10 @@ fn validate_event_fields(
         | SSEEventType::ReasoningPartDone => {
             required_u32(event, "content_index", event_name)?;
         }
-        SSEEventType::ReasoningSummaryTextDelta | SSEEventType::ReasoningSummaryTextDone => {
+        SSEEventType::ReasoningSummaryTextDelta
+        | SSEEventType::ReasoningSummaryTextDone
+        | SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone => {
             required_u32(event, "summary_index", event_name)?;
         }
         _ => {}
@@ -312,7 +346,9 @@ fn validate_event_fields(
         SSEEventType::CodeInterpreterCallCodeDone => Some("code"),
         SSEEventType::CustomToolCallInputDone => Some("input"),
         SSEEventType::ShellCallCommandAdded | SSEEventType::ShellCallCommandDone => Some("command"),
-        SSEEventType::ContentPartAdded
+        SSEEventType::ReasoningSummaryPartAdded
+        | SSEEventType::ReasoningSummaryPartDone
+        | SSEEventType::ContentPartAdded
         | SSEEventType::ContentPartDone
         | SSEEventType::ReasoningPartAdded
         | SSEEventType::ReasoningPartDone => {
@@ -344,7 +380,19 @@ fn validate_event_fields(
         | SSEEventType::McpListToolsInProgress
         | SSEEventType::McpListToolsCompleted
         | SSEEventType::McpListToolsFailed
+        | SSEEventType::Error
         | SSEEventType::Keepalive
+        | SSEEventType::SessionCreated
+        | SSEEventType::SessionInProgress
+        | SSEEventType::SessionIdle
+        | SSEEventType::SessionRequiresAction
+        | SSEEventType::SessionTurnCreated
+        | SSEEventType::SessionTurnInProgress
+        | SSEEventType::SessionTurnCompleted
+        | SSEEventType::SessionTurnFailed
+        | SSEEventType::SessionTurnCancelled
+        | SSEEventType::SessionItemAdded
+        | SSEEventType::SessionItemDone
         | SSEEventType::Other => None,
     };
     if let Some(field) = required {
@@ -405,6 +453,24 @@ mod tests {
 
     use super::validate_frame;
     use crate::events::{EventPayload, SSEEventType, normalize_sse_line};
+
+    #[test]
+    fn summary_parts_require_summary_indexes_and_structured_content() {
+        for kind in [
+            "response.reasoning_summary_part.added",
+            "response.reasoning_summary_part.done",
+        ] {
+            let event = json!({"type":kind, "item_id":"rs_test", "output_index":0, "summary_index":0, "part":{"type":"summary_text", "text":"summary"}});
+            let frame = normalize_sse_line(&format!("data: {event}")).unwrap();
+            assert!(validate_frame(&frame).is_ok());
+            for field in ["item_id", "output_index", "summary_index", "part"] {
+                let mut malformed = event.clone();
+                malformed.as_object_mut().unwrap().remove(field);
+                let frame = normalize_sse_line(&format!("data: {malformed}")).unwrap();
+                assert!(validate_frame(&frame).is_err(), "{kind} requires {field}");
+            }
+        }
+    }
 
     #[test]
     fn steering_controls_have_no_output_item_lifecycle() {

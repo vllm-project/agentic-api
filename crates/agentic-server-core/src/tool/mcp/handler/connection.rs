@@ -8,6 +8,7 @@ use tokio::sync::OnceCell;
 use super::McpHandler;
 use crate::tool::ToolError;
 use crate::tool::mcp::{McpClient, McpClientPool, McpServerEntry};
+use crate::types::tools::McpResultFormat;
 
 pub(super) enum McpConnection {
     SpecOnly,
@@ -23,6 +24,7 @@ impl McpHandler {
     #[must_use]
     pub const fn discovered_tool_spec_only() -> Self {
         Self {
+            result_format: McpResultFormat::Text,
             connection: McpConnection::SpecOnly,
         }
     }
@@ -30,6 +32,7 @@ impl McpHandler {
     #[must_use]
     pub fn tool_call(client: Arc<McpClient>) -> Self {
         Self {
+            result_format: McpResultFormat::Text,
             connection: McpConnection::Ready(client),
         }
     }
@@ -37,6 +40,7 @@ impl McpHandler {
     /// A retained listing needs schemas now, but a connection only if a tool is called.
     pub(crate) fn deferred(entry: McpServerEntry, propagate_trace_context: bool) -> Self {
         Self {
+            result_format: McpResultFormat::Text,
             connection: McpConnection::Deferred {
                 entry: Box::new(entry),
                 propagate_trace_context,

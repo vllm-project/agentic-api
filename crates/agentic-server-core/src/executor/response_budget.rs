@@ -288,6 +288,7 @@ impl RetainedSize for WebSearchAction {
                     + search
                         .queries
                         .iter()
+                        .flatten()
                         .map(|query| RETAINED_CONTAINER_OVERHEAD_BYTES + query.len())
                         .sum::<usize>()
                     + search

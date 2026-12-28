@@ -87,6 +87,8 @@ impl ResponseHandler {
         for item in items {
             if let Some(stored) = item.id().and_then(|id| stored.remove(id)) {
                 *item = stored.into_replayed_input();
+            } else if let InOutItem::Input(InputItem::ItemReference { id }) = item {
+                return Err(StorageError::ItemReferenceNotFound { id: id.clone() }.into());
             }
         }
         Ok(())

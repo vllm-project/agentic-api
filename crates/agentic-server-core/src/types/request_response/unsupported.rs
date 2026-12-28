@@ -64,6 +64,8 @@ impl<'de> Deserialize<'de> for Background {
 /// that is not a boolean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnsupportedParameterError {
+    #[error("Unknown parameter: '{0}'.")]
+    UnknownParameter(&'static str),
     #[error("background mode is only supported by HTTP POST /v1/responses; omit `background` or set it to false")]
     BackgroundMode,
     #[error("Invalid type for 'background': expected a boolean, but got {0} instead.")]
@@ -113,6 +115,7 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn param(self) -> &'static str {
         match self {
+            Self::UnknownParameter(param) => param,
             Self::BackgroundMode | Self::BackgroundType(_) => BACKGROUND_PARAM,
             Self::BackgroundOptions => BACKGROUND_OPTIONS_PARAM,
             Self::PromptTemplate => PROMPT_PARAM,
@@ -135,6 +138,7 @@ impl UnsupportedParameterError {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::UnknownParameter(_) => "unknown_parameter",
             Self::BackgroundMode
             | Self::ImageInput
             | Self::Temperature
@@ -158,6 +162,9 @@ impl UnsupportedParameterError {
 
 impl RequestPayload {
     pub(crate) fn validate_modeled_extensions(&self) -> Result<(), UnsupportedParameterError> {
+        if self.extra.contains_key("session_id") {
+            return Err(UnsupportedParameterError::UnknownParameter("session_id"));
+        }
         if self.extra.contains_key("top_logprobs") {
             return Err(UnsupportedParameterError::TopLogprobsExtension);
         }

@@ -322,7 +322,8 @@ enum RoundState {
 struct MessagesStreamAccumulator {
     delivery: Delivery,
     thread_message_id: Option<String>,
-    thread_bytes: usize,
+    /// Upstream SSE bytes seen across every round of this turn.
+    turn_bytes: usize,
     fallback: bool,
     /// Whether the current upstream round has supplied its `message_start`.
     round_started: bool,

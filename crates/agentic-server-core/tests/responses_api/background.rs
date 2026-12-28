@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::{Json, Router, routing::post};
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use super::{cassette, counterpart, replay_turn, spawn_gateway};
 
@@ -90,25 +90,51 @@ fn completions(turns: &[Value]) -> HashMap<String, VecDeque<Option<Value>>> {
     by_key
 }
 
+/// A model call held until the replay releases it.
+struct Gate {
+    permits: Semaphore,
+    /// Signalled when the model call arrives and waits at the gate.
+    reached: Notify,
+}
+
 /// Model calls held until the replay releases them, one release per call, by input key.
 #[derive(Clone, Default)]
-struct Gates(Arc<HashMap<String, Arc<Semaphore>>>);
+struct Gates(Arc<HashMap<String, Arc<Gate>>>);
 
 impl Gates {
     fn new(keys: impl IntoIterator<Item = String>) -> Self {
         Self(Arc::new(
-            keys.into_iter().map(|key| (key, Arc::new(Semaphore::new(0)))).collect(),
+            keys.into_iter()
+                .map(|key| {
+                    (
+                        key,
+                        Arc::new(Gate {
+                            permits: Semaphore::new(0),
+                            reached: Notify::new(),
+                        }),
+                    )
+                })
+                .collect(),
         ))
     }
 
     async fn pass(&self, key: &str) {
         if let Some(gate) = self.0.get(key) {
-            gate.acquire().await.unwrap().forget();
+            gate.reached.notify_one();
+            gate.permits.acquire().await.unwrap().forget();
+        }
+    }
+
+    /// Waits until the model call for `key` has arrived and is held at its gate.
+    async fn wait_reached(&self, key: &str) {
+        if let Some(gate) = self.0.get(key) {
+            let reached = tokio::time::timeout(WAIT, gate.reached.notified()).await;
+            assert!(reached.is_ok(), "model call for {key:?} was not reached");
         }
     }
 
     fn release(&self, key: &str) {
-        self.0[key].add_permits(1);
+        self.0[key].permits.add_permits(1);
     }
 }
 
@@ -326,6 +352,10 @@ async fn replay_background_edges(provider: &str) {
             tokio::join!(
                 replay_turn(&client, &url, turn, expected, &mut foreground_ids, &location),
                 async {
+                    // The foreground turn rehydrates before its model call. Holding the background turn until that
+                    // call arrives keeps the foreground's checkpoint stale when the background turn persists, so the
+                    // gateway refuses the foreground answer with `conversation_locked`.
+                    gates.wait_reached(&key).await;
                     gates.release(&background_key);
                     wait_finished(&client, &url, &gateway_background).await;
                     let location = format!("background-edges/{provider} t{} listing", listing + 1);

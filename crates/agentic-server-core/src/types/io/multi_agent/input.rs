@@ -109,6 +109,7 @@ impl InputItem {
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
     }
@@ -137,6 +138,7 @@ impl InputItem {
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
     }

@@ -57,7 +57,7 @@ fn assert_matching_web_search_output(openai: &[OutputItem], gateway: &[OutputIte
         panic!("expected search actions");
     };
     assert_eq!(gateway_action.query, openai_action.query);
-    assert_eq!(openai_action.queries, ["potato"]);
+    assert_eq!(openai_action.queries.as_deref(), Some(["potato".to_owned()].as_slice()));
     assert!(
         gateway_action
             .sources

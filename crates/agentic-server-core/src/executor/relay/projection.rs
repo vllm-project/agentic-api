@@ -18,6 +18,13 @@ pub(super) struct SourceProjection {
 }
 
 impl SourceProjection {
+    pub(super) fn with_start(next_index: usize) -> Self {
+        Self {
+            next_index,
+            ..Self::default()
+        }
+    }
+
     pub fn added(&mut self, source: &AgentRoundId, local: u64, id: &str) -> ExecutorResult<usize> {
         if self
             .indexes

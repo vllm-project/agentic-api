@@ -23,8 +23,9 @@ use crate::types::tools::names::{
 };
 use crate::types::tools::{
     CodeInterpreterToolParam, CodexNamespaceToolParam, ComputerToolParam, CustomToolParam, DomainFilters,
-    FileSearchToolParam, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpToolFilter, McpToolParam,
-    ResponsesTool, ShellToolParam, ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam, WebSearchUserLocation,
+    FileSearchToolParam, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolFilter,
+    McpToolParam, ResponsesTool, ShellToolParam, ToolSearchToolParam, WebFetchToolParam, WebSearchToolParam,
+    WebSearchUserLocation,
 };
 use crate::utils::common::deserialize_from_value_opt;
 
@@ -139,6 +140,7 @@ impl TryFrom<(&McpServer, &MessagesMcpToolset)> for ToolDeclaration {
             ));
         }
         Ok(Self::Mcp(McpToolParam {
+            result_format: McpResultFormat::Text,
             server_label: config.name.clone(),
             server_url: Some(config.url.clone()),
             authorization: server.authorization_token.clone(),

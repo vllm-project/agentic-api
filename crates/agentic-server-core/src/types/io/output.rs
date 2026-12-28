@@ -449,7 +449,7 @@ pub struct WebSearchActionSearch {
     pub type_: String,
     pub query: String,
     #[serde(default)]
-    pub queries: Vec<String>,
+    pub queries: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<WebSearchSource>,
 }
@@ -476,7 +476,7 @@ impl WebSearchActionSearch {
         Ok(Self {
             type_: default_web_search_action_search_type(),
             query,
-            queries,
+            queries: Some(queries),
             sources,
         })
     }
@@ -1446,6 +1446,20 @@ mod tests {
                     "queries": ["rust async"]
                 }
             })
+        );
+    }
+
+    #[test]
+    fn nullable_search_queries_round_trip_and_rehydrate_the_primary_query() {
+        let wire = serde_json::json!({
+            "id": "exec_search", "status": "completed",
+            "action": {"type": "search", "query": "rust async", "queries": null}
+        });
+        let search: WebSearchCall = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&search).unwrap(), wire);
+        assert_eq!(
+            InputFunctionToolCall::from(&search).arguments,
+            r#"{"queries":["rust async"]}"#
         );
     }
 

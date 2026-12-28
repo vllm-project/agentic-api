@@ -1,4 +1,6 @@
 //! Retain the existing sequence owner and bounded delivery queue beyond completion.
+pub(super) mod session;
+
 use crate::executor::BoxStream;
 use futures::StreamExt;
 use std::sync::{Arc, Mutex, Weak};

@@ -31,6 +31,10 @@ pub enum StorageError {
     #[error("No item found with id '{id}'")]
     ItemCursorNotFound { id: String },
 
+    /// A client reference does not identify an item owned by this API.
+    #[error("Item with id '{id}' not found.")]
+    ItemReferenceNotFound { id: String },
+
     /// A conversation item did not have its required sequence number.
     #[error("invalid conversation sequence for conversation '{conversation_id}' item '{item_id}'")]
     InvalidConversationSequence { conversation_id: String, item_id: String },
@@ -110,6 +114,7 @@ impl StorageError {
                 | Self::PreviousResponseNotFound { .. }
                 | Self::ConversationNotFound { .. }
                 | Self::ItemCursorNotFound { .. }
+                | Self::ItemReferenceNotFound { .. }
         )
     }
 

@@ -340,7 +340,6 @@ async fn refused_code_interpreter_completes_at_interpreting_without_a_completed_
         started_output: Some(started),
         completed_output: refused,
         follow_up_output: None,
-        arguments: None,
     };
 
     let (sender, mut receiver) = mpsc::channel(64);

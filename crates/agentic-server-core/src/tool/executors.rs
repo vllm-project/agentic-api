@@ -340,7 +340,7 @@ impl GatewayExecutors {
                 "MCP server '{server_label}' has no valid request-declared configuration"
             )));
         };
-        let handler = Arc::new(McpHandler::deferred(entry, false));
+        let handler = Arc::new(McpHandler::deferred(entry, false).with_result_format(param.result_format));
         let tool_set = McpHandler::discover_tools(param, &handler, param.allowed_tools.as_deref(), listing).await?;
         let discovered_handlers = tool_set.discovered_handlers;
         self.mcp.insert(server_label.to_owned(), discovered_handlers.clone());
@@ -373,7 +373,7 @@ impl GatewayExecutors {
             .cloned()
             .ok_or_else(|| ToolError::Config(format!("configured MCP server '{label}' is missing")))?;
         if listing.is_some() || !param.discovered_tools.is_empty() {
-            let handler = Arc::new(McpHandler::deferred(entry.clone(), true));
+            let handler = Arc::new(McpHandler::deferred(entry.clone(), true).with_result_format(param.result_format));
             return McpHandler::discover_tools(param, &handler, entry.allowed_tools(), listing).await;
         }
         let cached_client = self.mcp_clients.read().await.get(label).cloned();
@@ -393,7 +393,7 @@ impl GatewayExecutors {
                 .insert(label.to_owned(), Arc::clone(&client));
             client
         };
-        let handler = Arc::new(McpHandler::tool_call(client));
+        let handler = Arc::new(McpHandler::tool_call(client).with_result_format(param.result_format));
         let tool_set = McpHandler::discover_tools(param, &handler, entry.allowed_tools(), None).await?;
         let handlers = tool_set.discovered_handlers;
         // An empty listing may be a server still starting up; rediscover it next time.

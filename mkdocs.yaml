@@ -113,6 +113,7 @@ nav:
     - Web Search Providers: guides/web-search.md
     - Messages Server Tools: guides/messages-server-tools.md
     - Claude Code with self-hosted models: guides/harness-cli-testing.md
+    - Agents Sessions: api/agent-sessions.md
     - Responses Compaction: guides/responses-compaction.md
     - Codex Desktop: guides/codex-desktop.md
     - NVIDIA Dynamo Upstream: guides/dynamo-upstream.md

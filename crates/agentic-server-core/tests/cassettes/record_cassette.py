@@ -97,6 +97,7 @@ RECORDED_HEADERS = {
     "accept",
     "x-run-id",
     "openai-beta",
+    "idempotency-key",
 }
 
 
@@ -172,7 +173,15 @@ def _turn_number(output_file: Path) -> int:
     return len(data["turns"]) + 1
 
 
-def _append_turn(output_file: Path, turn: dict[str, Any], *, ordered: bool = False) -> None:
+def _append_turn(
+    output_file: Path, turn: dict[str, Any], *, ordered: bool = False, capture: dict[str, Any] | None = None
+) -> None:
+    if capture is not None:
+        turns = capture.setdefault("turns", [])
+        turns.append(turn)
+        if ordered:
+            turns.sort(key=lambda recorded: int(recorded["filename"][1:]))
+        return
     output_file.parent.mkdir(parents=True, exist_ok=True)
     if output_file.exists() and output_file.stat().st_size > 0:
         data = yaml_load(output_file.read_text(encoding="utf-8")) or {}
@@ -206,12 +215,12 @@ def _http_timeout(*, proxy_client: bool = False) -> httpx.Timeout:
 
 
 def _record_transport_error(
-    output_file: Path, turn: dict[str, Any], error: httpx.RequestError
+    output_file: Path, turn: dict[str, Any], error: httpx.RequestError, capture: dict[str, Any] | None = None
 ) -> Response:
     """Capture a failed upstream exchange without inventing an upstream response."""
     detail = {"type": type(error).__name__, "message": str(error)}
     turn["response"]["transport_error"] = detail
-    _append_turn(output_file, turn)
+    _append_turn(output_file, turn, capture=capture)
     message = (
         f"Recorder proxy could not obtain a complete upstream response: {type(error).__name__}. "
         f"Transport failure recorded in {output_file}; no upstream HTTP status or body was captured."
@@ -234,11 +243,12 @@ async def proxy_request(request: Request, path: str) -> Response:
     http_client: AsyncClient = request.app.state.http_client
     target_host: str = request.app.state.target_host
     output_file: Path = request.app.state.output_file
+    capture = getattr(request.app.state, "capture", None)
 
     sent_turn = request.headers.get(RECORDING_TURN_HEADER)
     turn_num = getattr(request.state, "recording_turn", None) or (int(sent_turn) if sent_turn else None)
     if turn_num is None:
-        turn_num = _turn_number(output_file)
+        turn_num = len(capture.get("turns", [])) + 1 if capture is not None else _turn_number(output_file)
     filename = f"t{turn_num}"
 
     target_url = f"{target_host}/{path}"
@@ -269,7 +279,10 @@ async def proxy_request(request: Request, path: str) -> Response:
         k: v for k, v in request.headers.items() if k.lower() not in {"host", RECORDING_TURN_HEADER}
     }
 
-    streamed_retrieval = request.method == "GET" and request.query_params.get("stream") == "true"
+    streamed_retrieval = request.method == "GET" and (
+        request.query_params.get("stream") == "true"
+        or "text/event-stream" in request.headers.get("accept", "")
+    )
     if streamed_retrieval or (isinstance(parsed_body, dict) and parsed_body.get("stream", False)):
 
         async def _stream() -> AsyncGenerator[str, None]:
@@ -286,10 +299,10 @@ async def proxy_request(request: Request, path: str) -> Response:
                 turn["response"]["headers"] = {"content-type": content_type}
 
                 def record() -> None:
-                    _append_turn(output_file, turn, ordered=sent_turn is not None)
+                    _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
                     print(f"  [recorded turn {turn_num} -> {output_file.name}]")
 
-                if response.status_code != 200 or not content_type.startswith("text/event-stream"):
+                if not response.is_success or _media_type(content_type) != "text/event-stream":
                     chunk_str = (await response.aread()).decode()
                     try:
                         turn["response"]["body"] = json.loads(chunk_str)
@@ -327,7 +340,7 @@ async def proxy_request(request: Request, path: str) -> Response:
         try:
             upstream = await anext(agen)
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         return StreamingResponse(
             agen,
             status_code=upstream.status_code,
@@ -345,7 +358,7 @@ async def proxy_request(request: Request, path: str) -> Response:
                 timeout=_http_timeout(),
             )
         except httpx.RequestError as error:
-            return _record_transport_error(output_file, turn, error)
+            return _record_transport_error(output_file, turn, error, capture)
         content_type = response.headers.get("content-type", "application/json")
         media_type = _media_type(content_type)
         turn["response"]["status_code"] = response.status_code
@@ -360,7 +373,7 @@ async def proxy_request(request: Request, path: str) -> Response:
         else:
             turn["response"]["body_base64"] = base64.b64encode(response.content).decode("ascii")
             turn["response"]["body_encoding"] = "base64"
-        _append_turn(output_file, turn, ordered=sent_turn is not None)
+        _append_turn(output_file, turn, ordered=sent_turn is not None, capture=capture)
         print(f"  [recorded turn {turn_num} -> {output_file.name}]")
         return Response(
             content=response.content,
@@ -373,11 +386,15 @@ async def proxy_request(request: Request, path: str) -> Response:
 # ── proxy lifecycle ───────────────────────────────────────────────────────────
 
 
-def _start_proxy(output_file: Path, target_host: str, port: int, append: bool = False) -> uvicorn.Server:
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    if not append or not output_file.exists():
-        output_file.write_text("", encoding="utf-8")
+def _start_proxy(
+    output_file: Path, target_host: str, port: int, append: bool = False, *, capture: dict[str, Any] | None = None
+) -> uvicorn.Server:
+    if capture is None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        if not append or not output_file.exists():
+            output_file.write_text("", encoding="utf-8")
     proxy_app.state.output_file = output_file
+    proxy_app.state.capture = capture
     proxy_app.state.target_host = target_host
 
     config = uvicorn.Config(proxy_app, host=PROXY_HOST, port=port, log_level="warning")

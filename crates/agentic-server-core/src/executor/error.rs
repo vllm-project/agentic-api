@@ -43,10 +43,7 @@ pub enum ExecutorError {
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
 
-    /// Persistence failed after inference completed.
-    ///
-    /// The source is retained for internal diagnostics while the display
-    /// message remains safe to send to API clients.
+    /// Persistence failed after inference; retain the source without exposing its details to clients.
     #[error("failed to persist response")]
     Persistence(#[source] Box<ExecutorError>),
 
@@ -314,6 +311,7 @@ impl ExecutorError {
             | Self::PayloadTooLarge(_)
             | Self::Storage(
                 StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
@@ -385,7 +383,8 @@ impl ExecutorError {
             Self::Storage(StorageError::ItemCursorNotFound { .. }) => Some("after"),
             Self::ConversationLocked { .. } => Some("conversation"),
             Self::Storage(StorageError::PreviousResponseNotFound { .. }) => Some("previous_response_id"),
-            Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
+            Self::Storage(StorageError::ItemReferenceNotFound { .. })
+            | Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
             Self::InvalidMaxToolCalls(_) => Some(MAX_TOOL_CALLS_PARAM),
             Self::InvalidInput(error) => error.error_param(),
             Self::UnsupportedParameter(error) => Some(error.param()),
@@ -403,6 +402,7 @@ impl ExecutorError {
             Self::Storage(
                 error @ (StorageError::ItemAlreadyInConversation
                 | StorageError::ItemConflict
+                | StorageError::ItemReferenceNotFound { .. }
                 | StorageError::ItemCursorNotFound { .. }
                 | StorageError::ResponseNotFound { .. }
                 | StorageError::PreviousResponseNotFound { .. }
@@ -432,7 +432,8 @@ impl ExecutorError {
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
             ) | Self::Storage(
-                StorageError::ItemCursorNotFound { .. }
+                StorageError::ItemReferenceNotFound { .. }
+                    | StorageError::ItemCursorNotFound { .. }
                     | StorageError::ResponseNotFound { .. }
                     | StorageError::ConversationNotFound { .. }
             ) | Self::UnsupportedValue { code: None, .. }

@@ -141,19 +141,7 @@ async fn emit_gateway_added_event(
     output_item: &OutputItem,
     relay: &mut StreamRelay,
 ) -> ExecutorResult<()> {
-    let item = match output_item {
-        OutputItem::CodeInterpreterCall(call) => {
-            let mut added = call.clone();
-            added.code.clear();
-            output_item_value(&OutputItem::CodeInterpreterCall(added))?
-        }
-        _ => output_item_value(output_item)?,
-    };
-    let mut added_event = synthetic_event_at(
-        SSEEventType::OutputItemAdded,
-        u64::from(output_index),
-        [("item".to_owned(), item)],
-    )?;
+    let mut added_event = EventFrame::output_item_added(output_item, output_index)?;
     relay.emit_local(&mut added_event).await?;
     Ok(())
 }
@@ -188,7 +176,7 @@ pub(in crate::executor) async fn emit_gateway_start_events<'a>(
                     &mcp_call.id,
                 )?;
                 relay.emit_local(&mut in_progress_event).await?;
-                let arguments = plan.arguments.as_deref().unwrap_or_default();
+                let arguments = &mcp_call.arguments;
                 for (event_type, field) in [
                     (SSEEventType::McpCallArgumentsDelta, "delta"),
                     (SSEEventType::McpCallArgumentsDone, "arguments"),

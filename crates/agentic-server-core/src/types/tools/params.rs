@@ -5,9 +5,9 @@ mod file_search;
 mod openapi;
 pub use file_search::FileSearchToolParam;
 
-use super::domain::DomainFilters;
 use super::mcp_approval::McpApprovalPolicy;
 pub use super::tool_search::{ToolSearchExecution, ToolSearchStatus, ToolSearchToolParam};
+use super::{McpResultFormat, domain::DomainFilters};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -187,9 +187,13 @@ impl CustomToolParam {
 }
 
 /// Parameters for a gateway MCP built-in tool declaration.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct McpToolParam {
+    /// Internal presentation selected by an API adapter; clients cannot set it on Responses.
+    #[serde(skip)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub result_format: McpResultFormat,
     /// Request-scoped tool selection, applied before registration.
     #[serde(skip)]
     #[cfg_attr(feature = "openapi", schema(ignore))]

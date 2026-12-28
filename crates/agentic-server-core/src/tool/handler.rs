@@ -28,8 +28,11 @@ pub enum ToolOutputStatus {
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
     pub call_id: String,
+    /// What the model reads.
     pub output: String,
     pub status: ToolOutputStatus,
+    /// The result the public item keeps when it holds more than `output`, such as a structured MCP result.
+    pub public_output: Option<String>,
 }
 
 impl ToolOutput {
@@ -40,6 +43,7 @@ impl ToolOutput {
             call_id: call_id.into(),
             output: output.into(),
             status: ToolOutputStatus::Success,
+            public_output: None,
         }
     }
 
@@ -50,6 +54,7 @@ impl ToolOutput {
             call_id: call_id.into(),
             output: output.into(),
             status: ToolOutputStatus::Failure,
+            public_output: None,
         }
     }
 

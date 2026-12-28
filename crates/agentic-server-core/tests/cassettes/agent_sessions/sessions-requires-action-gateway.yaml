@@ -1,0 +1,572 @@
+turns:
+- scenario: tools-message
+  filename: t1
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: Qwen/Qwen3.8-27B-FP8
+        instructions: Answer briefly.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get weather for a city.
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: Call get_weather for Paris. Then report the result in one sentence.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: create-stream
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b0ff-7a52-9bfe-f3f4f21dc593","type":"agent.session.created","session":{"id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","object":"agent.session","created_at":1797945143,"last_active_at":1797945143,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","name":null,"model":"Qwen/Qwen3.8-27B-FP8","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":null,"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b102-7413-93ec-0555d5571b8e","type":"agent.session.turn.created","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","turn":{"id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","object":"agent.session.turn","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","agent_id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","subagent_id":null,"status":"queued","created_at":1797945143,"started_at":null,"completed_at":null,"error":null,"usage":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b106-7323-b669-8450f98509fa","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":null,"item":{"id":"msg_01a29de1-b0ff-7a52-9bfe-f3e4f1c673b7","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"message","role":"user","content":[{"type":"input_text","text":"Call
+      get_weather for Paris. Then report the result in one sentence."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b109-71c3-997c-185a219a0af3","type":"agent.session.in_progress","session":{"id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","object":"agent.session","created_at":1797945143,"last_active_at":1797945143,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","name":null,"model":"Qwen/Qwen3.8-27B-FP8","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":null,"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b109-71c3-997c-18699575ab30","type":"agent.session.turn.in_progress","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","turn":{"id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","object":"agent.session.turn","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","agent_id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","subagent_id":null,"status":"in_progress","created_at":1797945143,"started_at":1797945143,"completed_at":null,"error":null,"usage":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b1ab-7360-9b5a-e3c066fc6ce9","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":0,"item":{"id":"rs_90ad862d7d1552f3","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"reasoning","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b3e9-78a2-a581-367c2c4d60f1","type":"agent.session.turn.item.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":0,"item":{"id":"rs_90ad862d7d1552f3","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"reasoning","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b55d-7d60-b873-8ee1f3dbacd2","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":1,"item":{"id":"exec_call_a2e21bf99654d575","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"function_call","call_id":"exec_call_a2e21bf99654d575","name":"get_weather","arguments":{"city":"Paris"},"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.requires_action
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b56c-7692-b6c9-d4b47930feda","type":"agent.session.requires_action","session":{"id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","object":"agent.session","created_at":1797945143,"last_active_at":1797945143,"expires_after":null,"status":"requires_action","required_actions":[{"type":"function_call","call_id":"exec_call_a2e21bf99654d575","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","name":"get_weather","arguments":{"city":"Paris"}}],"error":null,"agent":{"id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","name":null,"model":"Qwen/Qwen3.8-27B-FP8","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":null,"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b589-7252-ac04-83da48be19a2","type":"agent.session.turn.item.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":1,"item":{"id":"exec_call_a2e21bf99654d575","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"function_call","call_id":"exec_call_a2e21bf99654d575","name":"get_weather","arguments":{"city":"Paris"},"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b589-7252-ac04-83e42bea6c19","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":null,"item":{"id":"fco_01a29de1-b585-7800-b5a3-c1d9f605733e","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"function_call_output","call_id":"exec_call_a2e21bf99654d575","status":"completed","output":[{"type":"input_text","text":"Paris
+      is sunny, 20 C."}],"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b589-7252-ac04-83f1f620c63e","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":null,"item":{"id":"msg_01a29de1-b586-76e0-9e30-e373f5a91cb9","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"message","role":"user","content":[{"type":"input_text","text":"Also
+      say which city you checked."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b58e-7ad1-87fe-d4dbfd25b801","type":"agent.session.in_progress","session":{"id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","object":"agent.session","created_at":1797945143,"last_active_at":1797945143,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","name":null,"model":"Qwen/Qwen3.8-27B-FP8","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":null,"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b655-77d3-bf4e-df801d953e5c","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":2,"item":{"id":"rs_a14694364263bd42","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"reasoning","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b939-79a3-999e-e6e7cda9c674","type":"agent.session.turn.item.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":2,"item":{"id":"rs_a14694364263bd42","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"reasoning","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b939-79a3-999e-e6f73b08405f","type":"agent.session.turn.item.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":3,"item":{"id":"a357615470ee5b73","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"message","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b93a-76d3-84a4-da36a7b7a5ac","type":"agent.session.turn.content_part.added","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"msg_a357615470ee5b73","output_index":3,"content_index":0,"part":{"type":"output_text","text":"","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b93a-76d3-84a4-da46e29549e7","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"\n\nThe"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b94c-79a0-8d34-f5e44172238c","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      weather"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b960-7063-8e38-8365753dafa3","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      in"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b975-7b53-92f2-46f5a00be597","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      Paris"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b989-7bd3-a5a9-a968db6a7ac6","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      is"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b99d-7b40-bffa-95d1e16e8120","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      sunny"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b9b2-7491-9b4b-5961ca6a7d81","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      at"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b9c6-7e71-83c8-3ec04df5995c","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      "}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b9db-76f2-a41b-57aa93474fe4","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"2"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-b9ef-7770-965e-283f6574eb68","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"0"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba04-72e2-bf86-423f73b25c66","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"
+      °"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba18-7071-8542-18cc8e81a7bb","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"C"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba2d-79f3-a75d-af094a580c30","type":"agent.session.turn.output_text.delta","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba44-7b00-bd17-3e3f720e8b1b","type":"agent.session.turn.output_text.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"a357615470ee5b73","output_index":3,"content_index":0,"text":"\n\nThe
+      weather in Paris is sunny at 20 °C."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba45-7271-84af-d95217a80fe1","type":"agent.session.turn.content_part.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","item_id":"msg_a357615470ee5b73","output_index":3,"content_index":0,"part":{"type":"output_text","text":"\n\nThe
+      weather in Paris is sunny at 20 °C.","annotations":[],"logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba46-7233-a05d-632bd0a355c5","type":"agent.session.turn.item.done","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","output_index":3,"item":{"id":"msg_a357615470ee5b73","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","type":"message","role":"assistant","content":[{"type":"output_text","text":"\n\nThe
+      weather in Paris is sunny at 20 °C."}],"status":"completed","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba50-7130-90c3-85d18c1abe91","type":"agent.session.turn.completed","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","turn_id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","turn":{"id":"turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d","object":"agent.session.turn","session_id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","agent_id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","subagent_id":null,"status":"completed","created_at":1797945143,"started_at":1797945143,"completed_at":1797945145,"error":null,"usage":{"input_tokens":723,"output_tokens":97,"total_tokens":820,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"prompt_cache_options":null},"usage":{"input_tokens":723,"output_tokens":97,"total_tokens":820,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"event_id":"evt_01a29de1-ba50-7130-90c3-85e46a90e3cb","type":"agent.session.idle","session":{"id":"sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957","object":"agent.session","created_at":1797945143,"last_active_at":1797945145,"expires_after":null,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0","name":null,"model":"Qwen/Qwen3.8-27B-FP8","instructions":"Answer
+      briefly.","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":false,"max_concurrent_subagents":null},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"metadata":{"suite":"agentic-api-sessions-parity"},"vault_ids":[],"usage":{"input_tokens":723,"output_tokens":97,"total_tokens":820,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}},"spend_control":{"limit":null,"consumed":null},"review":"none"}}
+
+      '
+    - '
+
+      '
+- scenario: tools-message
+  filename: t2
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Also say which city you checked.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: message-while-waiting
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools-message
+  filename: t3
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.tool_result
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        call_id: exec_call_a2e21bf99654d575
+        success: true
+        output: Paris is sunny, 20 C.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: tool-result
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: tools-message
+  filename: t4
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: completed-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_01a29de1-b0ff-7a52-9bfe-f3e4f1c673b7
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Call get_weather for Paris. Then report the result in one sentence.
+        status: completed
+        phase: null
+      - id: rs_90ad862d7d1552f3
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: reasoning
+        summary: []
+        status: completed
+      - id: exec_call_a2e21bf99654d575
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: function_call
+        call_id: exec_call_a2e21bf99654d575
+        name: get_weather
+        arguments:
+          city: Paris
+        status: completed
+      - id: fco_01a29de1-b585-7800-b5a3-c1d9f605733e
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: function_call_output
+        call_id: exec_call_a2e21bf99654d575
+        status: completed
+        output:
+        - type: input_text
+          text: Paris is sunny, 20 C.
+        error: null
+      - id: msg_01a29de1-b586-76e0-9e30-e373f5a91cb9
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Also say which city you checked.
+        status: completed
+        phase: null
+      - id: rs_a14694364263bd42
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: reasoning
+        summary: []
+        status: completed
+      - id: msg_a357615470ee5b73
+        turn_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: '
+
+
+            The weather in Paris is sunny at 20 °C.'
+        status: completed
+        phase: final_answer
+      first_id: msg_01a29de1-b0ff-7a52-9bfe-f3e4f1c673b7
+      last_id: msg_a357615470ee5b73
+      has_more: false
+- scenario: tools-message
+  filename: t5
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957/turns
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: completed-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+        object: agent.session.turn
+        session_id: sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957
+        agent_id: agent_01a29de1-b0ff-7a52-9bfe-f3af658f70d0
+        subagent_id: null
+        status: completed
+        created_at: 1797945143
+        started_at: 1797945143
+        completed_at: 1797945145
+        error: null
+        usage:
+          input_tokens: 723
+          output_tokens: 97
+          total_tokens: 820
+          input_tokens_details:
+            cached_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+        prompt_cache_options: null
+      first_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+      last_id: turn_01a29de1-b0ff-7a52-9bfe-f3c8a50d901d
+      has_more: false
+- scenario: tools-message
+  filename: t6
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a29de1-b0ff-7a52-9bfe-f3b62531e957
+      object: agent.session.deleted
+      deleted: true

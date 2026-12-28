@@ -12,6 +12,7 @@
 //! ```
 
 // Database URL classification and sanitization
+pub mod agent;
 pub mod backend;
 
 // Strong types for storage operations (newtype pattern)
@@ -34,6 +35,7 @@ pub mod response;
 pub mod conversation;
 
 // Re-export commonly used types for convenience
+pub use agent::AgentStore;
 pub use backend::DatabaseBackend;
 pub use conversation::ConversationStore;
 pub use pool::{

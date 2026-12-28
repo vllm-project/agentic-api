@@ -14,6 +14,7 @@ use utoipa::OpenApi;
     ),
     components(schemas(
         FileUploadRequest,
+        agentic_core::types::agent_sessions::SessionEvent,
         agentic_core::types::io::FileSearchCall,
         agentic_core::types::io::FileSearchCallResult,
         agentic_core::types::io::FileSearchCallStatus,

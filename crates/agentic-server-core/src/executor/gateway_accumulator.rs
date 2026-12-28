@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES;
 use crate::events::{EventFrame, EventPayload, SSEEventType, WireEvent};
 use crate::executor::error::{ExecutorError, ExecutorResult};
+use crate::types::io::OutputItem;
 use crate::types::request_response::ResponsePayload;
 use crate::utils::common::{serialize_to_string, serialize_to_value};
 use serde_json::Value;
@@ -233,7 +236,8 @@ pub(super) fn checked_stream_event(frame: &EventFrame, max_bytes: usize) -> Exec
 }
 
 fn serialize_sse_frame(frame: &EventFrame) -> ExecutorResult<String> {
-    let event_json = serialize_to_string(&frame.wire).map_err(ExecutorError::JsonError)?;
+    let wire = response_wire(frame)?;
+    let event_json = serialize_to_string(&wire).map_err(ExecutorError::JsonError)?;
     let event_name =
         frame.wire.event_type.as_deref().filter(|event_name| {
             !event_name.is_empty() && !event_name.bytes().any(|byte| matches!(byte, b'\r' | b'\n'))
@@ -251,12 +255,68 @@ fn serialize_sse_frame(frame: &EventFrame) -> ExecutorResult<String> {
     Ok(chunk)
 }
 
+/// Responses introduces streamed argument/code fields empty. The canonical event keeps
+/// the complete call so other protocols can present it without reconstructing tool data.
+fn response_wire(frame: &EventFrame) -> ExecutorResult<Cow<'_, WireEvent>> {
+    let EventPayload::OutputItemAdded {
+        initial_item: Some(item),
+        ..
+    } = &frame.payload
+    else {
+        return Ok(Cow::Borrowed(&frame.wire));
+    };
+    let item = match item.as_ref() {
+        OutputItem::McpCall(call) => {
+            let mut call = call.clone();
+            call.arguments.clear();
+            OutputItem::McpCall(call)
+        }
+        OutputItem::CodeInterpreterCall(call) => {
+            let mut call = call.clone();
+            call.code.clear();
+            OutputItem::CodeInterpreterCall(call)
+        }
+        _ => return Ok(Cow::Borrowed(&frame.wire)),
+    };
+    let mut wire = frame.wire.clone();
+    wire.rest.insert("item".into(), serialize_to_value(&item)?);
+    Ok(Cow::Owned(wire))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::StorageError;
     use crate::events::normalize_sse_line;
     use crate::tool::ToolError;
+    use crate::types::io::output::{McpCall, McpCallStatus};
+
+    #[test]
+    fn responses_presentation_preserves_the_canonical_mcp_call() {
+        let call = OutputItem::McpCall(McpCall::new(
+            "mcp_test",
+            "docs",
+            "search",
+            r#"{"query":"sessions"}"#,
+            McpCallStatus::InProgress,
+            None,
+            None,
+        ));
+        let mut frame = EventFrame::output_item_added(&call, 0).unwrap();
+        let accumulator = GatewayStreamAccumulator::with_max_stream_event_bytes(DEFAULT_MAX_STREAM_EVENT_BYTES);
+        let (presented, _) = accumulator.present(&mut frame).unwrap().unwrap();
+        let (_, response) = parse_named_sse_event(&presented.content);
+        assert_eq!(response["item"]["arguments"], "");
+        assert_eq!(frame.wire.rest["item"]["arguments"], r#"{"query":"sessions"}"#);
+        let EventPayload::OutputItemAdded {
+            initial_item: Some(item),
+            ..
+        } = frame.payload
+        else {
+            panic!("canonical added event must retain its typed item");
+        };
+        assert_eq!(serde_json::to_value(item).unwrap(), serde_json::to_value(call).unwrap());
+    }
 
     fn parse_named_sse_event(chunk: &str) -> (&str, serde_json::Value) {
         let body = chunk.strip_suffix("\n\n").expect("SSE event terminator");

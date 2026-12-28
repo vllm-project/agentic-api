@@ -136,6 +136,18 @@ impl utoipa::PartialSchema for InputItem {
         OneOfBuilder::new()
             .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
             .item(message_branch)
+            .item(
+                ObjectBuilder::new()
+                    .property(
+                        "type",
+                        ObjectBuilder::new()
+                            .schema_type(SchemaType::new(Type::String))
+                            .enum_values(Some(["item_reference"])),
+                    )
+                    .property("id", string_schema())
+                    .required("type")
+                    .required("id"),
+            )
             .item(tagged_ref("function_call", "InputFunctionToolCall"))
             .item(tagged_ref("code_interpreter_call", "CodeInterpreterCall"))
             .item(tagged_ref("function_call_output", "FunctionToolResultMessage"))

@@ -29,6 +29,7 @@ impl InputItem {
             | Self::Reasoning(_)
             | Self::McpListTools(_)
             | Self::Compaction(_)
+            | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
     }
@@ -60,6 +61,7 @@ impl InputItem {
             | Self::Reasoning(_)
             | Self::McpListTools(_)
             | Self::Compaction(_)
+            | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
     }
@@ -86,6 +88,7 @@ impl InputItem {
             | Self::Reasoning(_)
             | Self::McpListTools(_)
             | Self::Compaction(_)
+            | Self::ItemReference { .. }
             | Self::CompactionTrigger
             | Self::FileSearchCall(_)
             | Self::WebSearchCall(_)

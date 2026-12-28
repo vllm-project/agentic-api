@@ -1,11 +1,49 @@
 //! Explicit request-scoped tool preparation after public rehydration.
 
-use crate::executor::error::ExecutorResult;
+use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::rehydrate::apply_effective_settings;
-use crate::executor::request::RequestContext;
-use crate::tool::{ToolSearchHandler, ToolSearchState};
+use crate::executor::request::{ExecutionContext, RequestContext};
+use crate::tool::{McpDiscoveryState, ToolSearchHandler, ToolSearchState};
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::ResponsesTool;
+
+/// Validate a rehydrated request and prepare the shared inference/tool path.
+pub(super) async fn prepare_execution(
+    ctx: RequestContext,
+    exec: &ExecutionContext,
+    controlled: bool,
+) -> ExecutorResult<(RequestContext, Option<ToolSearchState>)> {
+    if controlled
+        && (!ctx.original_request.stream
+            || !ctx.enriched_request.multi_agent_enabled()
+            || ctx.original_request.input.has_compaction_trigger())
+    {
+        return Err(ExecutorError::InvalidRequest(
+            "run control requires streaming multi-agent inference".into(),
+        ));
+    }
+    // Fail before any tool preparation or response event if the model can't be given this input:
+    // a missing referenced file returns its JSON 404 and a mismatched file type its 400 first.
+    let files = exec.file_handler.resolve(&ctx.enriched_request.input).await?;
+    ctx.enriched_request.input.normalized_model_input(&[], &files)?;
+    let (ctx, tools) = prepare_request_tools(ctx)?;
+    // Fails before a stream reports success or a background job is queued; MCP names are checked once a turn
+    // discovers them. A multi-agent run checks each agent once its searched tools are loaded, before its first event;
+    // a compaction turn runs no agent, so it is checked here.
+    if ctx.original_request.input.has_compaction_trigger() || !ctx.enriched_request.multi_agent_enabled() {
+        ctx.validate_function_tool_choice(McpDiscoveryState::PreDiscovery)?;
+    } else {
+        // An MCP server label needs no agent's tools, so it is checked before any MCP listing here too.
+        ctx.enriched_request.validate_mcp_tool_choice_servers()?;
+    }
+    // Resolve file-search resources before a streaming response can report success.
+    for tool in ctx.enriched_request.tools.iter().flatten() {
+        if let ResponsesTool::FileSearch(params) = tool {
+            exec.gateway_executors.file_search_handler().prepare(params).await?;
+        }
+    }
+    Ok((ctx, tools))
+}
 
 /// Prepare the tool-search projection for a fully rehydrated public request.
 ///
