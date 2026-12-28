@@ -31,7 +31,8 @@ GROUPS = {
     "validation": ("validation",),
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
-    "multi-agent": ("multi-agent-validation", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
+    "multi-agent": ("multi-agent-validation", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store",
+                    "multi-agent-interrupt-queued", "multi-agent-interrupt-root"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -183,6 +184,10 @@ def multi_agent(client, direct, model, scenario):
         body["input"] = "Create a worker subagent to spell out the numbers 1 through 1000. Immediately interrupt that worker while it is running. Then send the same worker a follow-up task to reply with STOPPED and wait for it. Do not create a second worker. Report its final reply."
     if scenario == "multi-agent-invalid-target":
         body["input"] = "Test error recovery: first try sending the message hello to the nonexistent subagent subagent_00000000000000000000000000000000; also attempt to interrupt that nonexistent subagent. Actually invoke both tools and report their errors. Then create a real worker to compute 17 * 19, wait for it, and report its result."
+    if scenario == "multi-agent-interrupt-queued":
+        body["input"] = "Create a worker subagent to spell out the numbers 1 through 1000. While it is still running, send it a follow-up task asking it to reply QUEUED, then immediately interrupt it. Do not send anything else. Wait for the worker, then report every reply it gave."
+    if scenario == "multi-agent-interrupt-root":
+        body["input"] = "Create one subagent and instruct it to call its interrupt tool on the root agent /root, then report the exact tool result to you. Wait for that subagent and report what it said."
     if scenario == "multi-agent-deferred-tools":
         body["agent"]["tools"] = [
             {"type": "function", "name": "delayed_weather", "description": "Get deferred weather for a city.", "defer_loading": True, "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}},
@@ -228,11 +233,12 @@ def multi_agent(client, direct, model, scenario):
             raise RuntimeError("Model did not create a subagent")
         if scenario == "multi-agent-nested" and not any(event["subagent"]["parent_agent_id"] in subagents for event in events if event["type"] == "agent.session.subagent.created"):
             raise RuntimeError("Model did not delegate to a grandchild")
-        child_types = set()
+        child_types, child_text = set(), ""
         for index, subagent in enumerate(sorted(subagents)):
             child_items = send(client, f"multi-created-child-{index}-items", "GET", path + "/subagents/" + subagent + "/items", params={"order": "asc"})
             child_items.raise_for_status()
             child_types.update(item["type"] for item in child_items.json()["data"])
+            child_text += json.dumps(child_items.json()["data"])
             if scenario == "multi-agent-history":
                 child_history_edges(client, direct, model, path, subagent, child_items.json()["data"])
             for child_turn in dict.fromkeys(item["turn_id"] for item in child_items.json()["data"]):
@@ -263,6 +269,11 @@ def multi_agent(client, direct, model, scenario):
             raise RuntimeError(f"Mixed tool scenario was not exercised: root={item_types}, children={child_types}")
         if scenario == "multi-agent-deferred-tools" and not any(item.get("name") == "delayed_weather" for item in items.json()["data"]):
             raise RuntimeError("Root did not load and call the deferred function")
+        if scenario == "multi-agent-interrupt-queued" and not {"interrupt_subagent_call", "send_subagent_input_call"} <= item_types:
+            raise RuntimeError("Model did not queue a task before interrupting")
+        # OpenAI rejects an interrupt that targets the root with this tool result and records no call item.
+        if scenario == "multi-agent-interrupt-root" and ("not a spawned agent" not in child_text or "interrupt_subagent_call" in child_types):
+            raise RuntimeError(f"Root interrupt was not rejected as OpenAI records it: children={child_types}")
         if scenario == "multi-agent-interrupt" and "interrupt_subagent_call" not in item_types:
             raise RuntimeError("Model did not exercise interruption")
         turns = send(client, "multi-turns", "GET", path + "/turns", params={"order": "asc", "limit": 100})

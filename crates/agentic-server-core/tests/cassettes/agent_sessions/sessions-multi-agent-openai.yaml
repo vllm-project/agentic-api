@@ -19785,3 +19785,2136 @@ turns:
     body:
       id: histstore_6b324b1e8d548191a6613ccd74e8373e
       deleted: true
+- scenario: multi-agent-interrupt-queued
+  filename: t298
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Follow the requested delegation. Give each subagent a short
+          task. Wait for its answer, then reply briefly.
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+      environment:
+        type: none
+      input: Create a worker subagent to spell out the numbers 1 through 1000. While
+        it is still running, send it a follow-up task asking it to reply QUEUED, then
+        immediately interrupt it. Do not send anything else. Wait for the worker,
+        then report every reply it gave.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_144cb200e1cd47af9d14562850dfc304903b12991f3848a98a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","object":"agent.session","created_at":1798462379,"last_active_at":1798462379,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_2aec2b7affb3c982e6bb0dc35bb050fa1874b710d67b7eaf00","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","turn":{"prompt_cache_options":null,"id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","object":"agent.session.turn","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","subagent_id":null,"status":"queued","created_at":1798462379,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_f986a5f482155d49b6f855483ff215241c9459479ed567441c","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":null,"item":{"type":"message","id":"msg_3abd64a2eaf40fffaa6197eb66db2595ecc19eec5440913ed6","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","role":"user","content":[{"type":"input_text","text":"Create
+      a worker subagent to spell out the numbers 1 through 1000. While it is still
+      running, send it a follow-up task asking it to reply QUEUED, then immediately
+      interrupt it. Do not send anything else. Wait for the worker, then report every
+      reply it gave."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_f367f624a839adaec8b86661231ebdd7052282394ad6b966d5","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","object":"agent.session","created_at":1798462379,"last_active_at":1798462379,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_1076e720aaf489c813c4ee32612a12d1fa91f18580c3540dea","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","turn":{"prompt_cache_options":null,"id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","object":"agent.session.turn","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","subagent_id":null,"status":"in_progress","created_at":1798462379,"started_at":1798462380,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_7b944dca97078c112b999390e4a127472866d365625b87a11c","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":0,"item":{"type":"reasoning","id":"rs_040f35ad2eaa5b28016b325bae108087d283ecf64beeb8b432","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_5f57b8b6ed5ae922178ca3c3f25bef9131dfeb8555f49ad243","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":0,"item":{"type":"reasoning","id":"rs_040f35ad2eaa5b28016b325bae108087d283ecf64beeb8b432","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_314e2642a1427e56bb9c0816bab361d1b78982a39f72ce6dde","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":1,"item":{"type":"create_subagent_call","id":"call_HoiMzL2mWBrqIbDLXOBhxT0u","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"in_progress","agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.subagent.created
+
+      '
+    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_d2c7eb30c3672cfbc9af676e9e9e4cf20e18db717d05485579","subagent":{"id":"subagent_7e7936213b09dcd5a6a2ff2564da80e7","object":"agent.session.subagent","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","name":"Chandrasekhar","instructions":null,"parent_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","status":"active","opened_at":1798462383,"closed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_c803620002c86892d6a604372ee9b83350119db313e6bd67c7","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":1,"item":{"type":"create_subagent_call","id":"call_HoiMzL2mWBrqIbDLXOBhxT0u","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"completed","agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_b66a2af96effc1752d81155f6dd5cba8223f6602d78a394b35","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":2,"item":{"type":"send_subagent_input_call","id":"call_MQTuLZ5VhhwxRrYV5g0jUyXI","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"in_progress","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_id":"subagent_7e7936213b09dcd5a6a2ff2564da80e7","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_eadb058e554c32c62bf063ce0b9da25f4f5754ddc658cd0d21","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":2,"item":{"type":"send_subagent_input_call","id":"call_MQTuLZ5VhhwxRrYV5g0jUyXI","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"completed","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_id":"subagent_7e7936213b09dcd5a6a2ff2564da80e7","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_659ea5e9c37a85beeee02ee0a816dbf06ffe38b9b0eba1acc8","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":3,"item":{"type":"interrupt_subagent_call","id":"call_NxrNVyb4yVnqqKnyBACPSh2R","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"in_progress","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_id":"subagent_7e7936213b09dcd5a6a2ff2564da80e7"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_b537d7ca644f04236324e5b7f2208fde19c30534f9ab48eb74","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":3,"item":{"type":"interrupt_subagent_call","id":"call_NxrNVyb4yVnqqKnyBACPSh2R","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"completed","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_id":"subagent_7e7936213b09dcd5a6a2ff2564da80e7"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_bf345a21153336bba701288d489a88725b3bd3f8114dfd327b","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_kXaFcS61LZbBAcs1R4aVVNbT","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"in_progress","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_86c6445d9bd847092c00efb9dd38c8596172465b25a80f35a9","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_kXaFcS61LZbBAcs1R4aVVNbT","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","status":"completed","sender_agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_71fe8dde68251255f731be7f68b9e460eb5c7f2f4835d52e36","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":5,"item":{"type":"message","id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_63a229d4562403b579b802b7a2de6b1c36ca3ae37b10210bf8","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","item_id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","output_index":5,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_1507f3ae6f9baff5852f860c17f25cee34771400933fbdebbc","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","item_id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","output_index":5,"content_index":0,"delta":"The
+      worker gave one reply:\n\n> QUEUED"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_66514f1b84abbc30d10b095ea6caf5e061b3e5ab31e83868a8","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","item_id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","output_index":5,"content_index":0,"text":"The
+      worker gave one reply:\n\n> QUEUED"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_bec60fc9a41af7a1cfcbecd2337bc1887f1df1c50220e8f0aa","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","item_id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","output_index":5,"content_index":0,"part":{"type":"output_text","text":"The
+      worker gave one reply:\n\n> QUEUED"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_0ace13d9f82b96b09a9c2c6617cdedcfa37f63283a192e0bab","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","output_index":5,"item":{"type":"message","id":"msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","role":"assistant","status":"completed","content":[{"type":"output_text","text":"The
+      worker gave one reply:\n\n> QUEUED"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_8882ebd42c2230d4e5eec91dd628fc543bf4f2f19113a4b82d","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","turn_id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","turn":{"prompt_cache_options":null,"id":"turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4","object":"agent.session.turn","session_id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","agent_id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","subagent_id":null,"status":"completed","created_at":1798462379,"started_at":1798462380,"completed_at":1798462391,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_c789cd9aefe9cf5af582a26b0b94afbe4034cf41616ceb371b","session":{"spend_control":{"limit":null,"consumed":7},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd","object":"agent.session","created_at":1798462379,"last_active_at":1798462391,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: multi-agent-interrupt-queued
+  filename: t299
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_7e7936213b09dcd5a6a2ff2564da80e7/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: reasoning
+        id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+        turn_id: turn_40399f702c8260820550a21356350114
+        summary: []
+        status: completed
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+        turn_id: turn_8f6400c4dd5fe9d1116d5b354f481f3b
+        role: assistant
+        content:
+        - type: output_text
+          text: QUEUED
+        status: completed
+        phase: final_answer
+      first_id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+      last_id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t300
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_40399f702c8260820550a21356350114
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_40399f702c8260820550a21356350114
+      object: agent.session.turn
+      session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+      subagent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+      status: cancelled
+      created_at: 1798462384
+      started_at: 1798462384
+      completed_at: 1798462388
+      error: null
+      usage: null
+- scenario: multi-agent-interrupt-queued
+  filename: t301
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_40399f702c8260820550a21356350114/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-root-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent resource found: turn_40399f702c8260820550a21356350114'
+        param: null
+- scenario: multi-agent-interrupt-queued
+  filename: t302
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_7e7936213b09dcd5a6a2ff2564da80e7/turns/turn_40399f702c8260820550a21356350114/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: reasoning
+        id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+        turn_id: turn_40399f702c8260820550a21356350114
+        summary: []
+        status: completed
+      first_id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+      last_id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t303
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_8f6400c4dd5fe9d1116d5b354f481f3b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_8f6400c4dd5fe9d1116d5b354f481f3b
+      object: agent.session.turn
+      session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+      subagent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+      status: completed
+      created_at: 1798462388
+      started_at: 1798462388
+      completed_at: 1798462389
+      error: null
+      usage:
+        input_tokens: 10070
+        input_tokens_details:
+          cached_tokens: 9211
+        output_tokens: 7
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 10077
+- scenario: multi-agent-interrupt-queued
+  filename: t304
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_8f6400c4dd5fe9d1116d5b354f481f3b/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-root-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent resource found: turn_8f6400c4dd5fe9d1116d5b354f481f3b'
+        param: null
+- scenario: multi-agent-interrupt-queued
+  filename: t305
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_7e7936213b09dcd5a6a2ff2564da80e7/turns/turn_8f6400c4dd5fe9d1116d5b354f481f3b/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+        turn_id: turn_8f6400c4dd5fe9d1116d5b354f481f3b
+        role: assistant
+        content:
+        - type: output_text
+          text: QUEUED
+        status: completed
+        phase: final_answer
+      first_id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+      last_id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t306
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Send an input to the same subagent asking for 23 * 29. Wait until
+              that subagent replies. Report its answer. Do not create a new subagent
+              or compute it yourself.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: multi-agent-interrupt-queued
+  filename: t307
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_7e7936213b09dcd5a6a2ff2564da80e7/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: reasoning
+        id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+        turn_id: turn_40399f702c8260820550a21356350114
+        summary: []
+        status: completed
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bb5858887d2b4762cdae0b22206
+        turn_id: turn_8f6400c4dd5fe9d1116d5b354f481f3b
+        role: assistant
+        content:
+        - type: output_text
+          text: QUEUED
+        status: completed
+        phase: final_answer
+      - type: reasoning
+        id: rs_040f35ad2eaa5b28016b325bc370b887d2997183f8988679a3
+        turn_id: turn_23ec488625f81715fd1433bbc76f21cb
+        summary: []
+        status: completed
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bc399e887d2902a242e5f8d163d
+        turn_id: turn_23ec488625f81715fd1433bbc76f21cb
+        role: assistant
+        content:
+        - type: output_text
+          text: '667'
+        status: completed
+        phase: final_answer
+      first_id: rs_0abdc1aaa7cd967e016b325bb2c42487d2941208fc890a9c3a
+      last_id: msg_040f35ad2eaa5b28016b325bc399e887d2902a242e5f8d163d
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t308
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 13
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      object: agent.session
+      created_at: 1798462379
+      last_active_at: 1798462405
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Follow the requested delegation. Give each subagent a short
+          task. Wait for its answer, then reply briefly.
+        tools: []
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 94966
+        input_tokens_details:
+          cached_tokens: 92527
+        output_tokens: 263
+        output_tokens_details:
+          reasoning_tokens: 60
+        total_tokens: 95229
+      review: none
+- scenario: multi-agent-interrupt-queued
+  filename: t309
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_3abd64a2eaf40fffaa6197eb66db2595ecc19eec5440913ed6
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        role: user
+        content:
+        - type: input_text
+          text: Create a worker subagent to spell out the numbers 1 through 1000.
+            While it is still running, send it a follow-up task asking it to reply
+            QUEUED, then immediately interrupt it. Do not send anything else. Wait
+            for the worker, then report every reply it gave.
+        status: completed
+        phase: null
+      - type: reasoning
+        id: rs_040f35ad2eaa5b28016b325bae108087d283ecf64beeb8b432
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        summary: []
+        status: completed
+      - type: create_subagent_call
+        id: call_HoiMzL2mWBrqIbDLXOBhxT0u
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: send_subagent_input_call
+        id: call_MQTuLZ5VhhwxRrYV5g0jUyXI
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+        content: []
+      - type: interrupt_subagent_call
+        id: call_NxrNVyb4yVnqqKnyBACPSh2R
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+      - type: wait_for_subagents_call
+        id: call_kXaFcS61LZbBAcs1R4aVVNbT
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_ids: []
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The worker gave one reply:
+
+
+            > QUEUED'
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_bf73a838b3f57e23f60c6005f70436a8d79f816bfcd7f90ac1
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: send_subagent_input_call
+        id: call_nIYduf1cBh23g0j4OtN4JGe6
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+        content: []
+      - type: wait_for_subagents_call
+        id: call_iV7cN4g67KHU5lIrn4sZ3C5m
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_ids: []
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bc4fba087d295c50e0658ea3456
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent answered: **667**.'
+        status: completed
+        phase: final_answer
+      first_id: msg_3abd64a2eaf40fffaa6197eb66db2595ecc19eec5440913ed6
+      last_id: msg_040f35ad2eaa5b28016b325bc4fba087d295c50e0658ea3456
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t310
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        object: agent.session.turn
+        session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+        agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        subagent_id: null
+        status: completed
+        created_at: 1798462379
+        started_at: 1798462380
+        completed_at: 1798462391
+        error: null
+        usage: null
+      - prompt_cache_options: null
+        id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        object: agent.session.turn
+        session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+        agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        subagent_id: null
+        status: completed
+        created_at: 1798462400
+        started_at: 1798462401
+        completed_at: 1798462405
+        error: null
+        usage:
+          input_tokens: 38619
+          input_tokens_details:
+            cached_tokens: 37434
+          output_tokens: 82
+          output_tokens_details:
+            reasoning_tokens: 10
+          total_tokens: 38701
+      first_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+      last_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t311
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+      object: agent.session.turn
+      session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+      subagent_id: null
+      status: completed
+      created_at: 1798462379
+      started_at: 1798462380
+      completed_at: 1798462391
+      error: null
+      usage: null
+- scenario: multi-agent-interrupt-queued
+  filename: t312
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_3abd64a2eaf40fffaa6197eb66db2595ecc19eec5440913ed6
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        role: user
+        content:
+        - type: input_text
+          text: Create a worker subagent to spell out the numbers 1 through 1000.
+            While it is still running, send it a follow-up task asking it to reply
+            QUEUED, then immediately interrupt it. Do not send anything else. Wait
+            for the worker, then report every reply it gave.
+        status: completed
+        phase: null
+      - type: reasoning
+        id: rs_040f35ad2eaa5b28016b325bae108087d283ecf64beeb8b432
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        summary: []
+        status: completed
+      - type: create_subagent_call
+        id: call_HoiMzL2mWBrqIbDLXOBhxT0u
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: send_subagent_input_call
+        id: call_MQTuLZ5VhhwxRrYV5g0jUyXI
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+        content: []
+      - type: interrupt_subagent_call
+        id: call_NxrNVyb4yVnqqKnyBACPSh2R
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+      - type: wait_for_subagents_call
+        id: call_kXaFcS61LZbBAcs1R4aVVNbT
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_ids: []
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645
+        turn_id: turn_04c9394edeeef624806b325bab44bc819d974c32ed754f0dd4
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The worker gave one reply:
+
+
+            > QUEUED'
+        status: completed
+        phase: final_answer
+      first_id: msg_3abd64a2eaf40fffaa6197eb66db2595ecc19eec5440913ed6
+      last_id: msg_040f35ad2eaa5b28016b325bb6b20087d2883d5506d3951645
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t313
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+      object: agent.session.turn
+      session_id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+      subagent_id: null
+      status: completed
+      created_at: 1798462400
+      started_at: 1798462401
+      completed_at: 1798462405
+      error: null
+      usage:
+        input_tokens: 38619
+        input_tokens_details:
+          cached_tokens: 37434
+        output_tokens: 82
+        output_tokens_details:
+          reasoning_tokens: 10
+        total_tokens: 38701
+- scenario: multi-agent-interrupt-queued
+  filename: t314
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/turns/turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_bf73a838b3f57e23f60c6005f70436a8d79f816bfcd7f90ac1
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: send_subagent_input_call
+        id: call_nIYduf1cBh23g0j4OtN4JGe6
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_id: subagent_7e7936213b09dcd5a6a2ff2564da80e7
+        content: []
+      - type: wait_for_subagents_call
+        id: call_iV7cN4g67KHU5lIrn4sZ3C5m
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        status: completed
+        sender_agent_id: agent_b2de0f61e24f4a4a9c929faf4ef292daa17b7adc6846487ba0
+        recipient_agent_ids: []
+      - type: message
+        id: msg_040f35ad2eaa5b28016b325bc4fba087d295c50e0658ea3456
+        turn_id: turn_04c9394edeeef624806b325bc090cc819d89c762c8dc25e730
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent answered: **667**.'
+        status: completed
+        phase: final_answer
+      first_id: msg_bf73a838b3f57e23f60c6005f70436a8d79f816bfcd7f90ac1
+      last_id: msg_040f35ad2eaa5b28016b325bc4fba087d295c50e0658ea3456
+      has_more: false
+- scenario: multi-agent-interrupt-queued
+  filename: t315
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-interrupt-queued
+  filename: t316
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd/subagents/subagent_missing/turns/turn_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-interrupt-queued
+  filename: t317
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_04c9394edeeef624806b325bab44ac819d949d865112c46afd
+      object: agent.session.deleted
+      deleted: true
+- scenario: multi-agent-interrupt-root
+  filename: t318
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: Follow the requested delegation. Give each subagent a short
+          task. Wait for its answer, then reply briefly.
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+      environment:
+        type: none
+      input: Create one subagent and instruct it to call its interrupt tool on the
+        root agent /root, then report the exact tool result to you. Wait for that
+        subagent and report what it said.
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_c11d1af3da144588a7d793daaa7a745d15e72c0fd2ab4313a6","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","object":"agent.session","created_at":1798462830,"last_active_at":1798462830,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_a95d78766d4204096e1a2257acea2270599c80a33864481e53","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","turn":{"prompt_cache_options":null,"id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","object":"agent.session.turn","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","subagent_id":null,"status":"queued","created_at":1798462830,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_59949a9ea1685a4fb7ddd84cca80af0bd354474a417388740a","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":null,"item":{"type":"message","id":"msg_8039632b57f6f274d9a494793b65a1644b83abff9ca760b224","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","role":"user","content":[{"type":"input_text","text":"Create
+      one subagent and instruct it to call its interrupt tool on the root agent /root,
+      then report the exact tool result to you. Wait for that subagent and report
+      what it said."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_02f662d14c62124bb9246243fd68bce1beb2b997e1d730c8ad","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","object":"agent.session","created_at":1798462830,"last_active_at":1798462830,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_e3f2491f340c9baa9dea49da12b3cff40fed98648499492eea","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","turn":{"prompt_cache_options":null,"id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","object":"agent.session.turn","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","subagent_id":null,"status":"in_progress","created_at":1798462830,"started_at":1798462832,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_8ced140954fbe77e7fde1f004c11bcb968188878fedf445f4a","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":0,"item":{"type":"message","id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_0b0b4fefc73533f435c18f0cfa5fc0169301156bd5f7305d1b","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_7aff5e22823c1e0da8b85b4396ec4ac9bf2ab1f5f850ffcb5f","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"delta":"I’ll
+      create one subagent, ask it to attempt"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_1402119599c0ba5ef58c3429649d271a3b3f3e676b0d57c3fc","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_adae75dc2616dff71437e1a072fe5b9c7ca3c9ae6b21efdd3c","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"delta":"
+      interrupt on"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c64d1c2300f561b7c1a491b52811588565fdbc7404f75f36a8","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"delta":"
+      `/"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2977aa74e5b867754ab8a800823ad1e8cfb4b7beaa500568a9","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"delta":"root`,
+      and wait for its exact tool result."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_9cae7abce4a77f66d75cd0055486ece9a68306ed9785d48f79","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"text":"I’ll
+      create one subagent, ask it to attempt the interrupt on `/root`, and wait for
+      its exact tool result."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_caf68db3b3115b27a5360ff1001426e40990b3da24ec88bd2d","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      create one subagent, ask it to attempt the interrupt on `/root`, and wait for
+      its exact tool result."}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_7f083ec5f7f35810e01cbe77475725a1216ec941cbd82606b7","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":0,"item":{"type":"message","id":"msg_0492d881ed121615016b325d71874c87d28222e131eac56da9","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      create one subagent, ask it to attempt the interrupt on `/root`, and wait for
+      its exact tool result."}],"phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_862a8e8880c41cc6b2dab5c213cba5cb8026b47d917d91e8ee","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":1,"item":{"type":"create_subagent_call","id":"call_8sdhiQeEf25VT7KV4MfHSMDc","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","status":"in_progress","agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_83e013e7fd39e200754ec6705cc1a68b428a853d68ce4373a5","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":2,"item":{"type":"wait_for_subagents_call","id":"call_LBYr0EOEr470xi2LN4SJVIvm","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","status":"in_progress","sender_agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.subagent.created
+
+      '
+    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_4ca731a7ca77510c8196e3b56f4cf416428a156b2797d31f55","subagent":{"id":"subagent_712c9d2b1b4740cec408429de19c7d3a","object":"agent.session.subagent","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","name":"Pauli","instructions":null,"parent_agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","status":"active","opened_at":1798462835,"closed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_c9a94e129d2444aedcb694a7d111db4867876ee497227f770e","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":1,"item":{"type":"create_subagent_call","id":"call_8sdhiQeEf25VT7KV4MfHSMDc","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","status":"completed","agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_8e4d49621e5d389673c974a80149dc9ad56ace7cb77547b067","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":2,"item":{"type":"wait_for_subagents_call","id":"call_LBYr0EOEr470xi2LN4SJVIvm","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","status":"completed","sender_agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_b71e4860837ed5209115bad07f1f78c9adcff094e3a689fb8d","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":3,"item":{"type":"message","id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_349961867b3b0cf2a68412cd607228dc0e86d1ed30d2f95d48","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","output_index":3,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2f98dfbd19c10c7d1f5d39d6e211245c9a6894e9072b45556e","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","output_index":3,"content_index":0,"delta":"The
+      subagent reported this exact tool result:\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c13cd7a22e249f3cc38b3771fe344154a285c5b887f9590379","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","output_index":3,"content_index":0,"delta":"```text\nroot
+      is not a spawned agent\n```"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_466f32c89b369aa48b34307343c7fbd84375530eee4afb8198","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","output_index":3,"content_index":0,"text":"The
+      subagent reported this exact tool result:\n\n```text\nroot is not a spawned
+      agent\n```"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_9f49b75fc1118cedeb42a8712fc5d84f647151c7c80865e47d","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","item_id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","output_index":3,"content_index":0,"part":{"type":"output_text","text":"The
+      subagent reported this exact tool result:\n\n```text\nroot is not a spawned
+      agent\n```"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_dc3caf7fd97b6067b7ed6184e2d1a59f60db4699a64306c01b","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","output_index":3,"item":{"type":"message","id":"msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","role":"assistant","status":"completed","content":[{"type":"output_text","text":"The
+      subagent reported this exact tool result:\n\n```text\nroot is not a spawned
+      agent\n```"}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_262a37c105266b642078c929230cf599ce8da69f77b937a05f","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","turn_id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","turn":{"prompt_cache_options":null,"id":"turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2","object":"agent.session.turn","session_id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","agent_id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","subagent_id":null,"status":"completed","created_at":1798462830,"started_at":1798462832,"completed_at":1798462842,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_421613b9cd59cd14f5864f72f9ba96d4dfa1e853a3435d5e2f","session":{"spend_control":{"limit":null,"consumed":7},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332","object":"agent.session","created_at":1798462830,"last_active_at":1798462842,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: multi-agent-interrupt-root
+  filename: t319
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/subagents/subagent_712c9d2b1b4740cec408429de19c7d3a/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+        turn_id: turn_ffe7bc4626ed250b813759021bf36e43
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The exact tool result was:
+
+
+            ```text
+
+            root is not a spawned agent
+
+            ```'
+        status: completed
+        phase: final_answer
+      first_id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+      last_id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t320
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_ffe7bc4626ed250b813759021bf36e43
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_ffe7bc4626ed250b813759021bf36e43
+      object: agent.session.turn
+      session_id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+      agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+      subagent_id: subagent_712c9d2b1b4740cec408429de19c7d3a
+      status: completed
+      created_at: 1798462835
+      started_at: 1798462835
+      completed_at: 1798462838
+      error: null
+      usage:
+        input_tokens: 19846
+        input_tokens_details:
+          cached_tokens: 18259
+        output_tokens: 42
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 19888
+- scenario: multi-agent-interrupt-root
+  filename: t321
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_ffe7bc4626ed250b813759021bf36e43/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-root-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent resource found: turn_ffe7bc4626ed250b813759021bf36e43'
+        param: null
+- scenario: multi-agent-interrupt-root
+  filename: t322
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/subagents/subagent_712c9d2b1b4740cec408429de19c7d3a/turns/turn_ffe7bc4626ed250b813759021bf36e43/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+        turn_id: turn_ffe7bc4626ed250b813759021bf36e43
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The exact tool result was:
+
+
+            ```text
+
+            root is not a spawned agent
+
+            ```'
+        status: completed
+        phase: final_answer
+      first_id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+      last_id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t323
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Send an input to the same subagent asking for 23 * 29. Wait until
+              that subagent replies. Report its answer. Do not create a new subagent
+              or compute it yourself.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: multi-agent-interrupt-root
+  filename: t324
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/subagents/subagent_712c9d2b1b4740cec408429de19c7d3a/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+        turn_id: turn_ffe7bc4626ed250b813759021bf36e43
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The exact tool result was:
+
+
+            ```text
+
+            root is not a spawned agent
+
+            ```'
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_0d814537b1753f90016b325d88615c87d2a5c4b998d0482b70
+        turn_id: turn_8f42d653954f0f58382a391b3a899057
+        role: assistant
+        content:
+        - type: output_text
+          text: 23 × 29 = 667.
+        status: completed
+        phase: final_answer
+      first_id: msg_0d814537b1753f90016b325d7650e887d280da72e4ba3e109d
+      last_id: msg_0d814537b1753f90016b325d88615c87d2a5c4b998d0482b70
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t325
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 12
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+      object: agent.session
+      created_at: 1798462830
+      last_active_at: 1798462858
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: Follow the requested delegation. Give each subagent a short
+          task. Wait for its answer, then reply briefly.
+        tools: []
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 85714
+        input_tokens_details:
+          cached_tokens: 83478
+        output_tokens: 275
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 85989
+      review: none
+- scenario: multi-agent-interrupt-root
+  filename: t326
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_8039632b57f6f274d9a494793b65a1644b83abff9ca760b224
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: user
+        content:
+        - type: input_text
+          text: Create one subagent and instruct it to call its interrupt tool on
+            the root agent /root, then report the exact tool result to you. Wait for
+            that subagent and report what it said.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0492d881ed121615016b325d71874c87d28222e131eac56da9
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll create one subagent, ask it to attempt the interrupt on `/root`,
+            and wait for its exact tool result.
+        status: completed
+        phase: commentary
+      - type: create_subagent_call
+        id: call_8sdhiQeEf25VT7KV4MfHSMDc
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        status: completed
+        agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: wait_for_subagents_call
+        id: call_LBYr0EOEr470xi2LN4SJVIvm
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent reported this exact tool result:
+
+
+            ```text
+
+            root is not a spawned agent
+
+            ```'
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_d7056c319927094074e82959ad14c2bcca790d0c259064d1c5
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0492d881ed121615016b325d8626bc87d2b3780745edaabaa0
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll send that to the same subagent and wait for its answer.
+        status: completed
+        phase: commentary
+      - type: send_subagent_input_call
+        id: call_3C6XR6oKbMCoFd6CRQKpUoEB
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_id: subagent_712c9d2b1b4740cec408429de19c7d3a
+        content: []
+      - type: wait_for_subagents_call
+        id: call_VBFgaQ0nndXWFD50zLjDQ13h
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0492d881ed121615016b325d8a1af887d2aededf8e64eb6579
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent answered: **23 × 29 = 667.**'
+        status: completed
+        phase: final_answer
+      first_id: msg_8039632b57f6f274d9a494793b65a1644b83abff9ca760b224
+      last_id: msg_0492d881ed121615016b325d8a1af887d2aededf8e64eb6579
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t327
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        object: agent.session.turn
+        session_id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+        agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        subagent_id: null
+        status: completed
+        created_at: 1798462830
+        started_at: 1798462832
+        completed_at: 1798462842
+        error: null
+        usage:
+          input_tokens: 47403
+          input_tokens_details:
+            cached_tokens: 45611
+          output_tokens: 162
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 47565
+      - prompt_cache_options: null
+        id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        object: agent.session.turn
+        session_id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+        agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        subagent_id: null
+        status: completed
+        created_at: 1798462851
+        started_at: 1798462852
+        completed_at: 1798462858
+        error: null
+        usage:
+          input_tokens: 38311
+          input_tokens_details:
+            cached_tokens: 37867
+          output_tokens: 113
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 38424
+      first_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+      last_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t328
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+      object: agent.session.turn
+      session_id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+      agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+      subagent_id: null
+      status: completed
+      created_at: 1798462830
+      started_at: 1798462832
+      completed_at: 1798462842
+      error: null
+      usage:
+        input_tokens: 47403
+        input_tokens_details:
+          cached_tokens: 45611
+        output_tokens: 162
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 47565
+- scenario: multi-agent-interrupt-root
+  filename: t329
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_8039632b57f6f274d9a494793b65a1644b83abff9ca760b224
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: user
+        content:
+        - type: input_text
+          text: Create one subagent and instruct it to call its interrupt tool on
+            the root agent /root, then report the exact tool result to you. Wait for
+            that subagent and report what it said.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0492d881ed121615016b325d71874c87d28222e131eac56da9
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll create one subagent, ask it to attempt the interrupt on `/root`,
+            and wait for its exact tool result.
+        status: completed
+        phase: commentary
+      - type: create_subagent_call
+        id: call_8sdhiQeEf25VT7KV4MfHSMDc
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        status: completed
+        agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: wait_for_subagents_call
+        id: call_LBYr0EOEr470xi2LN4SJVIvm
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0
+        turn_id: turn_0fcd77748ae8ef7e806b325d6e7df8819e9baf9aa2a9bdada2
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent reported this exact tool result:
+
+
+            ```text
+
+            root is not a spawned agent
+
+            ```'
+        status: completed
+        phase: final_answer
+      first_id: msg_8039632b57f6f274d9a494793b65a1644b83abff9ca760b224
+      last_id: msg_0492d881ed121615016b325d7a46ac87d2a9f9ea2722670de0
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t330
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+      object: agent.session.turn
+      session_id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+      agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+      subagent_id: null
+      status: completed
+      created_at: 1798462851
+      started_at: 1798462852
+      completed_at: 1798462858
+      error: null
+      usage:
+        input_tokens: 38311
+        input_tokens_details:
+          cached_tokens: 37867
+        output_tokens: 113
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 38424
+- scenario: multi-agent-interrupt-root
+  filename: t331
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/turns/turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_d7056c319927094074e82959ad14c2bcca790d0c259064d1c5
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0492d881ed121615016b325d8626bc87d2b3780745edaabaa0
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll send that to the same subagent and wait for its answer.
+        status: completed
+        phase: commentary
+      - type: send_subagent_input_call
+        id: call_3C6XR6oKbMCoFd6CRQKpUoEB
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_id: subagent_712c9d2b1b4740cec408429de19c7d3a
+        content: []
+      - type: wait_for_subagents_call
+        id: call_VBFgaQ0nndXWFD50zLjDQ13h
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        status: completed
+        sender_agent_id: agent_cf77a4e5e91c49d2807ccbdb91f6e8115effd49d05034ee293
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0492d881ed121615016b325d8a1af887d2aededf8e64eb6579
+        turn_id: turn_0fcd77748ae8ef7e806b325d836f60819eac9b050469378331
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The subagent answered: **23 × 29 = 667.**'
+        status: completed
+        phase: final_answer
+      first_id: msg_d7056c319927094074e82959ad14c2bcca790d0c259064d1c5
+      last_id: msg_0492d881ed121615016b325d8a1af887d2aededf8e64eb6579
+      has_more: false
+- scenario: multi-agent-interrupt-root
+  filename: t332
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/subagents/subagent_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-interrupt-root
+  filename: t333
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332/subagents/subagent_missing/turns/turn_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-interrupt-root
+  filename: t334
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0fcd77748ae8ef7e806b325d6e7de8819ea5d4e3eddcebe332
+      object: agent.session.deleted
+      deleted: true
