@@ -830,6 +830,13 @@ async fn consecutive_initial_users_merge_like_openai() {
     server.abort();
 }
 
+/// The memory recordings switch off a tool kind that the gateway does not have.
+fn drop_unsupported_tool(agent: &mut Value) {
+    if let Some(tools) = agent["tools"].as_array_mut() {
+        tools.retain(|tool| tool["type"] != "programmatic_tool_calling");
+    }
+}
+
 #[test]
 fn provider_recordings_decode_into_the_typed_sessions_contract() {
     use agentic_core::types::agent_sessions::{SessionEvent, SessionItem, SessionResource, SessionTurn};
@@ -850,7 +857,9 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
             let response = &turn["response"];
             let body = &response["body"];
             if body["object"] == "agent.session" {
-                serde_json::from_value::<SessionResource>(body.clone()).unwrap();
+                let mut session = body.clone();
+                drop_unsupported_tool(&mut session["agent"]);
+                serde_json::from_value::<SessionResource>(session).unwrap();
                 resources += 1;
             }
             if body["object"] == "agent.session.turn" {
@@ -889,7 +898,11 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         .and_then(|line| line.strip_prefix("data: {"))
                         .map(|line| format!("{{{line}"))
                     {
-                        serde_json::from_str::<SessionEvent>(&json)
+                        let mut event: Value = serde_json::from_str(&json).unwrap();
+                        if let Some(agent) = event.pointer_mut("/session/agent") {
+                            drop_unsupported_tool(agent);
+                        }
+                        serde_json::from_value::<SessionEvent>(event)
                             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
                         events += 1;
                     }

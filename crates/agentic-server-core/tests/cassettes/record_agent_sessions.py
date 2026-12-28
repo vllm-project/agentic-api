@@ -35,6 +35,7 @@ GROUPS = {
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
     "memory-stores": ("store-lifecycle", "store-pages", "store-validation"),
     "memory-notes": ("note-lifecycle", "note-paths", "note-pages", "note-conflicts", "note-retries", "note-validation"),
+    "memory-tool": ("tool-notes", "tool-stores"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -1422,6 +1423,86 @@ def note_validation(client, _direct, _model, _stream):
     send(client, f"{step}/missing-store-create", "POST", missing, json={"path": "a.md", "content": "Text."})
 
 
+def run_session(client, step, tools, prompt, model):
+    """Run one streamed turn with `tools`, capture its session, items and turn, and return the session's tools."""
+    if client.provider == "openai":
+        # Direct tool calls, as in the guide; otherwise the model can call the tool from generated code.
+        tools = [*tools, {"type": "programmatic_tool_calling", "enabled": False}]
+    response = send(client, f"{step}/create", "POST", PATH, json={
+        "agent": {
+            "model": model,
+            "instructions": "Answer briefly.",
+            "tools": tools,
+        },
+        "environment": {"type": "none"},
+        "input": prompt,
+        "stream": True,
+        "stream_options": {"include_obfuscation": False},
+    })
+    if not response.is_success:
+        return []
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+    session_id = next(event["session"]["id"] for event in events if event["type"] == "agent.session.created")
+    path = f"{PATH}/{session_id}"
+    try:
+        session = send(client, f"{step}/session", "GET", path).json()
+        send(client, f"{step}/items", "GET", f"{path}/items", params={"order": "asc", "limit": 100})
+        send(client, f"{step}/turns", "GET", f"{path}/turns")
+        if not any(event["type"] == "agent.session.turn.completed" for event in events):
+            raise RuntimeError(f"{step}: the turn did not complete")
+        return session["agent"]["tools"]
+    finally:
+        send(client, f"{step}/delete", "DELETE", path)
+
+
+def capture_notes(client, step, notes):
+    """List a store's notes and read each one, so revisions and content written by the model are recorded."""
+    for number, note in enumerate(send(client, f"{step}/notes", "GET", notes).json()["data"], 1):
+        send(client, f"{step}/note-{number}", "GET", f"{notes}/{note['id']}")
+
+
+def tool_notes(client, _direct, model, _stream):
+    """One store across three sessions: read an application's note, save a note, then revise it."""
+    step = "tool-notes"
+    store = create_store(client, f"{step}/create-store", {"name": "Traveler", "metadata": SUITE})
+    notes = f"{MEMORY_STORES}/{store}/notes"
+    create_note(client, f"{step}/create-note", notes, "preferences.md", "Prefers aisle seats.")
+    memory = {"type": "memory", "store_id": store}
+    run_session(
+        client, f"{step}/read",
+        [{**memory, "instructions": "Read the user's saved seat preference. Leave the notes unchanged."}],
+        "Use my saved seat preference to pick 12A (window) or 12C (aisle).", model,
+    )
+    run_session(client, f"{step}/save", [memory],
+                "Remember that I want temperatures in Celsius. Save it in a new note named units.md.", model)
+    capture_notes(client, f"{step}/saved", notes)
+    run_session(client, f"{step}/revise", [memory],
+                "I now want temperatures in Fahrenheit. Update my saved units note to say so.", model)
+    capture_notes(client, f"{step}/revised", notes)
+
+
+def tool_stores(client, _direct, model, _stream):
+    """Omitted, repeated, unknown and wrong-type store IDs."""
+    step = "tool-stores"
+    prompt = "Reply with OK. Do not use any tools."
+    tools = run_session(client, f"{step}/omitted", [{"type": "memory"}], prompt, model)
+    created = next((tool.get("store_id") for tool in tools if tool["type"] == "memory"), None)
+    if created:
+        send(client, f"{step}/omitted-store", "GET", f"{MEMORY_STORES}/{created}")
+        send(client, f"{step}/omitted-notes", "GET", f"{MEMORY_STORES}/{created}/notes")
+    first, second = (create_store(client, f"{step}/create-{name}", {"name": name, "metadata": SUITE}) for name in ("first", "second"))
+    history = create_store(client, f"{step}/create-history", {"metadata": SUITE}, STORES)
+    try:
+        for name, store_ids in {
+            "two-stores": [first, second],
+            "unknown-store": ["memstore_missing"],
+            "history-store": [history],
+        }.items():
+            run_session(client, f"{step}/{name}", [{"type": "memory", "store_id": store} for store in store_ids], prompt, model)
+    finally:
+        send(client, f"{step}/delete-history", "DELETE", f"{STORES}/{history}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=["openai", "gateway"], default="openai")
@@ -1451,7 +1532,8 @@ def main():
         server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation, "note-lifecycle": note_lifecycle, "note-paths": note_paths, "note-pages": note_pages, "note-conflicts": note_conflicts, "note-retries": note_retries, "note-validation": note_validation, "history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
+                client.provider = args.provider
+                scenario = {"store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation, "note-lifecycle": note_lifecycle, "note-paths": note_paths, "note-pages": note_pages, "note-conflicts": note_conflicts, "note-retries": note_retries, "note-validation": note_validation, "tool-notes": tool_notes, "tool-stores": tool_stores, "history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
                 if name in GROUPS["history-stores"]:
                     run_history_scenario(name, client, direct, model)
                 elif name == "tools-cancel":

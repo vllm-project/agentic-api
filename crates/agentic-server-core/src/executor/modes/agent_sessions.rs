@@ -234,12 +234,18 @@ impl AgentSessionHandler {
                             AgentTool::History(history) => history.store_id.clone(),
                             _ => None,
                         });
+                        let memory = AgentTool::memory(&session.agent.tools).and_then(|tool| tool.store_id.clone());
                         session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
                         for tool in &mut session.agent.tools {
                             if let AgentTool::History(history) = tool
                                 && history.store_id.is_none()
                             {
                                 history.store_id.clone_from(&previous);
+                            } else if let AgentTool::Memory(tool) = tool
+                                && tool.store_id.is_none()
+                                && tool.memory_store_id.is_none()
+                            {
+                                tool.store_id.clone_from(&memory);
                             }
                         }
                     }

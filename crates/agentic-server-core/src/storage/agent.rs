@@ -93,6 +93,9 @@ impl AgentStore {
         for store in &enrollment.created {
             stores::discard_unused(&mut tx, tenant, &store.id, id).await?;
         }
+        if let Some(store) = &enrollment.created_memory {
+            stores::discard_memory(&mut tx, tenant, &store.id).await?;
+        }
         tx.commit().await?;
         Ok(())
     }

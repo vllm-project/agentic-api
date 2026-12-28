@@ -23,14 +23,19 @@ fn missing(kind: AgentRecordType, id: &str) -> SessionError {
 
 pub(super) fn enrollment_error(error: StorageError, tools: &[AgentTool]) -> SessionError {
     match error {
-        StorageError::NotFound { resource_type, .. } if resource_type == "history store" => {
-            let index = tools
-                .iter()
-                .position(|tool| matches!(tool, AgentTool::History(_)))
-                .unwrap_or(0);
+        StorageError::NotFound { resource_type, .. }
+            if matches!(resource_type.as_str(), "history store" | "memory store") =>
+        {
+            let (name, index) = if resource_type == "memory store" {
+                let index = tools.iter().position(|tool| matches!(tool, AgentTool::Memory(_)));
+                ("Memory", index)
+            } else {
+                let index = tools.iter().position(|tool| matches!(tool, AgentTool::History(_)));
+                ("History", index)
+            };
             SessionRequestError::invalid(
-                "History store not found in this project.",
-                Some(&format!("agent.tools[{index}].store_id")),
+                format!("{name} store not found in this project."),
+                Some(&format!("agent.tools[{}].store_id", index.unwrap_or(0))),
             )
             .into()
         }

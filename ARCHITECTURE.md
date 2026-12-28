@@ -671,6 +671,9 @@ list order differs. Migration 0017 admits the type to the `agent_record_kind` co
 `items` whose `session_id` is its store. `note_path` and `note_revision` are its own columns: the primary key derives from
 store and path, and each write is one statement that compares the revision. Queries for session items and item references
 do not see notes, because they select by session or require `session_id IS NULL`.
+The `memory` tool follows `history`: `MemoryHandler` and `MemoryProvider` live in `tool/memory`, `AgentSessionHandler`
+implements the provider, and each turn binds a `MemoryAccess` grant for one store. Both tools attach their functions to the
+registry through the same helper.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has

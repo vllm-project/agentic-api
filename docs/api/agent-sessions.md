@@ -104,8 +104,8 @@ the shared MCP discovery/execution path, preserves the structured MCP result, an
 supports `connection_origin: "service"` with an unauthenticated transport.
 `tool_search` uses the shared registry to discover deferred functions. Mixed requests
 can use web search, MCP, client functions and history through the same execution loop.
-The `history` declaration is accepted only in `agent.tools` on Agents requests. It is rejected
-by Responses and Conversations. Admitted history tools become function definitions at the shared
+The `history` and `memory` declarations are accepted only in `agent.tools` on Agents requests. They are rejected
+by Responses and Conversations. Admitted, they become function definitions at the shared
 inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
 saved agents, multi-agent configuration, budgets, and execution environments are not
@@ -276,11 +276,45 @@ and the revisions of the deleted one.
 Notes are rows of the shared `items` table. Their store owns them, like a session its items, and they have a path and
 a revision instead of a turn. Deleting a note removes its path and content and keeps the row.
 
+### The memory tool
+
+A session reads and writes the notes of one store with the `memory` tool:
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "tools": [{
+      "type": "memory",
+      "store_id": "memstore_REPLACE_ME",
+      "instructions": "Save what the user asks you to remember."
+    }]
+  },
+  "input": "Remember that I want temperatures in Celsius."
+}
+```
+
+Without `store_id`, saving the session creates a store. An update of the tools that omits it keeps the store in use.
+The model gets `instructions` after the agent's own. Only one memory tool is accepted; a missing store returns HTTP 400.
+
+The gateway runs these functions in the shared tool loop, like those of `history`:
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `notes.search` | `query`, optional `path_prefix`, `max_files`, `max_matches_per_file`, `recent_file_first` | `results` with `path`, `matches` (line number and text) and `match_count`, plus `returned_files` |
+| `notes.list` | optional `prefix`, `max_results`, `file_order_by` (`updated_at` or `path`), `file_order` | `files` with `path`, `n_lines` and `size_in_bytes`, plus `returned_files` |
+| `notes.read_file` | `path`, optional `start_line` and `stop_line` | `text`, `returned_lines` |
+| `notes.write_file` | `path`, `text` | `path`, `old_line_count`, `new_line_count`, `line_delta`, `size_in_bytes` |
+
+A write replaces the whole note and raises its revision. If the API or another session changed the note since it was
+read for this write, the gateway reads it again and repeats the write. Search looks for a substring in the lines of
+the notes, in any case, and does not look at paths. It reads every note of the store.
+
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
-records the same scenarios against OpenAI and the gateway. Run the `history-stores`, `memory-stores`
-and `memory-notes` groups separately in an isolated test project for each provider. The live test
+records the same scenarios against OpenAI and the gateway. Run the `history-stores` and the
+`memory-*` groups separately in an isolated test project for each provider. The live test
 `test_agent_history_live.py` executes fresh requests through a running gateway and compares
 them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
 does not support multi-agent Sessions, and the OpenAI reference did not finish within the

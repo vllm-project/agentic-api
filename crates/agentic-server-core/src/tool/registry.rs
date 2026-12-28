@@ -27,7 +27,7 @@ use super::shell::insert_shell_entry;
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
-use history::insert_history_entries;
+use history::{insert_history_entries, insert_memory_entries};
 use hosted_search::insert_tool_search_entry;
 
 use crate::types::io::ResponsesInput;
@@ -60,6 +60,7 @@ pub enum ToolType {
     FileSearch,
     CodeInterpreter,
     History,
+    Memory,
 }
 
 impl ToolType {
@@ -78,6 +79,7 @@ impl ToolType {
             Self::FileSearch => "file search tool",
             Self::CodeInterpreter => "code interpreter tool",
             Self::History => "history tool",
+            Self::Memory => "memory tool",
         }
     }
 
@@ -367,6 +369,7 @@ impl ToolRegistry {
                 ToolDeclaration::WebFetch(p) => insert_web_fetch_binding(&mut entries, executors, p)?,
                 ToolDeclaration::FileSearch(p) => file_search::insert_file_search_binding(&mut entries, executors, p)?,
                 ToolDeclaration::History(_) => insert_unique_tool_entries(&mut entries, insert_history_entries)?,
+                ToolDeclaration::Memory(_) => insert_unique_tool_entries(&mut entries, insert_memory_entries)?,
                 ToolDeclaration::CodeInterpreter(param) => {
                     insert_code_interpreter_entry(&mut entries, executors, param)?;
                 }

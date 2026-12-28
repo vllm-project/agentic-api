@@ -1,5 +1,7 @@
 use super::*;
+use crate::tool::memory::MemoryProvider;
 use crate::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreParams};
+use crate::types::agent_sessions::memory::tool::{MemoryAccess, MemoryOperation};
 use crate::types::agent_sessions::memory::{CreateMemoryNote, MemoryNote, UpdateMemoryNote};
 use futures::future::join_all;
 
@@ -9,7 +11,8 @@ const KIND: AgentRecordType = AgentRecordType::MemoryStore;
 async fn sqlite_memory_store_contract() {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     memory_store_contract(Arc::clone(&pool)).await;
-    memory_note_contract(pool).await;
+    memory_note_contract(Arc::clone(&pool)).await;
+    memory_tool_contract(pool).await;
 }
 
 #[tokio::test]
@@ -18,7 +21,8 @@ async fn postgres_memory_store_contract() {
     let url = std::env::var("TEST_POSTGRES_URL").unwrap();
     let pool = create_pool_with_schema(Some(&url)).await.unwrap();
     memory_store_contract(Arc::clone(&pool)).await;
-    memory_note_contract(pool).await;
+    memory_note_contract(Arc::clone(&pool)).await;
+    memory_tool_contract(pool).await;
 }
 
 fn params(body: serde_json::Value) -> HistoryStoreParams {
@@ -144,4 +148,86 @@ async fn memory_note_contract(pool: Arc<DbPool>) {
         .unwrap();
     assert_eq!((again.id.as_str(), again.revision), (id, 4));
     assert_eq!(again.created_at, created.created_at);
+}
+
+async fn memory_tool_contract(pool: Arc<DbPool>) {
+    let handler = AgentSessionHandler::new(AgentStore::new(pool));
+    let tenant = uuid7_str("tenant_");
+    let store = handler.create_store(KIND, &tenant, params(json!({}))).await.unwrap().id;
+    let access = Arc::new(MemoryAccess {
+        tenant: tenant.clone(),
+        store: store.clone(),
+    });
+    let call = |operation: MemoryOperation, arguments: serde_json::Value| {
+        let (handler, access) = (handler.clone(), Arc::clone(&access));
+        async move {
+            let call = operation.parse(&arguments.to_string()).unwrap();
+            let answer = handler.call_memory(access, call).await;
+            answer.map(|answer| serde_json::to_value(answer).unwrap())
+        }
+    };
+
+    // Writers of one path do not lose a revision, and each of them succeeds.
+    let writers = (0..8).map(|n| {
+        call(
+            MemoryOperation::WriteFile,
+            json!({"path":"a/log.md","text":format!("{n}\n")}),
+        )
+    });
+    assert!(join_all(writers).await.iter().all(Result::is_ok));
+    let note = handler
+        .retrieve_note(&tenant, &store, &MemoryNote::id_at(&store, "a/log.md"))
+        .await
+        .unwrap();
+    assert_eq!(note.revision, 8);
+
+    let text = "Seat: aisle\nMeal: vegan\nseat map: 12C";
+    let written = call(MemoryOperation::WriteFile, json!({"path":"a/log.md","text":text}))
+        .await
+        .unwrap();
+    assert_eq!(written["old_line_count"], 1);
+    assert_eq!(
+        (&written["new_line_count"], &written["line_delta"]),
+        (&json!(3), &json!(2))
+    );
+    for n in 0..101 {
+        let path = format!("b/{n:03}.md");
+        call(MemoryOperation::WriteFile, json!({"path":path,"text":"seat"}))
+            .await
+            .unwrap();
+    }
+    let search = json!({"query":"SEAT","path_prefix":"a/","max_matches_per_file":1});
+    assert_eq!(
+        call(MemoryOperation::Search, search).await.unwrap(),
+        json!({"results":[{"path":"a/log.md","matches":[[1,"Seat: aisle"]],"match_count":2}],"returned_files":1})
+    );
+    let every = call(MemoryOperation::Search, json!({"query":"seat","max_files":500}))
+        .await
+        .unwrap();
+    assert_eq!(every["returned_files"], 102);
+    let list = json!({"prefix":"b/","file_order_by":"path","file_order":"ascending","max_results":2});
+    assert_eq!(
+        call(MemoryOperation::List, list).await.unwrap(),
+        json!({"files":[{"path":"b/000.md","n_lines":1,"size_in_bytes":4},{"path":"b/001.md","n_lines":1,"size_in_bytes":4}],"returned_files":2})
+    );
+    for (range, text, lines) in [
+        (json!({}), text, 3),
+        (json!({"start_line":2,"stop_line":2}), "Meal: vegan\n", 1),
+        (json!({"start_line":9}), "", 0),
+    ] {
+        let mut arguments = range;
+        arguments["path"] = json!("a/log.md");
+        let read = call(MemoryOperation::ReadFile, arguments).await.unwrap();
+        assert_eq!(read, json!({"text":text,"returned_lines":lines}));
+    }
+    assert!(
+        call(MemoryOperation::ReadFile, json!({"path":"missing.md"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        call(MemoryOperation::WriteFile, json!({"path":"../up.md","text":""}))
+            .await
+            .is_err()
+    );
 }

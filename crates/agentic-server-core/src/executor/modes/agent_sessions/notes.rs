@@ -1,7 +1,15 @@
 //! Memory notes. A write names the revision it is based on, and the database decides between two writers.
 
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+
 use super::{AgentRecordType, AgentSessionHandler, SessionError, SessionResult};
+use crate::storage::StoreResult;
+use crate::tool::memory::{MemoryHandler, MemoryProvider};
+use crate::tool::{ToolError, ToolRegistry};
 use crate::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreDeleted};
+use crate::types::agent_sessions::memory::tool::{MemoryAccess, MemoryAnswer, MemoryCall, NoteWrite};
 use crate::types::agent_sessions::memory::{CreateMemoryNote, MemoryNote, UpdateMemoryNote};
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::file_search::ListResponse;
@@ -109,5 +117,84 @@ impl AgentSessionHandler {
             }
         }
         Ok(HistoryStoreDeleted { id, deleted: true })
+    }
+}
+
+impl AgentSessionHandler {
+    /// Bind model-facing memory calls to the notes the API serves.
+    pub(crate) fn bind_memory(&self, registry: &mut ToolRegistry, access: &Arc<MemoryAccess>) -> Result<(), ToolError> {
+        registry.attach_memory(MemoryHandler::new(Arc::new(self.clone())), access)
+    }
+
+    /// Visit every note of the store and keep what `pick` returns, one page of notes at a time.
+    async fn pick_notes<T>(
+        &self,
+        access: &MemoryAccess,
+        pick: impl Fn(&MemoryNote) -> Option<T>,
+    ) -> StoreResult<Vec<T>> {
+        let (mut picked, mut after) = (Vec::new(), String::new());
+        loop {
+            let notes = self.store.notes(&access.tenant, &access.store, &after, 100).await?;
+            picked.extend(notes.iter().filter_map(&pick));
+            let Some(last) = notes.into_iter().next_back() else {
+                return Ok(picked);
+            };
+            after = last.id;
+        }
+    }
+
+    /// Write the whole note. The revision that was read decides whether another writer came first; then read again.
+    async fn write_note(&self, access: &MemoryAccess, write: NoteWrite) -> StoreResult<Option<MemoryAnswer>> {
+        let (tenant, store) = (access.tenant.as_str(), access.store.as_str());
+        let id = MemoryNote::id_at(store, &write.path);
+        for _ in 0..8 {
+            let before = self.store.note(tenant, store, &id).await?;
+            let written = match &before {
+                Some(note) => {
+                    self.store
+                        .update_note(tenant, store, &id, note.revision, &write.text)
+                        .await?
+                }
+                None => self.store.create_note(tenant, store, &write.path, &write.text).await?,
+            };
+            if written.is_some() {
+                return Ok(Some(write.answer(before.as_ref())));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl MemoryProvider for AgentSessionHandler {
+    fn call_memory(
+        &self,
+        access: Arc<MemoryAccess>,
+        call: MemoryCall,
+    ) -> BoxFuture<'_, Result<MemoryAnswer, ToolError>> {
+        Box::pin(async move {
+            let unavailable = |_| ToolError::Execution("Memory is unavailable.".into());
+            match call {
+                MemoryCall::Search(search) => {
+                    let found = self.pick_notes(&access, |note| search.matches(note)).await;
+                    Ok(search.answer(found.map_err(unavailable)?))
+                }
+                MemoryCall::List(list) => {
+                    let files = self.pick_notes(&access, |note| list.size(note)).await;
+                    Ok(list.answer(files.map_err(unavailable)?))
+                }
+                MemoryCall::Read(read) => {
+                    let id = MemoryNote::id_at(&access.store, &read.path);
+                    let note = self.store.note(&access.tenant, &access.store, &id).await;
+                    let note = note.map_err(unavailable)?;
+                    let note = note.ok_or_else(|| ToolError::Execution("Memory note not found.".into()))?;
+                    Ok(read.answer(&note))
+                }
+                MemoryCall::Write(write) => {
+                    MemoryNote::validate_path(&write.path).map_err(|error| ToolError::Execution(error.message))?;
+                    let written = self.write_note(&access, write).await.map_err(unavailable)?;
+                    written.ok_or_else(|| ToolError::Execution("Memory revision changed.".into()))
+                }
+            }
+        })
     }
 }

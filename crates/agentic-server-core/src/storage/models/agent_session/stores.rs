@@ -75,9 +75,14 @@ pub(crate) async fn list(
 }
 
 /// Lock the store before decoding and changing its membership, including concurrent enrollments.
-pub(crate) async fn lock(tx: &mut DbTransaction<'_>, tenant: &str, id: &str) -> DbResult<Option<AgentSession>> {
-    sqlx::query_as("UPDATE agent_sessions SET revision = revision WHERE tenant_id = $1 AND id = $2 AND record_type = 'history_store' AND deleted = 0 RETURNING *")
-        .bind(tenant).bind(id).fetch_optional(&mut **tx).await
+pub(crate) async fn lock(
+    tx: &mut DbTransaction<'_>,
+    kind: AgentRecordType,
+    tenant: &str,
+    id: &str,
+) -> DbResult<Option<AgentSession>> {
+    sqlx::query_as("UPDATE agent_sessions SET revision = revision WHERE tenant_id = $1 AND id = $2 AND record_type = $3 AND deleted = 0 RETURNING *")
+        .bind(tenant).bind(id).bind(kind.as_str()).fetch_optional(&mut **tx).await
 }
 
 pub(crate) async fn set_members(tx: &mut DbTransaction<'_>, tenant: &str, id: &str, members: &str) -> DbResult<()> {
@@ -86,10 +91,11 @@ pub(crate) async fn set_members(tx: &mut DbTransaction<'_>, tenant: &str, id: &s
     Ok(())
 }
 
-pub(crate) async fn discard(tx: &mut DbTransaction<'_>, tenant: &str, id: &str) -> DbResult<()> {
-    sqlx::query("DELETE FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = 'history_store'")
+pub(crate) async fn discard(tx: &mut DbTransaction<'_>, kind: AgentRecordType, tenant: &str, id: &str) -> DbResult<()> {
+    sqlx::query("DELETE FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = $3")
         .bind(tenant)
         .bind(id)
+        .bind(kind.as_str())
         .execute(&mut **tx)
         .await?;
     Ok(())

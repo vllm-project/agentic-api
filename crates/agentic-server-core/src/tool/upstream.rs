@@ -33,8 +33,8 @@ pub enum UpstreamRequestError {
 }
 
 impl RequestPayload {
-    /// The adapter boundary: wire tools and admitted Agents history become shared declarations.
-    /// Private history access never enters the Responses wire tool enum.
+    /// The adapter boundary: wire tools and admitted Agents history and memory become shared declarations.
+    /// Private access never enters the Responses wire tool enum.
     #[must_use]
     pub fn tool_declarations(&self) -> Option<Vec<ToolDeclaration>> {
         let mut declarations = self.tools.as_deref().map(responses_declarations);
@@ -42,6 +42,11 @@ impl RequestPayload {
             declarations
                 .get_or_insert_with(Vec::new)
                 .push(ToolDeclaration::History(Arc::clone(access)));
+        }
+        if let Some(access) = &self.memory_access {
+            declarations
+                .get_or_insert_with(Vec::new)
+                .push(ToolDeclaration::Memory(Arc::clone(access)));
         }
         declarations
     }

@@ -1,5 +1,8 @@
 //! Memory notes: short files that a memory store keeps under a path.
 
+pub(crate) mod tool;
+pub use tool::MemoryAccess;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

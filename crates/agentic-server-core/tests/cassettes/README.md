@@ -1633,6 +1633,7 @@ Each group has a separate output path for each provider.
 | `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 | `memory-stores` | store-lifecycle, store-pages, store-validation: the memory store routes, without a model call |
 | `memory-notes` | note-lifecycle, note-paths, note-pages, note-conflicts, note-retries, note-validation: the notes of a store, without a model call |
+| `memory-tool` | tool-notes: three sessions read, save and revise notes of one store; tool-stores: omitted, repeated, unknown and wrong store IDs. Recorded from OpenAI only so far |
 
 Use an isolated project and database for the history scenarios. The recorder lists
 stores and stops before saving a page with unrelated resources. It probes metadata

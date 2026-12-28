@@ -173,6 +173,9 @@ impl HistoryPageRequest {
 pub(crate) struct Enrollment {
     pub ids: BTreeSet<String>,
     pub created: Vec<HistoryStore>,
+    /// The store of the memory tool: the existing one to check, or the new one to create.
+    pub memory: Option<String>,
+    pub created_memory: Option<HistoryStore>,
 }
 
 impl Enrollment {
@@ -187,6 +190,14 @@ impl Enrollment {
                     id
                 });
                 enrollment.ids.insert(id.clone());
+            } else if let AgentTool::Memory(memory) = tool {
+                enrollment.memory = memory.store_id.take().or(memory.memory_store_id.take());
+                if enrollment.memory.is_none() {
+                    enrollment.created_memory = Some(HistoryStoreParams::default().into_store("memstore_"));
+                }
+                let created = enrollment.created_memory.as_ref().map(|store| store.id.clone());
+                memory.store_id = enrollment.memory.clone().or(created);
+                memory.memory_store_id.clone_from(&memory.store_id);
             }
         }
         enrollment

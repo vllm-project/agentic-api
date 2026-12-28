@@ -225,6 +225,7 @@ impl TranslationDispatcher {
             | ToolType::WebFetch
             | ToolType::FileSearch
             | ToolType::History
+            | ToolType::Memory
             | ToolType::CodeInterpreter => return Ok(self.start_gateway_call(name, output_index)),
         };
         let frames = Self::translate_tool_event(

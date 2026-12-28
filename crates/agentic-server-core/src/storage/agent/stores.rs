@@ -129,7 +129,7 @@ pub(super) async fn enroll(
         history_store::insert(tx, &row).await?;
     }
     for id in &enrollment.ids {
-        let row = history_store::lock(tx, tenant, id)
+        let row = history_store::lock(tx, AgentRecordType::HistoryStore, tenant, id)
             .await?
             .ok_or_else(|| StorageError::not_found("history store", id))?;
         let mut ids = members(&row)?;
@@ -137,7 +137,23 @@ pub(super) async fn enroll(
             history_store::set_members(tx, tenant, id, &encode_members(&ids)?).await?;
         }
     }
+    if let Some(store) = &enrollment.created_memory {
+        let row = AgentSession::try_from((AgentRecordType::MemoryStore, store, tenant))?;
+        history_store::insert(tx, &row).await?;
+    }
+    if let Some(id) = &enrollment.memory
+        && history_store::lock(tx, AgentRecordType::MemoryStore, tenant, id)
+            .await?
+            .is_none()
+    {
+        return Err(StorageError::not_found("memory store", id));
+    }
     Ok(())
+}
+
+/// Delete the memory store that a session created which then could not start.
+pub(super) async fn discard_memory(tx: &mut DbTransaction<'_>, tenant: &str, store: &str) -> StoreResult<()> {
+    Ok(history_store::discard(tx, AgentRecordType::MemoryStore, tenant, store).await?)
 }
 
 pub(super) async fn discard_unused(
@@ -146,11 +162,12 @@ pub(super) async fn discard_unused(
     store: &str,
     session: &str,
 ) -> StoreResult<()> {
-    if let Some(row) = history_store::lock(tx, tenant, store).await? {
+    let kind = AgentRecordType::HistoryStore;
+    if let Some(row) = history_store::lock(tx, kind, tenant, store).await? {
         let mut ids = members(&row)?;
         ids.remove(session);
         if ids.is_empty() {
-            history_store::discard(tx, tenant, store).await?;
+            history_store::discard(tx, kind, tenant, store).await?;
         } else {
             history_store::set_members(tx, tenant, store, &encode_members(&ids)?).await?;
         }

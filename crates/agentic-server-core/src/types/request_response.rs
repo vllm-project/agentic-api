@@ -1,4 +1,5 @@
 use super::agent_sessions::history::HistoryAccess;
+use super::agent_sessions::memory::MemoryAccess;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -85,6 +86,9 @@ pub struct RequestPayload<T: ?Sized = ResponseTextConfig, C = PromptCacheOptions
     /// Granted only by an admitted Sessions turn, never by a model or a Responses request.
     #[serde(skip)]
     pub history_access: Option<Arc<HistoryAccess>>,
+    /// Granted like `history_access`.
+    #[serde(skip)]
+    pub memory_access: Option<Arc<MemoryAccess>>,
     pub tools: Option<Vec<ResponsesTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
@@ -325,6 +329,7 @@ impl<T: ?Sized, C> RequestPayload<T, C> {
             conversation: self.conversation,
             session_id: self.session_id,
             history_access: self.history_access,
+            memory_access: self.memory_access,
             tools: self.tools,
             tool_choice: self.tool_choice,
             stream: self.stream,
