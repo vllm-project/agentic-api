@@ -13,7 +13,7 @@ use crate::executor::telemetry::metrics::Stage;
 use crate::storage::models::background::Claim;
 use crate::storage::{BackgroundStatus, FinishedTurn, QueuedTurn, ResponseMetadata, StorageError};
 use crate::tool::{ToolSearchMetadata, ToolSearchState};
-use crate::types::agent_sessions::SessionTurnIdentity;
+use crate::types::agent_sessions::{SessionTurnIdentity, SubagentTurnOutput};
 use crate::types::event::ResponseStatus;
 use crate::types::io::InOutItem;
 use crate::types::io::OutputItem;
@@ -30,6 +30,7 @@ pub(crate) enum TurnOutput<'a> {
         &'a ResponsePayload,
         &'a SessionTurnIdentity,
         &'a HashMap<String, String>,
+        &'a [SubagentTurnOutput],
     ),
     /// A turn that generated no output, such as an empty session turn.
     Empty,
@@ -65,9 +66,8 @@ pub(crate) async fn persist(
     if !matches!(output, TurnOutput::Compaction | TurnOutput::AgentSession(..)) && !should_persist(&ctx) {
         return Ok(());
     }
-    if let TurnOutput::Response(payload)
-    | TurnOutput::Background(payload, _)
-    | TurnOutput::AgentSession(payload, _, _) = output
+    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) | TurnOutput::AgentSession(payload, ..) =
+        output
     {
         let status = payload.status.parse::<ResponseStatus>().unwrap_or_default();
         // A cancelled managed session retains completed history and the settled tree for its next turn.
@@ -132,7 +132,7 @@ async fn write_turn(
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
     let metadata = prepare_metadata(&mut ctx, tool_search_metadata);
-    if let TurnOutput::AgentSession(payload, identity, failures) = output {
+    if let TurnOutput::AgentSession(payload, identity, failures, subagents) = output {
         if ctx.original_request.session_id.as_deref() != Some(identity.session_id.as_str()) {
             return Err(ExecutorError::InvalidRequest(
                 "session persistence identity does not match the request".into(),
@@ -141,7 +141,7 @@ async fn write_turn(
         let items = turn_items(&mut ctx, &payload.output, None);
         return exec_ctx
             .agent_sessions
-            .persist(identity, items, &metadata, failures)
+            .persist(identity, items, &metadata, failures, subagents)
             .await;
     }
     if let TurnOutput::Background(payload, run) = output {

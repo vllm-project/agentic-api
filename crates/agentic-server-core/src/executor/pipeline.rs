@@ -16,6 +16,7 @@ use crate::executor::response_events::ResponseEventSink;
 use crate::executor::telemetry::metrics::ExecutionClock;
 use crate::executor::translate::{Translation, TranslationContext};
 use crate::tool::{ToolRegistry, ToolSearchMetadata, ToolSearchState};
+use crate::types::agent_sessions::SubagentTurnOutput;
 use crate::types::io::InputMessage;
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
@@ -47,6 +48,8 @@ pub(super) struct AgentPipeline {
     pub(super) request: RequestContext,
     /// Hosted tool failures carried to session persistence without altering model-facing items.
     pub(super) tool_failures: HashMap<String, String>,
+    /// Session subagent turns that commit in the same transaction as the root's coordinator checkpoint.
+    pub(super) subagent_turns: Vec<SubagentTurnOutput>,
     tool_search_state: Option<ToolSearchState>,
     relay: StreamRelay,
     round: Option<RoundIngestion>,
@@ -119,6 +122,7 @@ impl AgentPipeline {
         Self {
             request,
             tool_failures: HashMap::new(),
+            subagent_turns: Vec::new(),
             tool_search_state,
             relay,
             round: None,

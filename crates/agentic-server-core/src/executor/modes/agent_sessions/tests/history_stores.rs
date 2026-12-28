@@ -91,8 +91,14 @@ async fn history_search_excludes_child_transcripts() {
     let root_item = message("Root marker", &turn.id);
     handler.store.create_items("owner", &turn, &[root_item]).await.unwrap();
     handler.store.start_subagent("owner", &turn.id, &child).await.unwrap();
-    let child_item = Either::Left(message("Child marker", &child.id));
-    handler.store.persist(&root, &child, &[child_item], None).await.unwrap();
+    let items = vec![message("Child marker", &child.id)];
+    let subagents = [SubagentTurnOutput { turn: child, items }];
+    let metadata = ResponseMetadata::default();
+    handler
+        .store
+        .persist(&root, &turn, &[], &metadata, &subagents)
+        .await
+        .unwrap();
     let access = HistoryAccess {
         tenant: "owner".into(),
         session: session.id,

@@ -85,6 +85,8 @@ enum RelaySink {
     Response(ResponseEventSink),
     /// A multi-agent round task: the response owner's relay projects and stamps.
     Agent(AgentFrameSink),
+    /// A Sessions subagent round: inference still streams upstream, but its frames are never presented.
+    Hidden,
 }
 
 pub(super) struct StreamRelay {
@@ -124,6 +126,12 @@ impl StreamRelay {
     /// A multi-agent round task: forward to the response owner, which projects and stamps.
     pub(super) fn agent(sink: AgentFrameSink, limits: RelayLimits) -> Self {
         Self::with_sink(RelaySink::Agent(sink), limits)
+    }
+
+    /// A Sessions subagent round: frames are accepted where they are produced instead of crossing to the
+    /// response owner only to be dropped there.
+    pub(super) fn hidden() -> Self {
+        Self::with_sink(RelaySink::Hidden, RelayLimits::default())
     }
 
     pub(super) fn session(
@@ -263,6 +271,7 @@ impl StreamRelay {
                 sink.send(frame, self.limits.event_bytes).await?;
                 true
             }
+            RelaySink::Hidden => true,
             RelaySink::Response(sink) => sink.emit_frame(frame).await?,
             RelaySink::Client(sender) => match self.presentation.present(frame)? {
                 None => false,

@@ -26,12 +26,15 @@ use crate::types::io::ResponseUsage;
 use crate::utils::common::utcnow_str;
 
 const MAX_ACTIVE_TURNS: usize = 128;
+/// Hidden subagent rounds across all sessions; each round waits for a slot instead of failing.
+const MAX_SUBAGENT_ROUNDS: usize = 256;
 
 #[derive(Debug)]
 pub(super) struct SessionRuntime {
     channels: Mutex<HashMap<String, Weak<SessionChannel>>>,
     runs: Mutex<HashMap<String, LiveRun>>,
     capacity: Arc<Semaphore>,
+    pub(super) subagent_rounds: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
 }
@@ -50,6 +53,7 @@ impl Default for SessionRuntime {
             channels: Mutex::default(),
             runs: Mutex::default(),
             capacity: Arc::new(Semaphore::new(MAX_ACTIVE_TURNS)),
+            subagent_rounds: Arc::new(Semaphore::new(MAX_SUBAGENT_ROUNDS)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
         }
@@ -104,6 +108,7 @@ impl SessionRuntime {
     pub(super) fn begin_shutdown(&self) {
         self.stop.cancel();
         self.capacity.close();
+        self.subagent_rounds.close();
         self.tasks.close();
     }
 
@@ -420,40 +425,115 @@ mod tests {
     use crate::test_support::TestContext;
     use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
     use crate::types::io::{InOutItem, OutputItem};
-    use axum::{Router, routing::post};
-    use serde_json::json;
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
     use std::fmt::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::task::JoinHandle;
 
-    async fn weather_model(requests: Arc<AtomicUsize>) -> (String, JoinHandle<()>) {
-        let app = Router::new().route(
-            "/v1/responses",
-            post(move || {
-                requests.fetch_add(1, Ordering::SeqCst);
-                async {
-                    let call = json!({"type":"function_call", "id":"fc_weather", "call_id":"call_weather",
-                        "name":"get_weather", "arguments":"{}", "status":"completed"});
-                    let events = [
-                        json!({"type":"response.created", "response":{"id":"resp_weather", "status":"in_progress"}}),
-                        json!({"type":"response.output_item.added", "output_index":0, "item":call}),
-                        json!({"type":"response.output_item.done", "output_index":0, "item":call}),
-                        json!({"type":"response.completed", "response":{"id":"resp_weather", "status":"completed", "output":[call]}}),
-                    ];
-                    (
-                        [("content-type", "text/event-stream")],
-                        events.iter().fold(String::new(), |mut body, event| {
-                            writeln!(body, "data: {event}\n").unwrap();
-                            body
-                        }),
-                    )
-                }
-            }),
-        );
+    /// One completed model response whose only output is `item`.
+    fn single_item_response(item: &Value) -> ([(&'static str, &'static str); 1], String) {
+        let events = [
+            json!({"type":"response.created", "response":{"id":"resp_test", "status":"in_progress"}}),
+            json!({"type":"response.output_item.added", "output_index":0, "item":item}),
+            json!({"type":"response.output_item.done", "output_index":0, "item":item}),
+            json!({"type":"response.completed", "response":{"id":"resp_test", "status":"completed", "output":[item]}}),
+        ];
+        let body = events.iter().fold(String::new(), |mut body, event| {
+            writeln!(body, "data: {event}\n").unwrap();
+            body
+        });
+        ([("content-type", "text/event-stream")], body)
+    }
+
+    async fn serve_model(app: Router) -> (String, JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (format!("http://{address}"), server)
+    }
+
+    async fn weather_model(requests: Arc<AtomicUsize>) -> (String, JoinHandle<()>) {
+        serve_model(Router::new().route(
+            "/v1/responses",
+            post(move || {
+                requests.fetch_add(1, Ordering::SeqCst);
+                async {
+                    single_item_response(&json!({"type":"function_call", "id":"fc_weather",
+                        "call_id":"call_weather", "name":"get_weather", "arguments":"{}", "status":"completed"}))
+                }
+            }),
+        ))
+        .await
+    }
+
+    #[tokio::test]
+    async fn hidden_subagent_rounds_wait_for_a_shared_inference_slot() {
+        let children = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&children);
+        let (url, server) = serve_model(Router::new().route(
+            "/v1/responses",
+            post(move |Json(request): Json<Value>| {
+                let input = request["input"].to_string();
+                if input.contains("You are a subagent") {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                let item = if input.contains("You are a subagent") || input.contains("call_spawn") {
+                    json!({"type":"message", "id":"msg_test", "role":"assistant", "status":"completed",
+                        "content":[{"type":"output_text", "text":"Done", "annotations":[]}]})
+                } else {
+                    json!({"type":"function_call", "id":"fc_spawn", "call_id":"call_spawn", "name":"spawn_agent",
+                        "arguments":json!({"task_name":"worker", "message":"Reply", "fork_turns":"none"}).to_string(),
+                        "status":"completed"})
+                };
+                async move { single_item_response(&item) }
+            }),
+        ))
+        .await;
+        let mut exec = TestContext::new(url).build().await;
+        exec.agent_sessions.runtime = Arc::new(SessionRuntime {
+            subagent_rounds: Arc::new(Semaphore::new(1)),
+            ..SessionRuntime::default()
+        });
+        let exec = Arc::new(exec);
+        let handler = &exec.agent_sessions;
+        // Another session's subagent holds the only slot.
+        let occupied = Arc::clone(&handler.runtime.subagent_rounds)
+            .try_acquire_owned()
+            .unwrap();
+        let request = serde_json::from_value(json!({
+            "agent":{"model":"test-model", "multi_agent":{"enabled":true}},
+            "environment":{"type":"none"}, "input":"Delegate", "stream":true
+        }))
+        .unwrap();
+        let (session, subscription) = handler
+            .create("owner".into(), request, Arc::clone(&exec), HeaderMap::new())
+            .await
+            .unwrap();
+        let mut subscription = subscription.unwrap();
+        let until = |mut subscription: SessionSubscription, done: fn(&SessionEventData) -> bool| async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !done(&subscription.next().await.unwrap().data) {}
+            })
+            .await
+            .unwrap();
+            subscription
+        };
+        subscription = until(subscription, |data| {
+            matches!(data, SessionEventData::SubagentCreated { .. })
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(children.load(Ordering::SeqCst), 0, "the subagent waits for a slot");
+        drop(occupied);
+        until(subscription, |data| matches!(data, SessionEventData::Idle { .. })).await;
+        assert_eq!(children.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            handler.store.turns(&session.id).await.unwrap()[0].status,
+            TurnStatus::Completed
+        );
+        handler.shutdown().await;
+        server.abort();
     }
 
     #[tokio::test]

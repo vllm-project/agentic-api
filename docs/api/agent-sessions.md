@@ -146,14 +146,25 @@ across a gateway restart after a completed turn or a client-tool wait.
 `create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
 `interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
 as client input. A create rejected by the concurrency limit returns its error to the model and,
-as in the OpenAI recording, adds no public item. The root item and turn lists contain the root
+as in the OpenAI recording, adds no public item. Only spawned subagents can be interrupted: a
+subagent that targets `/root` receives `root is not a spawned agent`, again with no public item.
+Input sent to a running subagent before it is interrupted still runs afterward, as OpenAI records.
+Close and resume calls are not offered; in OpenAI's recordings the model stops and reuses a
+subagent with an interrupt followed by new input. The root item and turn lists contain the root
 transcript; use the child item routes for each child's transcript. A child turn can also be
 retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
 
 Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
 records with child ownership and a cursor for the items included in the coordinator checkpoint.
-No additional tables or copies of public history are created. Child output and terminal turn
-state commit together under the session's execution lease.
+No additional tables or copies of public history are created. The coordinator checkpoint holds every
+agent's inference context, so a multi-agent session stores only public items. Child output and terminal
+turn state commit in the root's checkpoint transaction, under the session's execution lease, when the
+root execution ends or waits for a client tool. A restart therefore never restores a tree that disagrees
+with stored child turns.
+
+`max_concurrent_subagents` accepts OpenAI's range. A session's own inference slot covers its root;
+subagent rounds across all sessions share 256 inference slots and wait for one instead of failing.
+Subagent streams are never presented, so their rounds deliver no live frames.
 
 Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
 root and child history routes retain their public transcripts. A model transport failure in a child

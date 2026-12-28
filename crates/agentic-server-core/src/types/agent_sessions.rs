@@ -233,3 +233,10 @@ pub struct SessionTurnIdentity {
     pub turn_id: String,
     pub agent_id: String,
 }
+
+/// A subagent turn and its public transcript, committed with the root's coordinator checkpoint.
+#[derive(Clone, Debug)]
+pub struct SubagentTurnOutput {
+    pub turn: SessionTurn,
+    pub items: Vec<SessionItem>,
+}

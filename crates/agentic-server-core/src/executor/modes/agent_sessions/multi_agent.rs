@@ -2,6 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem;
+use std::sync::Arc;
+
+use either::Either;
+use tokio::sync::Semaphore;
 
 use super::AgentSessionHandler;
 use crate::executor::multi_agent::collaboration::attribution;
@@ -10,7 +14,7 @@ use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::agent::{AgentCompletion, AgentIdentity, AgentTurnKey};
 use crate::types::agent_commands::AgentCommand;
 use crate::types::agent_sessions::{
-    SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus, TurnError, TurnStatus,
+    SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus, SubagentTurnOutput, TurnError, TurnStatus,
 };
 use crate::types::agent_tree::StoredTreeSnapshot;
 use crate::types::io::input::SearchHistory;
@@ -30,9 +34,15 @@ pub(crate) struct SessionAgentRun {
     items: HashMap<AgentTurnKey, BTreeSet<usize>>,
     calls: HashMap<String, usize>,
     tool_outputs: HashMap<AgentTurnKey, Vec<InOutItem>>,
+    finished: Vec<SubagentTurnOutput>,
 }
 
 impl SessionAgentRun {
+    /// The process-wide inference slots that hidden subagent rounds share.
+    pub(crate) fn subagent_rounds(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.handler.runtime.subagent_rounds)
+    }
+
     /// Client functions and the search catalog that discovers them belong to the root.
     /// Retain past search results as model context without restoring their executable definitions.
     pub(crate) fn inherit_tools(
@@ -95,6 +105,7 @@ impl SessionAgentRun {
             items: HashMap::new(),
             calls: HashMap::new(),
             tool_outputs: HashMap::new(),
+            finished: Vec::new(),
         })
     }
 
@@ -278,7 +289,7 @@ impl SessionAgentRun {
         }
     }
 
-    /// Publish completed child turns independently; root persistence still owns the coordinator checkpoint.
+    /// Moves finished child turns and their transcripts out of the root output to commit with its checkpoint.
     pub(crate) async fn synchronize(
         &mut self,
         registry: &AgentRegistry,
@@ -317,30 +328,32 @@ impl SessionAgentRun {
             let mut turn = self.turns.remove(&key).expect("finished turn exists");
             turn.status = status;
             turn.completed_at.get_or_insert_with(utcnow_str);
-            self.persist(&key, &turn, items, failures).await?;
+            let output = self.output(&key, turn, items, failures)?;
+            self.finished.push(output);
         }
         Ok(())
     }
 
-    /// Park unfinished child output with its own turn before the root checkpoint is committed.
-    pub(crate) async fn checkpoint(
+    /// Finished child turns, then unfinished ones parked with their output, for the root checkpoint transaction.
+    pub(crate) fn checkpoint(
         mut self,
         items: &mut BTreeMap<usize, OutputItem>,
         failures: &HashMap<String, String>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<Vec<SubagentTurnOutput>> {
         for (key, turn) in mem::take(&mut self.turns) {
-            self.persist(&key, &turn, items, failures).await?;
+            let output = self.output(&key, turn, items, failures)?;
+            self.finished.push(output);
         }
-        Ok(())
+        Ok(self.finished)
     }
 
-    async fn persist(
+    fn output(
         &mut self,
         key: &AgentTurnKey,
-        turn: &SessionTurn,
+        turn: SessionTurn,
         items: &mut BTreeMap<usize, OutputItem>,
         failures: &HashMap<String, String>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<SubagentTurnOutput> {
         let mut output = self.tool_outputs.remove(key).unwrap_or_default();
         output.extend(
             self.items
@@ -349,9 +362,12 @@ impl SessionAgentRun {
                 .into_iter()
                 .filter_map(|index| items.remove(&index).map(InOutItem::Output)),
         );
-        let output = AgentSessionHandler::session_items(output, &turn.id, failures)?;
-        self.handler.store.persist(&self.identity, turn, &output, None).await?;
-        Ok(())
+        let items = AgentSessionHandler::session_items(output, &turn.id, failures)?
+            .into_iter()
+            // Child inference context lives in the tree checkpoint; only its public transcript needs rows.
+            .filter_map(Either::left)
+            .collect();
+        Ok(SubagentTurnOutput { turn, items })
     }
 }
 

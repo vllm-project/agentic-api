@@ -680,19 +680,22 @@ checkpoint; only the latest root turn keeps it. Migration `0017_agent_subagents.
 input after that checkpoint; session admission already owns those item rows, so persistence appends
 only new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
 Root history queries filter on the root `agent_id`; child queries use their public subagent ID
-in the same item column. Child completion and its public items commit atomically under the
-root execution lease. The relay presents the Sessions coordination variants and suppresses
-child token streams before allocating public presentation addresses. Their completed transcripts
+in the same item column. Finished and parked child turns and their public items commit in the
+root's checkpoint transaction, under its execution lease, so the restored tree always agrees with
+stored child turns. The relay presents the Sessions coordination variants; child rounds use a
+detached relay, so their token streams never reach the coordinator. Their completed transcripts
 are available through the child history routes; an upstream disconnect in a hidden child stream
 fails that child without leaving a partial root-stream item. Responses still fails the response
-if an upstream disconnect leaves a publicly presented child item unfinished. Shared per-agent
-compaction checkpoints remain internal Session context and use the existing item codec and tree
-continuation state; they are not emitted or listed as public Session items.
+if an upstream disconnect leaves a publicly presented child item unfinished. The tree checkpoint holds
+every agent's inference context, including shared per-agent compaction, so multi-agent sessions store
+no internal context rows; compaction is not emitted or listed as a public Session item.
 Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
 it joins child tasks and preserves completed items before the session mode settles the root turn.
-Interrupting a hidden child cancels its round at once; the presented root finishes its round first.
+Interrupting a hidden child cancels its round at once; the root is not an interrupt target.
+Hidden child rounds share a process-wide pool of inference slots beside the per-session permit.
 A root turn that ends without completing, through cancellation, failure, or recovery, closes the child
-turns it left running; their pending items take the visibility chosen for the root turn's items. Rehydration reconciles the saved tree with its owning turn's terminal status before
+turns it left running; their pending items take the visibility chosen for the root turn's items.
+Rehydration reconciles the saved tree with its owning turn's terminal status before
 accepting new input.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP

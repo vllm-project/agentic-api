@@ -7,6 +7,7 @@ use super::*;
 use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
 use axum::{Json, Router, response::IntoResponse, routing::post};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
@@ -255,6 +256,17 @@ fn collaboration(name: &str, arguments: &Value, suffix: &str) -> MockResponse {
     }))
 }
 
+/// A multi-agent session's tree checkpoint holds inference context, so it stores no internal item rows.
+async fn context_rows(directory: &Path, session: &str) -> i64 {
+    let db_url = format!("sqlite://{}", directory.join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+    sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE session_id = $1 AND session_visibility = 'context'")
+        .bind(session)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn session_delegation_and_followup_share_the_coordinator_and_isolate_child_history() {
     let model = MockServer::start_deque(vec![
@@ -274,7 +286,7 @@ async fn session_delegation_and_followup_share_the_coordinator_and_isolate_child
         answer("667", "second_b"),
     ])
     .await;
-    let (state, _directory) = stored_state(model.url()).await;
+    let (state, directory) = stored_state(model.url()).await;
     let exec = Arc::clone(&state.exec_ctx);
     let (url, server) = spawn_gateway(state).await;
     let client = client();
@@ -336,6 +348,7 @@ async fn session_delegation_and_followup_share_the_coordinator_and_isolate_child
             .iter()
             .all(|turn| turn["subagent_id"].is_null())
     );
+    assert_eq!(context_rows(directory.path(), session).await, 0);
     let requests = model.request_bodies().await;
     assert_eq!(requests.len(), 6);
     let children = requests
@@ -1027,6 +1040,143 @@ async fn an_undeclared_child_call_does_not_fail_the_root_resume() {
         .unwrap();
     assert_eq!(output["error"], "Dynamic tool call failed", "{history}");
     assert!(history.to_string().contains("Rome is unavailable"), "{history}");
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    model_server.abort();
+}
+
+#[tokio::test]
+async fn a_subagent_cannot_interrupt_the_root() {
+    let model = Router::new().route(
+        "/v1/responses",
+        post(|Json(request): Json<Value>| async move {
+            let input = request["input"].to_string();
+            let reply = if !input.contains("You are a subagent") {
+                if input.contains("call_spawn") {
+                    answer("Done", "root")
+                } else {
+                    collaboration(
+                        "spawn_agent",
+                        &json!({"task_name":"worker", "message":"Interrupt /root", "fork_turns":"none"}),
+                        "spawn",
+                    )
+                }
+            } else if input.contains("root is not a spawned agent") {
+                answer("rejected", "child")
+            } else if input.contains("call_interrupt") {
+                answer("accepted", "child")
+            } else {
+                collaboration("interrupt_agent", &json!({"target":"/root"}), "interrupt")
+            };
+            let MockResponse::Sse(body) = reply else {
+                panic!("scripted SSE response")
+            };
+            ([("content-type", "text/event-stream")], body).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}", listener.local_addr().unwrap());
+    let model_server = tokio::spawn(async move {
+        axum::serve(listener, model).await.unwrap();
+    });
+    let (state, directory) = stored_state(&model_url).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let body = json!({"agent":{"model":"test-model", "multi_agent":{"enabled":true}}, "input":"Delegate."});
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
+    let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    wait_idle(&client, &path).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    let db_url = format!("sqlite://{}", directory.path().join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+    let child: String = sqlx::query_scalar("SELECT subagent_id FROM agent_session_turns WHERE subagent_id IS NOT NULL")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    // As OpenAI records it, the rejected interrupt reaches the subagent's model and has no public item.
+    let history = read_json(client.get(format!("{path}/subagents/{child}/items?order=asc"))).await;
+    assert!(history.to_string().contains("rejected"), "{history}");
+    let root = read_json(client.get(format!("{path}/items?order=asc"))).await;
+    for items in [&history, &root] {
+        assert!(!items.to_string().contains("interrupt_subagent_call"), "{items}");
+    }
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    model_server.abort();
+}
+
+#[tokio::test]
+async fn a_finished_subagent_commits_with_the_root_checkpoint() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (root_release, child_answered) = (Arc::clone(&release), Arc::clone(&answered));
+    let model = Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let (release, answered) = (Arc::clone(&root_release), Arc::clone(&child_answered));
+            async move {
+                let input = request["input"].to_string();
+                let reply = if input.contains("You are a subagent") {
+                    answered.fetch_add(1, Ordering::SeqCst);
+                    answer("323", "child")
+                } else if input.contains("call_spawn") {
+                    // The root's next round is still running when its subagent finishes.
+                    release.notified().await;
+                    answer("Done", "root")
+                } else {
+                    collaboration(
+                        "spawn_agent",
+                        &json!({"task_name":"worker", "message":"Compute 17 * 19", "fork_turns":"none"}),
+                        "spawn",
+                    )
+                };
+                let MockResponse::Sse(body) = reply else {
+                    panic!("scripted SSE response")
+                };
+                ([("content-type", "text/event-stream")], body).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}", listener.local_addr().unwrap());
+    let model_server = tokio::spawn(async move {
+        axum::serve(listener, model).await.unwrap();
+    });
+    let (state, directory) = stored_state(&model_url).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let body = json!({"agent":{"model":"test-model", "multi_agent":{"enabled":true}}, "input":"Delegate."});
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
+    let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    let db_url = format!("sqlite://{}", directory.path().join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db_url)).await.unwrap();
+    let child_turn = || {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT subagent_id, status FROM agent_session_turns WHERE subagent_id IS NOT NULL",
+        )
+        .fetch_one(pool.as_ref())
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while answered.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A restart now restores the previous tree, so the finished subagent must not be committed yet.
+    let (child, status) = child_turn().await.unwrap();
+    assert_eq!(status, "in_progress");
+    let items = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
+    assert_eq!(items["data"], json!([]), "{items}");
+    release.notify_one();
+    wait_idle(&client, &path).await;
+    assert_eq!(child_turn().await.unwrap().1, "completed");
+    let items = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
+    assert!(items.to_string().contains("323"), "{items}");
     exec.agent_sessions.shutdown().await;
     server.abort();
     model_server.abort();

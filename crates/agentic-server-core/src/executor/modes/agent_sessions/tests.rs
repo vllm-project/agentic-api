@@ -216,8 +216,15 @@ async fn a_failed_root_hides_the_output_of_subagents_it_left_running() {
     };
     handler.store.start_subagent("owner", &turn.id, &child).await.unwrap();
     let message = serde_json::from_value(json!({"role":"user", "content":"Parked"})).unwrap();
-    let parked = Either::Left(SessionItem::from_message(message, &child.id).unwrap());
-    handler.store.persist(&root, &child, &[parked], None).await.unwrap();
+    let items = vec![SessionItem::from_message(message, &child.id).unwrap()];
+    // The root's checkpoint at a client-tool wait parks its still-running child with that child's output.
+    let parked = [SubagentTurnOutput { turn: child, items }];
+    let metadata = ResponseMetadata::default();
+    handler
+        .store
+        .persist(&root, &turn, &[], &metadata, &parked)
+        .await
+        .unwrap();
     let (_, revision) = handler.current("owner", &session.id).await.unwrap();
     session.status = SessionStatus::Failed;
     turn.status = TurnStatus::Failed;

@@ -251,9 +251,7 @@ impl MultiAgentRun {
         )?;
         pipeline.request.multi_agent_tree = Some(tree);
         if let Some(session) = self.session.take() {
-            session
-                .checkpoint(&mut self.completed_items, &pipeline.tool_failures)
-                .await?;
+            pipeline.subagent_turns = session.checkpoint(&mut self.completed_items, &pipeline.tool_failures)?;
         }
         self.payload.output = self.completed_items.into_values().collect();
         self.payload.standard_fields.completed_at = (self.payload.status == "completed").then(utcnow_str);

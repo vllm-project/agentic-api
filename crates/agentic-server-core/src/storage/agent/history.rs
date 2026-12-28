@@ -3,9 +3,10 @@
 use super::AgentStore;
 use crate::storage::models::agent_session::{self, AgentSessionTurn};
 use crate::storage::models::item::{self, Item};
+use crate::storage::pool::DbTransaction;
 use crate::storage::types::item::{encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
-use crate::types::agent_sessions::{SessionItem, SessionTurn, SessionTurnIdentity, TurnStatus};
+use crate::types::agent_sessions::{SessionItem, SessionTurn, SessionTurnIdentity, SubagentTurnOutput, TurnStatus};
 use crate::types::io::InOutItem;
 use either::Either;
 
@@ -41,13 +42,16 @@ impl AgentStore {
         ))
     }
 
-    /// Appends public session items (left) and retained context (right) in one transaction.
+    /// Appends public session items (left) and retained context (right), the subagent turns this execution
+    /// finished or parked, and the coordinator checkpoint in one transaction, so a restart never restores a
+    /// tree that disagrees with stored child turns.
     pub(crate) async fn persist(
         &self,
         identity: &SessionTurnIdentity,
         turn: &SessionTurn,
         items: &[Either<SessionItem, InOutItem>],
-        metadata: Option<&ResponseMetadata>,
+        metadata: &ResponseMetadata,
+        subagents: &[SubagentTurnOutput],
     ) -> StoreResult<()> {
         let rows = items
             .iter()
@@ -56,10 +60,15 @@ impl AgentStore {
                 Either::Right(context) => encode(context),
             })
             .collect::<StoreResult<Vec<_>>>()?;
-        // Only the root commits the shared tree checkpoint. Child output uses the same append transaction,
-        // fenced by that root's execution lease, and publishes when its own turn finishes.
-        let append = metadata.map_or(Append::Subagent(&identity.turn_id), Append::Output);
-        self.insert_items(&identity.tenant_id, turn, rows, append).await?;
+        let subagents = subagents
+            .iter()
+            .map(|output| {
+                let rows = output.items.iter().map(encode_session).collect::<StoreResult<_>>()?;
+                Ok((AgentSessionTurn::try_from(&output.turn)?, rows))
+            })
+            .collect::<StoreResult<_>>()?;
+        self.insert_items(&identity.tenant_id, turn, rows, Append::Output(metadata, subagents))
+            .await?;
         Ok(())
     }
 
@@ -101,7 +110,7 @@ impl AgentStore {
         &self,
         tenant: &str,
         turn: &SessionTurn,
-        mut rows: Vec<Item>,
+        rows: Vec<Item>,
         append: Append<'_>,
     ) -> StoreResult<Vec<Item>> {
         let turn = AgentSessionTurn::try_from(turn)?;
@@ -109,48 +118,57 @@ impl AgentStore {
         if !agent_session::lock_in_tx(&mut tx, tenant, &turn.session_id).await? {
             return Err(StorageError::not_found("Session", &turn.session_id));
         }
-        let lease_turn = match &append {
-            Append::Subagent(root) => *root,
-            _ => &turn.id,
+        agent_session::hold_execution_in_tx(&mut tx, &turn.session_id, &turn.id, &self.owner).await?;
+        let Append::Output(metadata, subagents) = append else {
+            let created = attach_in_tx(&mut tx, tenant, &turn, rows, false).await?;
+            tx.commit().await?;
+            return Ok(created);
         };
-        agent_session::hold_execution_in_tx(&mut tx, &turn.session_id, lease_turn, &self.owner).await?;
-        // The shared insert returns exactly one row per input in input order.
-        // Carry only the publication state until ownership is attached below.
-        let visibility: Vec<_> = rows.iter_mut().map(|row| row.session_visibility.take()).collect();
-        let mut created = item::create_in_tx(&mut tx, rows, None).await?;
-        if created.len() != visibility.len() {
-            return Err(StorageError::Validation("session item insertion count changed".into()));
+        for (subagent, rows) in subagents {
+            attach_in_tx(&mut tx, tenant, &subagent, rows, true).await?;
+            agent_session::publish_subagent_in_tx(&mut tx, &subagent).await?;
         }
-        for (row, visibility) in created.iter_mut().zip(visibility) {
-            row.session_id = Some(turn.session_id.clone());
-            row.turn_id = Some(turn.id.clone());
-            row.agent_id = Some(turn.subagent_id.as_ref().unwrap_or(&turn.agent_id).clone());
-            row.tenant_id = Some(tenant.into());
-            row.session_visibility = Some(match (visibility, &append) {
-                (None, _) => "context".into(),
-                // All public items produced by execution become visible together when the turn finishes.
-                (Some(_), Append::Output(_) | Append::Subagent(_)) => "pending".into(),
-                (Some(visibility), Append::Input) => visibility,
-            });
-            item::attach_session_in_tx(&mut tx, row).await?;
-        }
-        match append {
-            Append::Input => {}
-            Append::Subagent(_) => agent_session::publish_subagent_in_tx(&mut tx, &turn).await?,
-            Append::Output(metadata) => {
-                agent_session::checkpoint_in_tx(&mut tx, &turn.id, &String::try_from(metadata)?).await?;
-            }
-        }
+        let created = attach_in_tx(&mut tx, tenant, &turn, rows, true).await?;
+        agent_session::checkpoint_in_tx(&mut tx, &turn.id, &String::try_from(metadata)?).await?;
         tx.commit().await?;
         Ok(created)
     }
 }
 
+/// Inserts one turn's rows through the shared item insert and attaches their session ownership.
+/// Public execution output stays pending until its turn finishes.
+async fn attach_in_tx(
+    tx: &mut DbTransaction<'_>,
+    tenant: &str,
+    turn: &AgentSessionTurn,
+    mut rows: Vec<Item>,
+    output: bool,
+) -> StoreResult<Vec<Item>> {
+    // The shared insert returns exactly one row per input in input order.
+    // Carry only the publication state until ownership is attached below.
+    let visibility: Vec<_> = rows.iter_mut().map(|row| row.session_visibility.take()).collect();
+    let mut created = item::create_in_tx(tx, rows, None).await?;
+    if created.len() != visibility.len() {
+        return Err(StorageError::Validation("session item insertion count changed".into()));
+    }
+    for (row, visibility) in created.iter_mut().zip(visibility) {
+        row.session_id = Some(turn.session_id.clone());
+        row.turn_id = Some(turn.id.clone());
+        row.agent_id = Some(turn.subagent_id.as_ref().unwrap_or(&turn.agent_id).clone());
+        row.tenant_id = Some(tenant.into());
+        row.session_visibility = Some(match visibility {
+            None => "context".into(),
+            Some(_) if output => "pending".into(),
+            Some(visibility) => visibility,
+        });
+        item::attach_session_in_tx(tx, row).await?;
+    }
+    Ok(created)
+}
+
 /// What a session item append completes in its transaction.
 enum Append<'a> {
     Input,
-    /// Child output and turn state; execution is fenced by the root turn that drives it.
-    Subagent(&'a str),
-    /// Inference output, with the continuation metadata it produced.
-    Output(&'a ResponseMetadata),
+    /// Root inference output, with the continuation metadata and the subagent turns it covers.
+    Output(&'a ResponseMetadata, Vec<(AgentSessionTurn, Vec<Item>)>),
 }

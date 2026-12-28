@@ -19,13 +19,12 @@ use crate::executor::ExecutorResult;
 use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
 use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
-use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
 use crate::types::agent_sessions::{
     AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
-    SessionStatus, SessionTurn, SpendControl, UpdateSession,
+    SessionStatus, SessionTurn, SessionTurnIdentity, SpendControl, SubagentTurnOutput, UpdateSession,
 };
 use crate::types::io::{InOutItem, InputItem, McpCall, OutputItem};
 use crate::types::tools::mcp_result_text;
@@ -435,10 +434,15 @@ impl AgentSessionHandler {
         items: Vec<InOutItem>,
         metadata: &ResponseMetadata,
         failures: &HashMap<String, String>,
+        subagents: &[SubagentTurnOutput],
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
-        let items = Self::session_items(items, &turn.id, failures)?;
-        self.store.persist(identity, &turn, &items, Some(metadata)).await?;
+        let mut items = Self::session_items(items, &turn.id, failures)?;
+        if metadata.multi_agent_tree.is_some() {
+            // The tree checkpoint already holds every agent's inference context.
+            items.retain(Either::is_left);
+        }
+        self.store.persist(identity, &turn, &items, metadata, subagents).await?;
         Ok(())
     }
 

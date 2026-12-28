@@ -2,6 +2,7 @@ use super::super::{
     accumulate_usage,
     agent_turn::{AgentTurn, RoundDecision, RoundResult},
 };
+use crate::executor::modes::agent_sessions::multi_agent::SessionAgentRun;
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
     multi_agent::{
@@ -126,8 +127,10 @@ impl MultiAgentRun {
         };
         let ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
         // Round tasks present through the response owner's relay, never the client queue.
-        let streaming = pipeline.is_streaming();
-        let relay = if streaming {
+        let relay = if self.session.is_some() && !turn.agent.is_root() {
+            // Sessions never presents a subagent's stream.
+            StreamRelay::hidden()
+        } else if pipeline.is_streaming() {
             let sink = AgentFrameSink {
                 agent: turn.agent.clone(),
                 round: self.rounds,
@@ -152,8 +155,18 @@ impl MultiAgentRun {
         };
         let exec = exec.clone();
         let budget = self.budget.clone();
+        // A session's own permit covers its root; its hidden subagents wait for shared inference slots.
+        let slots = self
+            .session
+            .as_ref()
+            .filter(|_| !turn.agent.is_root())
+            .map(SessionAgentRun::subagent_rounds);
         self.tasks
             .spawn_turn(turn.clone(), async move {
+                let _slot = match slots {
+                    Some(slots) => Some(slots.acquire_owned().await.map_err(|_| invalid("session shutdown"))?),
+                    None => None,
+                };
                 if refresh_tools {
                     execution.refresh_tools(&mut agent, &exec, &budget).await?;
                 }
