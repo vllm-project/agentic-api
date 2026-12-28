@@ -26,6 +26,28 @@ pub use events::{SessionEvent, SessionEventData};
 pub use items::SessionItem;
 pub use requests::{AgentsRequestPayload, SessionInput, UpdateSession};
 
+/// The public identity announced when the coordinator creates a child agent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessionSubagent {
+    pub id: String,
+    pub object: String,
+    pub session_id: String,
+    pub name: String,
+    pub instructions: Option<String>,
+    pub parent_agent_id: String,
+    pub status: SubagentStatus,
+    pub opened_at: i64,
+    pub closed_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Active,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]

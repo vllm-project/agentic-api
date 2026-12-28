@@ -2,6 +2,8 @@
 mod common;
 #[path = "agent_sessions_test/history_stores.rs"]
 mod history_stores;
+#[path = "agent_sessions/multi_agent.rs"]
+mod multi_agent;
 #[path = "../../agentic-server-core/tests/support/mod.rs"]
 mod support;
 
@@ -33,6 +35,9 @@ fn reference(scenario: &str) -> Value {
         }
         "validation" => {
             include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-validation-openai.yaml")
+        }
+        name if name.starts_with("multi-agent") => {
+            include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml")
         }
         _ => panic!("unknown reference scenario: {scenario}"),
     };
@@ -860,16 +865,6 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                             serde_json::from_value::<SessionTurn>(item.clone()).unwrap();
                         }
                         _ => {
-                            // The multi-agent probe records the existing unsupported boundary separately.
-                            if turn["scenario"] == "history-multi-agent"
-                                && matches!(
-                                    item["type"].as_str(),
-                                    Some("create_subagent_call" | "wait_for_subagents_call")
-                                )
-                            {
-                                assert!(serde_json::from_value::<SessionItem>(item.clone()).is_err());
-                                continue;
-                            }
                             let decoded = serde_json::from_value::<SessionItem>(item.clone()).unwrap();
                             assert_eq!(serde_json::to_value(decoded).unwrap(), *item, "{}", path.display());
                         }

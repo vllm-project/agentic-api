@@ -103,7 +103,7 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
     assert_eq!(held.len(), 1);
     let row_id = held[0].id.clone();
     let public_id = held[0].item.id.clone();
-    let (_, history) = handler.store.rehydrate(&session.id).await.unwrap();
+    let (_, history, _) = handler.store.rehydrate(&session.id).await.unwrap();
     assert!(
         !history.iter().any(|item| item.id == public_id),
         "queued input must not reach inference early"

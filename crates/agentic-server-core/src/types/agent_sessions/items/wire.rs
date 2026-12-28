@@ -1,5 +1,9 @@
 //! The Sessions wire form of a session item.
 
+use crate::types::io::{
+    AgentMessageContent, AgentSessionCall, CreateSubagent, InputAgentMessage, InterruptSubagent, SendSubagentInput,
+    WaitForSubagents,
+};
 use rmcp::model::{CallToolResult, Content};
 use serde::{Deserialize, Serialize, Serializer, ser::Error as SerError};
 use serde_json::{Error as JsonError, Map, Value};
@@ -35,6 +39,31 @@ pub(super) struct SessionItemWire {
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ItemWire {
+    CreateSubagentCall {
+        status: GatewayCallStatus,
+        #[serde(flatten)]
+        parameters: CreateSubagent,
+    },
+    SendSubagentInputCall {
+        status: GatewayCallStatus,
+        #[serde(flatten)]
+        parameters: SendSubagentInput,
+    },
+    WaitForSubagentsCall {
+        status: GatewayCallStatus,
+        #[serde(flatten)]
+        parameters: WaitForSubagents,
+    },
+    InterruptSubagentCall {
+        status: GatewayCallStatus,
+        #[serde(flatten)]
+        parameters: InterruptSubagent,
+    },
+    AgentMessage {
+        sender_agent_id: String,
+        recipient_agent_id: String,
+        content: Vec<AgentMessageContent>,
+    },
     Message {
         role: String,
         content: Vec<InputContent>,
@@ -96,32 +125,32 @@ impl TryFrom<&SessionItem> for SessionItemWire {
     type Error = JsonError;
     fn try_from(item: &SessionItem) -> Result<Self, Self::Error> {
         let data = match item.clone().into_input()? {
-            InputItem::Message(message) => {
-                let content = match message.content {
-                    InputMessageContent::Text(text) => vec![InputContent::InputText(InputTextContent::new(text))],
-                    InputMessageContent::Parts(mut parts) => {
-                        for part in &mut parts {
-                            match part {
-                                InputContent::InputText(text) | InputContent::OutputText(text) => text.extra.clear(),
-                                InputContent::InputImage(image) => {
-                                    image.detail = None;
-                                    image.file_id = None;
-                                    image.extra.clear();
-                                }
-                                _ => {}
-                            }
-                        }
-                        parts
-                    }
-                };
-                ItemWire::Message {
-                    role: message.role,
-                    content,
-                    status: message.status.unwrap_or(MessageStatus::Completed),
-                    phase: message
-                        .phase
-                        .or_else(|| matches!(item.data, InOutItem::Output(_)).then_some(MessagePhase::FinalAnswer)),
-                }
+            InputItem::CreateSubagentCall(call) => ItemWire::CreateSubagentCall {
+                status: call.status,
+                parameters: call.parameters,
+            },
+            InputItem::SendSubagentInputCall(call) => ItemWire::SendSubagentInputCall {
+                status: call.status,
+                parameters: call.parameters,
+            },
+            InputItem::WaitForSubagentsCall(call) => ItemWire::WaitForSubagentsCall {
+                status: call.status,
+                parameters: call.parameters,
+            },
+            InputItem::InterruptSubagentCall(call) => ItemWire::InterruptSubagentCall {
+                status: call.status,
+                parameters: call.parameters,
+            },
+            InputItem::AgentMessage(message) => ItemWire::AgentMessage {
+                sender_agent_id: message.author,
+                recipient_agent_id: message.recipient,
+                content: message.content,
+            },
+            InputItem::Message(mut message) => {
+                message.phase = message
+                    .phase
+                    .or_else(|| matches!(item.data, InOutItem::Output(_)).then_some(MessagePhase::FinalAnswer));
+                ItemWire::from(message)
             }
             InputItem::FunctionCall(call) => ItemWire::FunctionCall {
                 call_id: execution_id(&call.call_id),
@@ -190,16 +219,64 @@ impl TryFrom<&SessionItem> for SessionItemWire {
 impl TryFrom<SessionItemWire> for SessionItem {
     type Error = JsonError;
     fn try_from(item: SessionItemWire) -> Result<Self, Self::Error> {
-        let mut failed = false;
-        let mut tool_error = None;
-        let input = match item.data {
+        let failed = matches!(
+            &item.data,
+            ItemWire::FunctionCall {
+                status: GatewayCallStatus::Failed,
+                ..
+            } | ItemWire::FunctionCallOutput {
+                status: GatewayCallStatus::Failed,
+                ..
+            }
+        );
+        let tool_error = match &item.data {
+            ItemWire::FunctionCallOutput { error, .. } => error.clone(),
+            _ => None,
+        };
+        let data = InOutItem::Input(item.data.into_input(&item.id)?);
+        Ok(Self {
+            id: item.id,
+            turn_id: item.turn_id,
+            data,
+            failed,
+            tool_error,
+        })
+    }
+}
+
+impl ItemWire {
+    fn into_input(self, id: &str) -> Result<InputItem, JsonError> {
+        Ok(match self {
+            ItemWire::CreateSubagentCall { status, parameters } => {
+                InputItem::CreateSubagentCall(AgentSessionCall::new(id.to_owned(), status, parameters))
+            }
+            ItemWire::SendSubagentInputCall { status, parameters } => {
+                InputItem::SendSubagentInputCall(AgentSessionCall::new(id.to_owned(), status, parameters))
+            }
+            ItemWire::WaitForSubagentsCall { status, parameters } => {
+                InputItem::WaitForSubagentsCall(AgentSessionCall::new(id.to_owned(), status, parameters))
+            }
+            ItemWire::InterruptSubagentCall { status, parameters } => {
+                InputItem::InterruptSubagentCall(AgentSessionCall::new(id.to_owned(), status, parameters))
+            }
+            ItemWire::AgentMessage {
+                sender_agent_id,
+                recipient_agent_id,
+                content,
+            } => InputItem::AgentMessage(InputAgentMessage {
+                id: Some(id.to_owned()),
+                author: sender_agent_id,
+                recipient: recipient_agent_id,
+                content,
+                agent: None,
+            }),
             ItemWire::Message {
                 role,
                 content,
                 status,
                 phase,
             } => InputItem::Message(InputMessage {
-                id: Some(item.id.clone()),
+                id: Some(id.to_owned()),
                 role,
                 content: InputMessageContent::Parts(content),
                 status: Some(status),
@@ -211,34 +288,29 @@ impl TryFrom<SessionItemWire> for SessionItem {
                 name,
                 arguments,
                 status,
-            } => {
-                failed = status == GatewayCallStatus::Failed;
-                InputItem::FunctionCall(InputFunctionToolCall {
-                    id: Some(item.id.clone()),
-                    call_id,
-                    name,
-                    arguments: serialize_to_string(&arguments)?,
-                    status: Some(message_status(status)),
-                    agent: None,
-                    namespace: None,
-                    async_execution: false,
-                })
-            }
+            } => InputItem::FunctionCall(InputFunctionToolCall {
+                id: Some(id.to_owned()),
+                call_id,
+                name,
+                arguments: serialize_to_string(&arguments)?,
+                status: Some(message_status(status)),
+                agent: None,
+                namespace: None,
+                async_execution: false,
+            }),
             ItemWire::FunctionCallOutput {
                 call_id,
                 status,
                 output,
                 error,
             } => {
-                failed = status == GatewayCallStatus::Failed;
-                let output = if failed {
-                    ToolCallOutput::Text(error.clone().unwrap_or_default())
+                let output = if status == GatewayCallStatus::Failed {
+                    ToolCallOutput::Text(error.unwrap_or_default())
                 } else {
                     ToolCallOutput::Content(output.unwrap_or_default())
                 };
-                tool_error = error;
                 InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                    id: Some(item.id.clone()),
+                    id: Some(id.to_owned()),
                     call_id,
                     status: Some(message_status(status)),
                     output,
@@ -252,7 +324,7 @@ impl TryFrom<SessionItemWire> for SessionItem {
                 output,
                 error,
             } => InputItem::McpCall(McpCall::new(
-                item.id.clone(),
+                id.to_owned(),
                 server_label,
                 name,
                 serialize_to_string(&arguments)?,
@@ -261,7 +333,7 @@ impl TryFrom<SessionItemWire> for SessionItem {
                 error.map(McpCallError::Text),
             )),
             ItemWire::WebSearchCall { status, action } => InputItem::WebSearchCall(WebSearchCall {
-                id: item.id.clone(),
+                id: id.to_owned(),
                 agent: None,
                 status,
                 action,
@@ -269,16 +341,37 @@ impl TryFrom<SessionItemWire> for SessionItem {
             ItemWire::Reasoning { summary, status } => InputItem::Reasoning(ReasoningOutput {
                 summary,
                 status: Some(status),
-                ..ReasoningOutput::new(item.id.clone())
+                ..ReasoningOutput::new(id.to_owned())
             }),
-        };
-        Ok(Self {
-            id: item.id,
-            turn_id: item.turn_id,
-            data: InOutItem::Input(input),
-            failed,
-            tool_error,
         })
+    }
+}
+
+impl From<InputMessage> for ItemWire {
+    fn from(message: InputMessage) -> Self {
+        let content = match message.content {
+            InputMessageContent::Text(text) => vec![InputContent::InputText(InputTextContent::new(text))],
+            InputMessageContent::Parts(mut parts) => {
+                for part in &mut parts {
+                    match part {
+                        InputContent::InputText(text) | InputContent::OutputText(text) => text.extra.clear(),
+                        InputContent::InputImage(image) => {
+                            image.detail = None;
+                            image.file_id = None;
+                            image.extra.clear();
+                        }
+                        _ => {}
+                    }
+                }
+                parts
+            }
+        };
+        Self::Message {
+            role: message.role,
+            content,
+            status: message.status.unwrap_or(MessageStatus::Completed),
+            phase: message.phase,
+        }
     }
 }
 

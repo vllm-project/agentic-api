@@ -27,9 +27,9 @@ pub use input::{
     InputToolSearchCall, RefusalContent, ResponsesInput, ToolCallOutput, ToolOutputContent, ToolSearchOutputMessage,
 };
 pub use multi_agent::{
-    AgentAttribution, AgentMessage, AgentMessageContent, InputAgentMessage, InputMultiAgentCall,
-    InputMultiAgentCallOutput, MultiAgentAction, MultiAgentCall, MultiAgentCallOutput, MultiAgentCallOutputContent,
-    MultiAgentConfig,
+    AgentAttribution, AgentMessage, AgentMessageContent, AgentSessionCall, CreateSubagent, InputAgentMessage,
+    InputMultiAgentCall, InputMultiAgentCallOutput, InterruptSubagent, MultiAgentAction, MultiAgentCall,
+    MultiAgentCallOutput, MultiAgentCallOutputContent, MultiAgentConfig, SendSubagentInput, WaitForSubagents,
 };
 pub use output::{
     ApplyDone, CustomToolCall, FunctionToolCall, GatewayCallStatus, McpCall, McpCallError, McpCallStatus, McpListTool,

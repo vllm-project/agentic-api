@@ -104,6 +104,10 @@ impl AgentPipeline {
     pub(super) fn cancellation_token(&self) -> CancellationToken {
         self.cancellation.clone()
     }
+
+    pub(super) fn set_cancellation_token(&mut self, cancellation: CancellationToken) {
+        self.cancellation = cancellation;
+    }
     /// One pipeline per response or agent round. The relay's sink decides whether
     /// and where its frames are presented; every upstream call it makes sends `upstream_headers`.
     pub(super) fn new(

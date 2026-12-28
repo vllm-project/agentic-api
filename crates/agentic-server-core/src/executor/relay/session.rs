@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 pub(super) struct SessionPresentation {
     channel: Arc<SessionChannel>,
-    identity: SessionTurnIdentity,
+    pub(super) identity: SessionTurnIdentity,
     addresses: SourceProjection,
 }
 
@@ -33,7 +33,20 @@ impl SessionPresentation {
     }
 
     pub(super) fn present(&mut self, frame: &EventFrame) -> ExecutorResult<()> {
+        // The session stream follows the root thread. Child transcripts use the subagent item routes.
+        if frame
+            .wire
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.agent_name != "/root")
+        {
+            return Ok(());
+        }
         emit(frame, &self.channel, &self.identity, &mut self.addresses)
+    }
+
+    pub(super) fn event(&self, event: SessionEventData) -> ExecutorResult<()> {
+        self.channel.emit(event)
     }
 }
 

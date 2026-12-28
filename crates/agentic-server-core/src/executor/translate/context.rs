@@ -225,7 +225,11 @@ impl TranslationContext {
                     call.namespace = Some(call.name.clone());
                 }
             }
-            OutputItem::MultiAgentCall(_)
+            OutputItem::CreateSubagentCall(_)
+            | OutputItem::SendSubagentInputCall(_)
+            | OutputItem::WaitForSubagentsCall(_)
+            | OutputItem::InterruptSubagentCall(_)
+            | OutputItem::MultiAgentCall(_)
             | OutputItem::MultiAgentCallOutput(_)
             | OutputItem::AgentMessage(_)
             | OutputItem::CodeInterpreterCall(_)
@@ -333,7 +337,11 @@ pub(super) fn mark_async_call(item: &mut OutputItem) -> ExecutorResult<()> {
     match item {
         OutputItem::FunctionCall(call) => call.async_execution = true,
         OutputItem::CustomToolCall(call) => call.async_execution = true,
-        OutputItem::MultiAgentCall(_)
+        OutputItem::CreateSubagentCall(_)
+        | OutputItem::SendSubagentInputCall(_)
+        | OutputItem::WaitForSubagentsCall(_)
+        | OutputItem::InterruptSubagentCall(_)
+        | OutputItem::MultiAgentCall(_)
         | OutputItem::MultiAgentCallOutput(_)
         | OutputItem::AgentMessage(_)
         | OutputItem::Message(_)

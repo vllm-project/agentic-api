@@ -153,6 +153,38 @@ impl AgentStore {
             .collect()
     }
 
+    pub(crate) async fn turn(&self, session: &str, turn: &str) -> StoreResult<Option<SessionTurn>> {
+        agent_session::turn(self.pool()?, session, turn)
+            .await?
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    pub(crate) async fn has_subagent(&self, session: &str, subagent: &str) -> StoreResult<bool> {
+        Ok(agent_session::has_subagent(self.pool()?, session, subagent).await?)
+    }
+
+    pub(crate) async fn active_subagents(&self, session: &str) -> StoreResult<Vec<SessionTurn>> {
+        agent_session::active_subagents(self.pool()?, session)
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    pub(crate) async fn subagent_items(
+        &self,
+        session: &str,
+        subagent: &str,
+        turn: Option<&str>,
+    ) -> StoreResult<Vec<SessionItem>> {
+        item::subagent_items(self.pool()?, session, subagent, turn)
+            .await?
+            .iter()
+            .map(SessionItem::try_from)
+            .collect()
+    }
+
     pub(crate) async fn items(&self, session: &str, include_pending: bool) -> StoreResult<Vec<SessionItemRecord>> {
         let mut indexes = HashMap::<String, u32>::new();
         let mut items = Vec::new();

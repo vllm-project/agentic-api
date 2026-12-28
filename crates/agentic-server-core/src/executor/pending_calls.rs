@@ -154,6 +154,10 @@ impl CallLedger {
                 | InputItem::Compaction(_)
                 | InputItem::ItemReference { .. }
                 | InputItem::CompactionTrigger
+                | InputItem::CreateSubagentCall(_)
+                | InputItem::SendSubagentInputCall(_)
+                | InputItem::WaitForSubagentsCall(_)
+                | InputItem::InterruptSubagentCall(_)
                 | InputItem::MultiAgentCall(_)
                 | InputItem::MultiAgentCallOutput(_)
                 | InputItem::AgentMessage(_)

@@ -99,6 +99,12 @@ impl SessionItem {
             OutputItem::WebSearchCall(call) => execution_id(&call.id),
             OutputItem::McpCall(call) => execution_id(&call.id),
             OutputItem::Reasoning(item) => item.id.clone(),
+            OutputItem::AgentMessage(item) => item.id.clone(),
+            OutputItem::CreateSubagentCall(item) => item.id.clone(),
+            OutputItem::SendSubagentInputCall(item) => item.id.clone(),
+            OutputItem::WaitForSubagentsCall(item) => item.id.clone(),
+            OutputItem::InterruptSubagentCall(item) => item.id.clone(),
+
             OutputItem::McpListTools(_) | OutputItem::ToolSearchCall(_) | OutputItem::ToolSearchOutput(_) => {
                 return Ok(None);
             }
@@ -157,6 +163,25 @@ impl SessionItem {
         matches!(&self.data, InOutItem::Output(OutputItem::FunctionCall(call)) if !answered.contains(&call.call_id))
     }
 
+    /// Supply a cancelled or abandoned call's failure only in model-facing history.
+    pub(crate) fn unanswered_failure(&self, answered: &HashSet<String>) -> Option<InputItem> {
+        match &self.data {
+            InOutItem::Output(OutputItem::FunctionCall(call)) if self.failed && !answered.contains(&call.call_id) => {
+                Some(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                    id: None,
+                    status: None,
+                    call_id: call.call_id.clone(),
+                    output: self
+                        .tool_error
+                        .clone()
+                        .unwrap_or_else(|| "Function call ended without a result.".into())
+                        .into(),
+                }))
+            }
+            _ => None,
+        }
+    }
+
     /// # Errors
     /// Returns an error for items that cannot be used as inference input.
     fn into_input(self) -> Result<InputItem, JsonError> {
@@ -202,7 +227,7 @@ fn object_arguments(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn execution_id(id: &str) -> String {
+pub(crate) fn execution_id(id: &str) -> String {
     if id.starts_with("exec_") {
         id.to_owned()
     } else {

@@ -1630,6 +1630,7 @@ Each group has a separate output path for each provider.
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
+| `multi-agent` | Configuration errors/defaults; JSON/SSE delegation; continuation; mixed web search, MCP and root functions; deferred function inheritance; failed function results; cancellation during creation, coordination waits and client-tool waits; concurrency limits; child pagination and ownership; nested children; interruption and reuse; invalid targets; rejected coordination-item input |
 | `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 
 Use an isolated project and database for the history scenarios. The recorder lists
@@ -1662,8 +1663,8 @@ python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_his
 ```
 
 Without `HISTORY_RECORD_DIR`, captures stay in pytest's temporary directory. The multi-agent
-probe is explicitly marked as an expected failure: multi-agent Sessions is separate work and the
-OpenAI reference timed out. The offline validator checks the 16 supported scenarios by default;
+probe is explicitly marked as an expected failure: it was captured before multi-agent Sessions
+support, and the OpenAI reference timed out. The `multi-agent` group has the completed delegation captures. The offline validator checks the 16 supported scenarios by default;
 `--include-probes` additionally checks the multi-agent recording and currently reports its gap.
 `history-api-boundary` records malformed or misplaced `agent.tools` declarations and rejects the Agents-only
 history tool on Responses and Conversations. Server tests replay those OpenAI requests before inference.
@@ -1686,6 +1687,15 @@ Every created session is deleted in a `finally` block. Use one writer per provid
 output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.
+
+Use `--group multi-agent` to refresh the delegation pair. These scenarios require actual
+delegation and completed root turns. Mixed-tool scenarios also require a child web-search
+call, a child MCP call, and a root function call/result; missing execution or failed turns
+fail the recorder rather than producing a successful capture. The corresponding tests in
+`crates/agentic-server/tests/agent_sessions/multi_agent.rs` execute a local HTTP gateway,
+compare recorded request/error contracts, and exercise shared coordination, history isolation,
+client-tool continuation, restart, and cancellation. Model-generated wording and internal
+coordination choices can differ between providers; the recordings preserve those differences.
 
 `cross-api-history` compares item references with copying complete messages between Sessions,
 Conversations, and Responses. `compaction` records compatibility settings, the rejected public

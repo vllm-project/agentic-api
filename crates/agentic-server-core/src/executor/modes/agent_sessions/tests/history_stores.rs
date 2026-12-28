@@ -121,7 +121,7 @@ async fn history_store_contract(pool: Arc<DbPool>) {
         };
         assert_eq!(r#ref.item, public_id);
         assert_eq!(text, "Booking ZX721");
-        let (_, rehydrated) = handler.store.rehydrate(&source.id).await.unwrap();
+        let (_, rehydrated, _) = handler.store.rehydrate(&source.id).await.unwrap();
         assert!(rehydrated.iter().any(|item| item.id == public_id));
     }
     let filtered = HistoryOperation::Search

@@ -210,6 +210,10 @@ impl InputTokenEstimate {
             // `from_items` counts a search item as the function call or output the model reads.
             InputItem::ToolSearchCall(_)
             | InputItem::ToolSearchOutput(_)
+            | InputItem::CreateSubagentCall(_)
+            | InputItem::SendSubagentInputCall(_)
+            | InputItem::WaitForSubagentsCall(_)
+            | InputItem::InterruptSubagentCall(_)
             | InputItem::MultiAgentCall(_)
             | InputItem::MultiAgentCallOutput(_)
             | InputItem::AgentMessage(_)

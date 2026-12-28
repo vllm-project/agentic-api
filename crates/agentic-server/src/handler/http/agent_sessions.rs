@@ -40,7 +40,7 @@ struct ErrorEnvelope {
 fn error_response(error: SessionError) -> Response {
     let (status, error) = match error {
         SessionError::Request(error) => (StatusCode::BAD_REQUEST, error),
-        SessionError::NotFound { .. } => (
+        SessionError::NotFound { .. } | SessionError::SubagentNotFound | SessionError::SubagentTurnNotFound => (
             StatusCode::NOT_FOUND,
             SessionRequestError {
                 kind: "not_found_error".into(),
@@ -112,6 +112,7 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Box<Response>> {
         } else {
             wire_error(&path, &message)
                 .or_else(|| invalid_tool_kind(&path, &message))
+                .or_else(|| invalid_multi_agent_type(&path, &message))
                 .unwrap_or_else(|| SessionRequestError::invalid(message, None))
         };
         Box::new(error_response(rejection.into()))
@@ -181,6 +182,39 @@ fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
         code: Some("invalid_type".into()),
         message: format!("{label}: expected {expected}, but got {actual} instead."),
         param: (path != ".").then(|| path.into()),
+    })
+}
+
+fn invalid_multi_agent_type(path: &str, message: &str) -> Option<SessionRequestError> {
+    let expected = match path {
+        "agent.multi_agent" => "an object",
+        "agent.multi_agent.enabled" => "a boolean",
+        "agent.multi_agent.max_concurrent_subagents" => "an integer",
+        _ => return None,
+    };
+    let invalid = message.strip_prefix("invalid type: ")?;
+    let actual = if invalid.starts_with("boolean") {
+        "a boolean"
+    } else if invalid.starts_with("string") {
+        "a string"
+    } else if invalid.starts_with("floating point") {
+        "a decimal number"
+    } else if invalid.starts_with("integer") {
+        "an integer"
+    } else if invalid.starts_with("sequence") {
+        "an array"
+    } else if invalid.starts_with("map") {
+        "an object"
+    } else if invalid.starts_with("null") {
+        "null"
+    } else {
+        return None;
+    };
+    Some(SessionRequestError {
+        kind: "invalid_request_error".into(),
+        code: Some("invalid_type".into()),
+        message: format!("Invalid type for '{path}': expected {expected}, but got {actual} instead."),
+        param: Some(path.into()),
     })
 }
 

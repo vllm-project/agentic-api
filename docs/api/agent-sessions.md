@@ -60,6 +60,8 @@ again, including retries after the turn finishes. Send
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}` | Retrieve a turn |
 | GET | `/v1/agents/sessions/{id}/items` | List saved items |
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}/items` | List a turn's items |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | List a child's saved items |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items` | List one child turn's items |
 
 Lists accept `limit` (1–100, default 20), `order` (`asc` or `desc`, default `desc`),
 and `after`. Session listing also supports `metadata[key]=value`. Updates replace
@@ -108,8 +110,44 @@ The `history` declaration is accepted only in `agent.tools` on Agents requests. 
 by Responses and Conversations. Admitted history tools become function definitions at the shared
 inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
-saved agents, multi-agent configuration, budgets, and execution environments are not
-enabled by this first implementation. Requests that enable these capabilities receive validation errors.
+saved agents, budgets, and execution environments are not enabled. Requests that enable these
+capabilities receive validation errors.
+
+## Multi-agent execution
+
+Enable delegation when creating the session:
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "multi_agent": {"enabled": true, "max_concurrent_subagents": 2}
+  },
+  "environment": {"type": "none"},
+  "input": "Ask two subagents to independently review this proposal, then combine their findings."
+}
+```
+
+The limit excludes the root agent and defaults to six when enabled. Configuration is immutable
+after creation. The gateway uses the existing Responses coordinator, tool registry, execution
+budgets, and scoped task owner. Child agents use the session model; per-child model selection
+is not currently exposed by the gateway's coordination tools.
+
+Root functions remain client-owned. Children inherit hosted history, web search, and MCP tools but do
+not receive client function declarations or their deferred discovery catalog. Follow-up messages can reuse existing children,
+including across a gateway restart after a completed turn or a client-tool wait.
+
+`agent.session.subagent.created` announces a public child ID. Coordination uses
+`create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
+`interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
+as client input. The root item and turn lists contain the root transcript; use the child item
+routes for each child's transcript. A child turn can also be retrieved by its ID through
+`/turns/{turn_id}`, but its items require the matching subagent path.
+
+Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
+records with child ownership and a cursor for the items included in the coordinator checkpoint.
+No additional tables or copies of public history are created. Child output and terminal turn
+state commit together under the session's execution lease.
 
 ## Execution and deployment
 

@@ -31,6 +31,11 @@ impl OutputItem {
             Self::McpListTools(list_tools) => Some(InputItem::McpListTools(list_tools.clone())),
             Self::Compaction(item) => Some(InputItem::Compaction(item.clone())),
             Self::MultiAgentCall(item) => Some(InputItem::MultiAgentCall(item.clone().into())),
+            Self::CreateSubagentCall(item) => Some(InputItem::CreateSubagentCall(item.clone())),
+            Self::SendSubagentInputCall(item) => Some(InputItem::SendSubagentInputCall(item.clone())),
+            Self::WaitForSubagentsCall(item) => Some(InputItem::WaitForSubagentsCall(item.clone())),
+            Self::InterruptSubagentCall(item) => Some(InputItem::InterruptSubagentCall(item.clone())),
+
             Self::MultiAgentCallOutput(item) => Some(InputItem::MultiAgentCallOutput(item.clone().into())),
             Self::AgentMessage(item) => Some(InputItem::AgentMessage(item.clone().into())),
             Self::Unknown { .. } => None,

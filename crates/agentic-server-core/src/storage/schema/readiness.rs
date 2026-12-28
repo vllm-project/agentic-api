@@ -119,7 +119,7 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
             }
             for statement in [
                 "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at, record_type, store_name, store_members, active_history_store FROM agent_sessions LIMIT 0",
-                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata, history_enabled, request_keys, cancel_requested FROM agent_session_turns LIMIT 0",
+                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata, subagent_id, checkpoint_seq, history_enabled, request_keys, cancel_requested FROM agent_session_turns LIMIT 0",
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
                 "SELECT id, session_id, turn_id, agent_id, session_visibility, session_input_state, session_input_id FROM items LIMIT 0",

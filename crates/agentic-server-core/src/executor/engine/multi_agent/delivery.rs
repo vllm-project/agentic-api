@@ -1,4 +1,5 @@
 use crate::events::SSEEventType;
+use crate::executor::modes::agent_sessions::multi_agent::call_started;
 
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
@@ -11,17 +12,59 @@ use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::CollaborationResult,
     event::MessageStatus,
-    io::output::OutputTextContent,
+    io::output::{MessagePhase, OutputTextContent},
     io::{
         AgentMessage, AgentMessageContent, FunctionToolResultMessage, InputItem, MultiAgentAction,
-        MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, ToolCallOutput,
+        MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, OutputMessageContent, ToolCallOutput,
     },
 };
 use crate::utils::common::{serialize_to_string, uuid7_str};
 
-use super::{MultiAgentRun, now_ms, registry_error};
+use super::{MultiAgentRun, invalid, now_ms, registry_error};
 
 impl MultiAgentRun {
+    /// Present a completed round through the shared relay, including hosted function completion.
+    pub(super) async fn publish_round_output(
+        &mut self,
+        turn: &AgentTurnKey,
+        output: Vec<OutputItem>,
+        final_round: bool,
+        pipeline: &mut AgentPipeline,
+    ) -> ExecutorResult<(bool, Option<String>)> {
+        let mut collaboration = false;
+        let mut final_answer = String::new();
+        let mut has_final_answer = false;
+        for mut item in output {
+            if let OutputItem::FunctionCall(call) = &item
+                && let Some(action) = MultiAgentAction::from_tool_name(&call.name)
+            {
+                collaboration = true;
+                self.action(turn, action, call.clone(), pipeline).await?;
+                continue;
+            }
+            if let OutputItem::Message(message) = &mut item {
+                if final_round && !collaboration {
+                    message.phase = Some(MessagePhase::FinalAnswer);
+                }
+                if message.phase == Some(MessagePhase::FinalAnswer) {
+                    has_final_answer = true;
+                    final_answer.extend(message.content.iter().map(OutputMessageContent::text));
+                }
+            }
+            let hosted = turn.agent.is_root() && !self.contexts[&turn.agent].execution.requires_client_action(&item);
+            item.set_agent(attribution(&turn.agent));
+            let index = self.publish(item, pipeline).await?;
+            if hosted && let Some(OutputItem::FunctionCall(call)) = self.completed_items.get(&index) {
+                pipeline.relay().complete_function(
+                    u32::try_from(index).map_err(|_| invalid("session output index overflow"))?,
+                    call,
+                    pipeline.tool_failures.get(&call.call_id).map(String::as_str),
+                )?;
+            }
+        }
+        Ok((collaboration, has_final_answer.then_some(final_answer)))
+    }
+
     pub(super) async fn finish_action(
         &mut self,
         turn: &AgentTurnKey,
@@ -30,6 +73,7 @@ impl MultiAgentRun {
         result: Option<CollaborationResult>,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
+        let failed = matches!(&result, Some(CollaborationResult::Error { .. }));
         let text = match result {
             Some(CollaborationResult::Wait {
                 message,
@@ -49,6 +93,12 @@ impl MultiAgentRun {
                 call_id: call_id.clone(),
                 output: ToolCallOutput::Text(text.clone()),
             }));
+        if let Some(session) = &mut self.session {
+            if let Some(item) = session.finish_call(&call_id, failed, &mut self.completed_items) {
+                self.publish(item, pipeline).await?;
+            }
+            return Ok(());
+        }
         self.publish(
             OutputItem::MultiAgentCallOutput(MultiAgentCallOutput {
                 id: uuid7_str("maco_"),
@@ -59,7 +109,8 @@ impl MultiAgentRun {
             }),
             pipeline,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn wake_waiters(&mut self, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {
@@ -124,6 +175,9 @@ impl MultiAgentRun {
     ) -> Result<(), RegistryError> {
         let parent = self.registry.get(&turn.agent).and_then(|agent| agent.parent.cloned());
         self.registry.settle_turn(turn, completion)?;
+        if let Some(session) = &mut self.session {
+            session.settled(turn, completion);
+        }
         if let Some(parent) = parent {
             self.contexts.get_mut(&parent).expect("parent exists").generation += 1;
         }
@@ -172,6 +226,9 @@ impl MultiAgentRun {
         text: &str,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
+        if self.session.is_some() {
+            return Ok(());
+        }
         self.publish(
             OutputItem::AgentMessage(AgentMessage {
                 id: uuid7_str("amsg_"),
@@ -184,14 +241,33 @@ impl MultiAgentRun {
             }),
             pipeline,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
-    pub(super) async fn publish(&mut self, item: OutputItem, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {
+    pub(super) async fn publish(&mut self, item: OutputItem, pipeline: &mut AgentPipeline) -> ExecutorResult<usize> {
         self.budget.consume(item.retained_bytes())?;
-        let index = pipeline.relay_mut().emit_agent_item(&item).await?;
+        let index = if call_started(&item) {
+            pipeline.relay_mut().start_agent_item(&item).await?
+        } else {
+            pipeline.relay_mut().emit_agent_item(&item).await?
+        };
+        if let Some(session) = &mut self.session
+            && let Some(agent) = item.agent()
+            && let Ok(identity) = AgentIdentity::try_from(agent.agent_name.clone())
+            && let Some(owner) = self.registry.get(&identity)
+        {
+            session.item(
+                &item,
+                index,
+                AgentTurnKey {
+                    agent: identity.clone(),
+                    turn: owner.turn,
+                },
+            );
+        }
         self.completed_items.insert(index, item);
-        Ok(())
+        Ok(index)
     }
 
     pub(super) async fn deliver_frame(

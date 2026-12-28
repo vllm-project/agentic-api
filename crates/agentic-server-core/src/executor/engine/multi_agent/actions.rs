@@ -3,16 +3,20 @@ use crate::executor::{
     multi_agent::{AgentPhase, AgentState, collaboration::attribution},
     pipeline::AgentPipeline,
 };
+use crate::types::agent_sessions::SessionEventData;
 use crate::types::{
+    ReasoningEffortLevel,
     agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::{AgentCommand, AgentListing, AgentTarget, CollaborationResult, SpawnAgent},
     agent_tree::{StoredAgent, StoredAgentWait},
     io::output::FunctionToolCall,
-    io::{MultiAgentAction, MultiAgentCall, OutputItem},
+    io::{InputItem, MultiAgentAction, MultiAgentCall, OutputItem},
 };
 use crate::utils::common::{serialized_size_up_to, uuid7_str};
 
-use super::{AgentContext, MultiAgentRun, fork_history, invalid, listing_status, now_ms, registry_error};
+use super::{
+    AgentContext, MultiAgentRun, SessionAgentRun, fork_history, invalid, listing_status, now_ms, registry_error,
+};
 
 impl MultiAgentRun {
     pub(super) async fn action(
@@ -23,21 +27,50 @@ impl MultiAgentRun {
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
         let command = AgentCommand::parse(action, &call.arguments);
-        let arguments = command.as_ref().map_or_else(
-            |_| self.sealer.seal(&call.arguments),
-            |command| self.sealer.arguments(command),
-        )?;
-        self.publish(
-            OutputItem::MultiAgentCall(MultiAgentCall {
-                id: uuid7_str("mac_"),
-                call_id: call.call_id.clone(),
-                action,
-                arguments,
-                agent: Some(attribution(&turn.agent)),
-            }),
-            pipeline,
-        )
-        .await?;
+        if self.session.is_some() {
+            if let Ok(command) = &command {
+                let target = match command {
+                    AgentCommand::Send(task) | AgentCommand::Followup(task) => {
+                        self.target(&turn.agent, &task.target).ok()
+                    }
+                    AgentCommand::Interrupt(task) => self.target(&turn.agent, &task.target).ok(),
+                    _ => None,
+                };
+                let request = &self.contexts[&turn.agent].request;
+                let effort = request
+                    .reasoning
+                    .as_ref()
+                    .and_then(|reasoning| reasoning.effort)
+                    .map(ReasoningEffortLevel::as_str);
+                let item = self.session.as_mut().expect("session exists").start_call(
+                    &turn.agent,
+                    command,
+                    target.as_ref(),
+                    &call.call_id,
+                    &request.model,
+                    effort,
+                );
+                if let Some(item) = item {
+                    self.publish(item, pipeline).await?;
+                }
+            }
+        } else {
+            let arguments = command.as_ref().map_or_else(
+                |_| self.sealer.seal(&call.arguments),
+                |command| self.sealer.arguments(command),
+            )?;
+            self.publish(
+                OutputItem::MultiAgentCall(MultiAgentCall {
+                    id: uuid7_str("mac_"),
+                    call_id: call.call_id.clone(),
+                    action,
+                    arguments,
+                    agent: Some(attribution(&turn.agent)),
+                }),
+                pipeline,
+            )
+            .await?;
+        }
         let result = match command {
             Err(error) => Some(CollaborationResult::Error {
                 error: error.to_string(),
@@ -155,32 +188,57 @@ impl MultiAgentRun {
             ));
         }
         let source = &self.contexts[&turn.agent];
-        let history = fork_history(&source.stored.history, &task.fork_turns)?;
-        let loaded_tools = source.stored.loaded_tools.clone();
-        let bytes = serialized_size_up_to(&history, self.max_retained_bytes)
-            .map_err(ExecutorError::JsonError)?
-            .ok_or_else(|| invalid("forked context exceeds the retained-byte limit"))?;
-        self.budget.consume(bytes)?;
+        let mut history = fork_history(&source.stored.history, &task.fork_turns)?;
+        let mut loaded_tools = source.stored.loaded_tools.clone();
         // Never fork unresolved calls: an output owned by the parent
         // must not become a second unresolved call in the child.
         let mut execution = source.execution.clone();
         execution.restart();
-        let request = source.request.clone();
-        let tool_search = source.tool_search.clone();
+        let mut request = source.request.clone();
+        if self.session.is_some() {
+            SessionAgentRun::inherit_tools(&mut request, &mut loaded_tools, &mut history);
+            // Discovery is shared tool state even when the child does not inherit conversation turns.
+            // The registry's normal cache path prevents rediscovery and duplicate listing events.
+            history.extend(
+                source
+                    .request
+                    .input
+                    .mcp_list_tools()
+                    .cloned()
+                    .map(InputItem::McpListTools),
+            );
+        }
+        let bytes = serialized_size_up_to(&history, self.max_retained_bytes)
+            .map_err(ExecutorError::JsonError)?
+            .ok_or_else(|| invalid("forked context exceeds the retained-byte limit"))?;
+        self.budget.consume(bytes)?;
+        let tool_search = self.session.is_none().then(|| source.tool_search.clone()).flatten();
         let child = self
             .registry
             .register_child(turn, &task.task_name, &task.message)
             .map_err(registry_error)?;
+        let session_subagent_id = if let Some(session) = &mut self.session {
+            let subagent = session.created(&turn.agent, &child, task.task_name.clone()).await?;
+            let id = subagent.id.clone();
+            pipeline
+                .relay()
+                .session_event(SessionEventData::SubagentCreated { subagent })?;
+            Some(id)
+        } else {
+            None
+        };
         self.contexts.insert(
             child.agent.clone(),
             AgentContext {
                 discovery: Vec::new(),
-                discovery_dirty: false,
+                // Rebuild the child's registry from its inherited declarations through the shared preparation path.
+                discovery_dirty: self.session.is_some(),
                 generation: 0,
                 compacted_generation: None,
                 compacting: false,
                 inputs_during_round: Vec::new(),
                 stored: StoredAgent {
+                    session_subagent_id,
                     identity: child.agent.clone(),
                     parent: Some(turn.agent.clone()),
                     turn: child.turn,
@@ -222,8 +280,11 @@ impl MultiAgentRun {
             turn: agent.turn,
         };
         if self.tasks.has_turn(&key) {
-            // Finish the owned boundary before releasing its context.
-            // This preserves emitted calls and built-in side effects.
+            // Sessions interrupts child work immediately; its child transcript has no live client stream.
+            // Responses finishes the owned boundary to preserve its emitted calls and tool side effects.
+            if self.session.is_some() {
+                self.tasks.interrupt(&key);
+            }
             self.interrupted.insert(key);
             self.contexts.get_mut(&target).expect("target exists").generation += 1;
             return Ok(Some(CollaborationResult::Interrupted { previous_status }));

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::message::SessionMessage;
 use super::requests::SessionRequestError;
-use super::{SessionItem, SessionResource, SessionTurn};
+use super::{SessionItem, SessionResource, SessionSubagent, SessionTurn};
 use crate::types::io::input::ToolCallOutput;
 use crate::types::io::reasoning::ReasoningSummaryContent;
 use crate::types::io::{InputContent, ResponseUsage};
@@ -22,6 +22,8 @@ pub struct SessionEvent {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type")]
 pub enum SessionEventData {
+    #[serde(rename = "agent.session.subagent.created")]
+    SubagentCreated { subagent: SessionSubagent },
     #[serde(rename = "error")]
     Error {
         session_id: String,

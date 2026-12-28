@@ -135,7 +135,7 @@ impl TryFrom<AgentSessionTurn> for SessionTurn {
                 .map(deserialize_from_str)
                 .transpose()
                 .map_err(invalid_session)?,
-            subagent_id: None,
+            subagent_id: row.subagent_id,
             prompt_cache_options: None,
         })
     }
@@ -146,6 +146,7 @@ impl TryFrom<&SessionTurn> for AgentSessionTurn {
     fn try_from(turn: &SessionTurn) -> Result<Self, Self::Error> {
         Ok(Self {
             id: turn.id.clone(),
+            subagent_id: turn.subagent_id.clone(),
             session_id: turn.session_id.clone(),
             agent_id: turn.agent_id.clone(),
             created_at: turn.created_at,
@@ -155,6 +156,7 @@ impl TryFrom<&SessionTurn> for AgentSessionTurn {
             error: turn.error.as_ref().map(serialize_to_string).transpose()?,
             usage: turn.usage.as_ref().map(serialize_to_string).transpose()?,
             execution_metadata: None,
+            checkpoint_seq: None,
         })
     }
 }

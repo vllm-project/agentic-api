@@ -8,7 +8,9 @@
 use serde::{Deserialize, Serialize};
 
 mod input;
+mod session;
 pub use input::{InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
+pub use session::{AgentSessionCall, CreateSubagent, InterruptSubagent, SendSubagentInput, WaitForSubagents};
 
 use super::input::{InputFileContent, InputImageContent, InputTextContent, RefusalContent};
 use super::output::OutputTextContent;

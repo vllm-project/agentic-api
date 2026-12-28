@@ -670,6 +670,23 @@ resources, not reconstructed chat transcripts; their typed content and ownership
 shared item model when provider recordings establish the contract. No memory API or additional
 transcript persistence path is implemented here.
 
+Multi-agent sessions enter the existing `MultiAgentRun` through canonical `RequestPayload`.
+`modes/agent_sessions/multi_agent` assigns public subagent/turn IDs and persists child output
+through `AgentStore`; the shared registry remains the owner of scheduling, mailbox delivery,
+limits, and continuation. `ResponseMetadata.multi_agent_tree` retains the existing coordinator
+checkpoint. Migration `0017_agent_subagents.sql` adds nullable `subagent_id` and `checkpoint_seq`
+to `agent_session_turns`. The cursor selects only newly admitted input after that checkpoint;
+session admission already owns those item rows, so persistence appends only new execution output,
+including hosted function answers. Root and child turns use the same public-item conversion.
+Root history queries filter on the root `agent_id`; child queries use their public subagent ID
+in the same item column. Child completion and its public items commit atomically under the
+root execution lease. The relay presents the Sessions coordination variants and suppresses
+child token streams, whose transcripts are available through the child history routes.
+Cancellation reaches the tree owner, which joins child tasks and preserves completed items
+before the session mode settles the root turn. Cancellation or recovery during a client-tool
+wait also closes parked child turns and publishes their completed items. Rehydration reconciles
+the saved tree with its owning turn's terminal status before accepting new input.
+
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
 a bounded event buffer plus the configured maximum serialized event size; lagging readers

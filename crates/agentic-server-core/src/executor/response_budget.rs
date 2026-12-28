@@ -11,6 +11,7 @@ mod client_outputs;
 mod computer;
 mod file_search;
 mod input;
+mod multi_agent;
 mod reasoning;
 
 use std::sync::Arc;
@@ -24,9 +25,8 @@ use crate::executor::error::{ExecutorError, ExecutorResult, ResourceLimit};
 use crate::types::file_search::AttributeValue;
 use crate::types::io::output::{McpListTool, McpListTools, McpToolExecutionError};
 use crate::types::io::{
-    AgentAttribution, AgentMessage, AgentMessageContent, CodeInterpreterCall, CodeInterpreterCallOutput,
-    CompactionItem, CustomToolCall, FileSearchCall, FileSearchCallResult, FunctionToolCall, McpCall, McpCallError,
-    MultiAgentCall, MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, OutputMessage, OutputMessageContent,
+    AgentAttribution, CodeInterpreterCall, CodeInterpreterCallOutput, CompactionItem, CustomToolCall, FileSearchCall,
+    FileSearchCallResult, FunctionToolCall, McpCall, McpCallError, OutputItem, OutputMessage, OutputMessageContent,
     OutputTextContent, OutputTextLogprob, ShellCall, ToolSearchCall, TopLogprob, WebSearchAction, WebSearchCall,
 };
 use crate::types::request_response::IncompleteDetails;
@@ -410,63 +410,13 @@ impl RetainedSize for OutputTextLogprob {
     }
 }
 
-impl RetainedSize for MultiAgentCall {
-    fn retained_bytes(&self) -> usize {
-        RETAINED_CONTAINER_OVERHEAD_BYTES
-            + self.id.len()
-            + self.call_id.len()
-            + self.arguments.len()
-            + self.agent.retained_bytes()
-    }
-}
-
-impl RetainedSize for MultiAgentCallOutputContent {
-    fn retained_bytes(&self) -> usize {
-        match self {
-            Self::OutputText(part) => part.retained_bytes(),
-        }
-    }
-}
-
-impl RetainedSize for MultiAgentCallOutput {
-    fn retained_bytes(&self) -> usize {
-        RETAINED_CONTAINER_OVERHEAD_BYTES
-            + self.id.len()
-            + self.call_id.len()
-            + sum_retained(&self.output)
-            + self.agent.retained_bytes()
-    }
-}
-
-impl RetainedSize for AgentMessageContent {
-    fn retained_bytes(&self) -> usize {
-        match self {
-            Self::InputText(part) | Self::Text(part) | Self::SummaryText(part) | Self::ReasoningText(part) => {
-                part.retained_bytes()
-            }
-            Self::OutputText(part) => part.retained_bytes(),
-            Self::InputImage(part) | Self::ComputerScreenshot(part) => part.retained_bytes(),
-            Self::InputFile(part) => part.retained_bytes(),
-            Self::Refusal(part) => part.retained_bytes(),
-            Self::EncryptedContent { encrypted_content } => RETAINED_CONTAINER_OVERHEAD_BYTES + encrypted_content.len(),
-        }
-    }
-}
-
-impl RetainedSize for AgentMessage {
-    fn retained_bytes(&self) -> usize {
-        RETAINED_CONTAINER_OVERHEAD_BYTES
-            + self.id.len()
-            + self.author.len()
-            + self.recipient.len()
-            + sum_retained(&self.content)
-            + self.agent.retained_bytes()
-    }
-}
-
 impl RetainedSize for OutputItem {
     fn retained_bytes(&self) -> usize {
         match self {
+            Self::CreateSubagentCall(item) => item.retained_bytes(),
+            Self::SendSubagentInputCall(item) => item.retained_bytes(),
+            Self::WaitForSubagentsCall(item) => item.retained_bytes(),
+            Self::InterruptSubagentCall(item) => item.retained_bytes(),
             Self::Message(item) => item.retained_bytes(),
             Self::FunctionCall(item) => item.retained_bytes(),
             Self::CodeInterpreterCall(item) => item.retained_bytes(),
@@ -526,7 +476,8 @@ mod tests {
         WebSearchActionSearch, WebSearchCall, WebSearchCallStatus,
     };
     use crate::types::io::{
-        CodeInterpreterCallStatus, InputTextContent, McpCall, McpCallStatus, OpaqueReasoning, ToolOutputContent,
+        AgentMessageContent, CodeInterpreterCallStatus, InputTextContent, McpCall, McpCallStatus, OpaqueReasoning,
+        ToolOutputContent,
     };
     use crate::types::io::{InputContent, InputItem, InputMessage, InputMessageContent, ResponsesInput};
     use crate::types::websocket::SteeringInput;

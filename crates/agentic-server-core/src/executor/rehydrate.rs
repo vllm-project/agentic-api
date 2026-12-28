@@ -105,7 +105,7 @@ pub(crate) async fn rehydrate_with_continuation(
             .await
             .transpose()?;
         let loaded = if agent_session {
-            Some(exec_ctx.agent_sessions.rehydrate(&ctx).await?)
+            Some(exec_ctx.agent_sessions.rehydrate(&mut ctx).await?)
         } else {
             exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await?
         };

@@ -37,6 +37,10 @@ pub struct AgentSession {
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct AgentSessionTurn {
+    /// Child agent that owns this turn; null for the root agent.
+    pub subagent_id: Option<String>,
+    /// Last session item applied when the execution metadata was committed.
+    pub checkpoint_seq: Option<i64>,
     pub id: String,
     pub session_id: String,
     pub agent_id: String,
@@ -131,7 +135,7 @@ pub(crate) async fn delete(pool: &DbPool, id: &str, tenant: &str) -> DbResult<bo
 }
 
 pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSessionTurn) -> DbResult<()> {
-    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage, history_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT CASE WHEN active_history_store IS NULL THEN 0 ELSE 1 END FROM agent_sessions WHERE id = $2)) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
+    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage, subagent_id, history_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (SELECT CASE WHEN active_history_store IS NULL THEN 0 ELSE 1 END FROM agent_sessions WHERE id = $2)) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
         .bind(&row.id)
         .bind(&row.session_id)
         .bind(&row.agent_id)
@@ -141,15 +145,52 @@ pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSess
         .bind(row.completed_at)
         .bind(&row.error)
         .bind(&row.usage)
+        .bind(&row.subagent_id)
         .execute(&mut **tx).await?;
+    if row.subagent_id.is_none() && row.completed_at.is_some() && matches!(row.status.as_str(), "failed" | "cancelled")
+    {
+        sqlx::query("UPDATE items SET session_visibility = 'published' WHERE session_id = $1 AND session_visibility = 'pending' AND turn_id IN (SELECT id FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL AND completed_at IS NULL)")
+            .bind(&row.session_id).execute(&mut **tx).await?;
+        sqlx::query("UPDATE agent_session_turns SET status = $1, completed_at = $2, error = $3 WHERE session_id = $4 AND subagent_id IS NOT NULL AND completed_at IS NULL")
+            .bind(&row.status).bind(row.completed_at).bind(&row.error).bind(&row.session_id).execute(&mut **tx).await?;
+    }
     Ok(())
 }
 
 pub(crate) async fn turns(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionTurn>> {
-    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at, id")
+    sqlx::query_as(
+        "SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL ORDER BY created_at, id",
+    )
+    .bind(session)
+    .fetch_all(pool)
+    .await
+}
+
+pub(crate) async fn turn(pool: &DbPool, session: &str, turn: &str) -> DbResult<Option<AgentSessionTurn>> {
+    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 AND id = $2")
         .bind(session)
-        .fetch_all(pool)
+        .bind(turn)
+        .fetch_optional(pool)
         .await
+}
+
+pub(crate) async fn has_subagent(pool: &DbPool, session: &str, subagent: &str) -> DbResult<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND subagent_id = $2 LIMIT 1")
+            .bind(session)
+            .bind(subagent)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
+pub(crate) async fn active_subagents(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionTurn>> {
+    sqlx::query_as(
+        "SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL AND completed_at IS NULL",
+    )
+    .bind(session)
+    .fetch_all(pool)
+    .await
 }
 
 pub(crate) async fn lock_in_tx(tx: &mut DbTransaction<'_>, tenant: &str, session: &str) -> DbResult<bool> {
@@ -162,7 +203,7 @@ pub(crate) async fn lock_in_tx(tx: &mut DbTransaction<'_>, tenant: &str, session
     Ok(result.rows_affected() == 1)
 }
 
-pub(crate) async fn history(pool: &DbPool, session: &str) -> DbResult<Option<(Option<String>, Vec<Item>)>> {
+pub(crate) async fn history(pool: &DbPool, session: &str) -> DbResult<Option<(Option<AgentSessionTurn>, Vec<Item>)>> {
     let mut tx = pool.begin().await?;
     // Execution reaches this internal history path only after the mode authorizes its session and turn.
     let owner = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND deleted = 0")
@@ -172,21 +213,40 @@ pub(crate) async fn history(pool: &DbPool, session: &str) -> DbResult<Option<(Op
     if owner.rows_affected() == 0 {
         return Ok(None);
     }
-    let metadata = sqlx::query_scalar("SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 AND execution_metadata IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1").bind(session).fetch_optional(&mut *tx).await?;
-    let rows = sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND session_input_state IS NULL ORDER BY seq")
+    let checkpoint = sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL AND execution_metadata IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1").bind(session).fetch_optional(&mut *tx).await?;
+    let rows = sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND session_input_state IS NULL AND agent_id = (SELECT agent_id FROM agent_sessions WHERE id = $1) ORDER BY seq")
         .bind(session)
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Some((metadata, rows)))
+    Ok(Some((checkpoint, rows)))
 }
 
 pub(crate) async fn checkpoint_in_tx(tx: &mut DbTransaction<'_>, turn: &str, metadata: &str) -> DbResult<()> {
-    sqlx::query("UPDATE agent_session_turns SET execution_metadata = $1 WHERE id = $2")
+    sqlx::query("UPDATE agent_session_turns SET execution_metadata = $1, checkpoint_seq = (SELECT COALESCE(MAX(seq), -1) FROM items WHERE items.session_id = agent_session_turns.session_id) WHERE id = $2")
         .bind(metadata)
         .bind(turn)
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+pub(crate) async fn continuation_input(pool: &DbPool, session: &str) -> DbResult<Vec<Item>> {
+    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND agent_id = (SELECT agent_id FROM agent_sessions WHERE id = $1) AND seq > COALESCE((SELECT checkpoint_seq FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL AND execution_metadata IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1), -1) ORDER BY seq")
+        .bind(session).fetch_all(pool).await
+}
+
+pub(crate) async fn publish_subagent_in_tx(tx: &mut DbTransaction<'_>, turn: &AgentSessionTurn) -> DbResult<()> {
+    write_turn_in_tx(tx, turn).await?;
+    if turn.completed_at.is_none() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE items SET session_visibility = 'published' WHERE turn_id = $1 AND session_visibility = 'pending'",
+    )
+    .bind(&turn.id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -280,7 +340,7 @@ pub(crate) async fn lock_interrupted_in_tx(
     tenant: &str,
     session: &str,
 ) -> DbResult<Option<AgentSession>> {
-    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM items WHERE session_id = $1 AND session_input_state = 'queued') OR EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND cancel_requested = 1) OR required_actions = '[]')))")
+    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM items WHERE session_id = $1 AND session_input_state = 'queued') OR EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND cancel_requested = 1) OR required_actions = '[]')))")
         .bind(session).bind(tenant).bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
     if locked.rows_affected() == 0 {
         return Ok(None);
@@ -292,7 +352,7 @@ pub(crate) async fn lock_interrupted_in_tx(
 }
 
 pub(crate) async fn active_turn_in_tx(tx: &mut DbTransaction<'_>, session: &str) -> DbResult<AgentSessionTurn> {
-    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1")
+    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL AND completed_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1")
         .bind(session).fetch_one(&mut **tx).await
 }
 

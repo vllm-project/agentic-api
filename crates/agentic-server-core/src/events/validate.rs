@@ -49,6 +49,7 @@ pub(crate) fn validate_frame(frame: &EventFrame) -> Result<ValidatedFrame<'_>, E
             validate_output_item(frame, event_name, true).map(|item| ValidatedFrame { item: Some(item) })
         }
         SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction
@@ -156,6 +157,7 @@ pub(crate) fn expected_item_type(frame: &EventFrame) -> Option<SSEItemType> {
         | SSEEventType::Error
         | SSEEventType::Keepalive
         | SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction
@@ -383,6 +385,7 @@ fn validate_event_fields(
         | SSEEventType::Error
         | SSEEventType::Keepalive
         | SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction

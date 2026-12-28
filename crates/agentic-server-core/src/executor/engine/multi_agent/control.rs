@@ -1,14 +1,17 @@
 //! Apply live input synchronously in the same owner that finalizes the tree.
 
-use super::MultiAgentRun;
+use super::{MultiAgentRun, registry_error};
+use crate::executor::ExecutorResult;
 use crate::executor::multi_agent::{
     AgentPhase, AgentState, RunControlReceiver,
     control::{OutputCommand, OutputDecision},
 };
+use crate::executor::pipeline::AgentPipeline;
 use crate::types::{
-    agent::AgentTurnKey,
+    agent::{AgentCompletion, AgentTurnKey},
+    agent_commands::CollaborationResult,
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
-    io::InputItem,
+    io::{InputItem, MultiAgentAction},
 };
 
 pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<OutputCommand> {
@@ -19,6 +22,58 @@ pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<
 }
 
 impl MultiAgentRun {
+    /// Settle the owned tree after all round tasks have been cancelled and joined.
+    pub(super) async fn cancel_session(&mut self, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {
+        let session = self.session.as_ref().expect("session cancellation has a session owner");
+        let mut calls = Vec::new();
+        let mut turns = Vec::new();
+        for (identity, context) in &mut self.contexts {
+            let agent = self.registry.get(identity).expect("context has an owner");
+            let key = AgentTurnKey {
+                agent: identity.clone(),
+                turn: agent.turn,
+            };
+            if matches!(agent.state, AgentState::Active(_)) {
+                turns.push(key.clone());
+            }
+            context.stored.wait = None;
+            for item in &context.stored.history {
+                if let InputItem::FunctionCall(call) = item
+                    && session.call_pending(&call.call_id)
+                    && let Some(action) = MultiAgentAction::from_tool_name(&call.name)
+                {
+                    calls.push((key.clone(), action, call.call_id.clone()));
+                }
+            }
+        }
+        for (turn, action, id) in calls {
+            self.session
+                .as_mut()
+                .expect("session owner remains until persistence")
+                .cancel_call(&id, &mut self.completed_items);
+            self.finish_action(
+                &turn,
+                action,
+                id,
+                Some(CollaborationResult::Error {
+                    error: "Session turn cancelled.".into(),
+                }),
+                pipeline,
+            )
+            .await?;
+        }
+        let session = self.session.as_mut().expect("session owner remains until persistence");
+        for turn in turns {
+            self.registry
+                .settle_turn(&turn, &AgentCompletion::Interrupted)
+                .map_err(registry_error)?;
+            session.settled(&turn, &AgentCompletion::Interrupted);
+        }
+        session
+            .synchronize(&self.registry, &mut self.completed_items, &pipeline.tool_failures)
+            .await
+    }
+
     pub(super) fn accept_live_outputs(&mut self, input: ClientToolOutputBatch) -> OutputDecision {
         let ids = input
             .outputs

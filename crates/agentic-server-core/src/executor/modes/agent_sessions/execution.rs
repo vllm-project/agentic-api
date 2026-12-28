@@ -204,6 +204,7 @@ impl AgentSessionHandler {
         permit: Option<OwnedSemaphorePermit>,
     ) -> SessionResult<Option<ResponsePayload>> {
         let cancel = &context.cancel;
+        let execution_cancel = CancellationToken::new();
         let offset = self
             .store
             .items(&session.id, true)
@@ -219,7 +220,7 @@ impl AgentSessionHandler {
                 Some(permit) => permit,
                 None => self.runtime.acquire().await?,
             };
-            context.execute(self, offset).await
+            context.execute(self, offset, execution_cancel.clone()).await
         };
         tokio::pin!(execution);
         let cancellation = async {
@@ -237,7 +238,15 @@ impl AgentSessionHandler {
         };
         tokio::pin!(cancellation);
         let result = tokio::select! {
-            result = &mut cancellation => { result?; return Ok(None); },
+            result = &mut cancellation => {
+                result?;
+                execution_cancel.cancel();
+                if session.agent.multi_agent.enabled {
+                    // The tree owner joins its children and persists completed public items before cancellation settles.
+                    execution.await?;
+                }
+                return Ok(None);
+            },
             result = &mut execution => result?,
         };
         if result.status == "completed" {
@@ -279,7 +288,12 @@ impl AgentSessionHandler {
 }
 
 impl AgentRequestContext {
-    async fn execute(&self, handler: &AgentSessionHandler, offset: usize) -> SessionResult<ResponsePayload> {
+    async fn execute(
+        &self,
+        handler: &AgentSessionHandler,
+        offset: usize,
+        cancellation: CancellationToken,
+    ) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
         let mut request = RequestPayload::try_from(self.request.clone())?;
         if let Some(tools) = self.request.agent.as_ref().and_then(|agent| agent.tools.as_deref()) {
@@ -293,7 +307,7 @@ impl AgentRequestContext {
         );
         Ok(ExecuteRequest::new(request, Arc::clone(&self.exec))
             .with_upstream_headers(self.headers.clone())
-            .run_agent_session(relay, &self.identity)
+            .run_agent_session(relay, &self.identity, cancellation)
             .await?)
     }
 }

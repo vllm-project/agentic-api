@@ -1,16 +1,50 @@
 //! Multi-agent presentation: the response owner's relay projects each agent
 //! round's local output indexes onto public ones before presenting its frames.
-use super::{AgentRoundId, StreamRelay};
+use super::{AgentRoundId, RelaySink, StreamRelay};
 use crate::events::{EventFrame, SSEEventType};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::item_lifecycle::{item_done_frame, materialized_item_frames};
 use crate::executor::multi_agent::collaboration::attribution;
 use crate::types::agent::AgentIdentity;
+use crate::types::agent_sessions::{SessionEventData, SessionTurnIdentity};
 use crate::types::io::OutputItem;
 use crate::utils::common::serialize_to_value;
 use serde_json::Value;
 
 impl StreamRelay {
+    pub(in crate::executor) fn session_identity(&self) -> Option<&SessionTurnIdentity> {
+        match &self.sink {
+            RelaySink::Session(presentation) => Some(&presentation.identity),
+            _ => None,
+        }
+    }
+
+    pub(in crate::executor) fn session_event(&self, event: SessionEventData) -> ExecutorResult<()> {
+        if let RelaySink::Session(presentation) = &self.sink {
+            presentation.event(event)?;
+        }
+        Ok(())
+    }
+
+    /// Begin a hosted item whose completion will arrive through `emit_agent_item`.
+    pub(in crate::executor) async fn start_agent_item(&mut self, item: &OutputItem) -> ExecutorResult<usize> {
+        let agent = item
+            .agent()
+            .ok_or_else(|| ExecutorError::StreamError("missing coordination attribution".into()))?;
+        let id = item
+            .id()
+            .ok_or_else(|| ExecutorError::StreamError("missing coordination item ID".into()))?;
+        let index = self.projection.start_item(&agent.agent_name, id)?;
+        if self.is_live() {
+            let mut frame = materialized_item_frames(item, index as u64)
+                .next()
+                .expect("an item has an added frame")?;
+            frame.wire.agent = item.agent().cloned();
+            self.emit_local(&mut frame).await?;
+        }
+        Ok(index)
+    }
+
     pub(in crate::executor) fn has_live_agent_items(&self, agent: &AgentIdentity) -> bool {
         self.projection.has_live_items(agent)
     }

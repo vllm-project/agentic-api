@@ -9,12 +9,13 @@ mod delivery;
 mod guidance;
 mod history;
 mod rounds;
+use crate::executor::modes::agent_sessions::multi_agent::SessionAgentRun;
 pub(super) use context::prepare_without_inference;
 use context::{RestoredAgents, fork_history, mail_input, prepare_agent, restore_agents};
 
 use indexmap::IndexMap;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     num::NonZeroUsize,
     time::Duration,
 };
@@ -43,7 +44,7 @@ use crate::types::{
     agent::{AgentIdentity, AgentTurnKey},
     agent_commands::{AgentListingStatus, CollaborationResult},
     agent_tree::{StoredAgent, StoredTreeSnapshot},
-    io::{InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
+    io::{InOutItem, InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
     request_response::{RequestPayload, ResponsePayload},
 };
 use crate::utils::common::utcnow_str;
@@ -73,6 +74,8 @@ struct AgentContext {
 
 struct CompletedRound {
     source: AgentRoundId,
+    new_input_items: Vec<InOutItem>,
+    tool_failures: HashMap<String, String>,
     result: RoundResult,
     execution: AgentExecutionState,
     request: RequestPayload,
@@ -85,6 +88,7 @@ enum CompletedWork {
 }
 
 pub(super) struct MultiAgentRun {
+    session: Option<SessionAgentRun>,
     control: Option<RunControlReceiver>,
     config: MultiAgentConfig,
     limit: usize,
@@ -122,6 +126,10 @@ impl MultiAgentRun {
         if restored.continuing_tree {
             restored.continue_input(&pipeline.request.response_id, &pipeline.request.new_input_items)?;
         }
+        if pipeline.request.original_request.session_id.is_some() {
+            // Admission already stored this continuation input. Only new hosted answers are persisted below.
+            pipeline.request.new_input_items.clear();
+        }
         let RestoredAgents {
             registry,
             pending,
@@ -138,6 +146,26 @@ impl MultiAgentRun {
             let context = prepare_agent(stored, &mut pipeline.request, exec, &budget).await?;
             contexts.insert(context.stored.identity.clone(), context);
         }
+        let session = if let Some(identity) = pipeline.relay().session_identity().cloned() {
+            Some(
+                SessionAgentRun::new(
+                    identity,
+                    exec.agent_sessions.clone(),
+                    contexts.values().map(|context| {
+                        (
+                            AgentTurnKey {
+                                agent: context.stored.identity.clone(),
+                                turn: context.stored.turn,
+                            },
+                            context.stored.session_subagent_id.clone(),
+                        )
+                    }),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let request = &pipeline.request;
         let mut payload = request.response_shell(request.enriched_request.model.clone(), "completed");
         payload.instructions.clone_from(&request.original_request.instructions);
@@ -147,6 +175,7 @@ impl MultiAgentRun {
         // active worker. Client backpressure reaches upstream readers.
         let (frame_sender, frames) = mpsc::channel(1);
         let mut run = Self {
+            session,
             control: pipeline.control.take(),
             frame_sender,
             frames,
@@ -184,13 +213,22 @@ impl MultiAgentRun {
             result = tokio::time::timeout(Duration::from_secs(3600), self.drive(pipeline, exec)) => {
                 result.unwrap_or_else(|_| Err(ExecutorError::StreamError("multi-agent response exceeded its one-hour runtime limit".into())))
             }
-            () = cancellation.cancelled() => Err(ExecutorError::StreamError("multi-agent response cancelled".into())),
+            () = cancellation.cancelled() => {
+                if self.session.is_some() {
+                    self.payload.status = "cancelled".into();
+                    Ok(())
+                } else {
+                    Err(ExecutorError::StreamError("multi-agent response cancelled".into()))
+                }
+            },
         };
         // Explicitly join on both successful and failed execution; no late task
         // can modify state or emit after the terminal decision.
         let tasks = std::mem::replace(&mut self.tasks, RunOwner::new(0));
         let completions = tasks.cancel_and_join().await;
-        if result.is_ok() && !completions.is_empty() {
+        if self.payload.status == "cancelled" {
+            self.cancel_session(pipeline).await?;
+        } else if result.is_ok() && !completions.is_empty() {
             return Err(invalid("multi-agent driver finished with live round work"));
         }
         if let Err(error) = &result {
@@ -215,6 +253,11 @@ impl MultiAgentRun {
             &CheckpointLimits::for_response(self.max_retained_bytes),
         )?;
         pipeline.request.multi_agent_tree = Some(tree);
+        if let Some(session) = self.session.take() {
+            session
+                .checkpoint(&mut self.completed_items, &pipeline.tool_failures)
+                .await?;
+        }
         self.payload.output = self.completed_items.into_values().collect();
         self.payload.standard_fields.completed_at = (self.payload.status == "completed").then(utcnow_str);
         Ok(self.payload)
@@ -243,6 +286,11 @@ impl MultiAgentRun {
                 self.complete(completion, pipeline).await?;
             }
             self.wake_waiters(pipeline).await?;
+            if let Some(session) = &mut self.session {
+                session
+                    .synchronize(&self.registry, &mut self.completed_items, &pipeline.tool_failures)
+                    .await?;
+            }
             self.schedule(exec, pipeline)?;
             if self.tasks.is_empty() {
                 let waiting = self
