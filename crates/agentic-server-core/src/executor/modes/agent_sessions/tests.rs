@@ -1,3 +1,4 @@
+mod admission;
 mod history_stores;
 
 use super::*;
@@ -23,7 +24,7 @@ async fn postgres_terminal_cleanup_retires_late_tool_results_and_processes_queue
 async fn terminal_queue_contract(pool: Arc<DbPool>) {
     for status in [TurnStatus::Cancelled, TurnStatus::Completed] {
         let handler = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
-        let (mut session, mut turn) = waiting_session(&handler).await;
+        let (mut session, mut turn) = waiting_session(&handler, None).await;
         let channel = handler.runtime.channel(&session.id, 1024 * 1024);
 
         // Deterministically reproduce admission after the worker's last queue read, while
@@ -54,7 +55,7 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
                     call_id: "call_other".into(),
                     turn_id: turn.id.clone(),
                     success: true,
-                    output: None,
+                    output: Some("late".into()),
                     error: None,
                 },
                 SessionInputEvent::Cancel,
@@ -74,12 +75,12 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
         turn.completed_at = Some(utcnow_str());
         // Admission changed the revision: an older terminal write must roll back completely.
         assert!(!handler.store.finish("owner", 1, &session, &turn, false).await.unwrap());
-        assert_eq!(handler.store.pending(&session.id).await.unwrap().len(), 2);
+        assert_eq!(handler.store.pending(&session.id).await.unwrap().len(), 4);
         assert!(handler.store.finish("owner", 2, &session, &turn, false).await.unwrap());
 
         let queued = handler.store.pending(&session.id).await.unwrap();
-        assert_eq!(queued.len(), 1, "a tool-only request must stop occupying the queue");
-        assert!(queued[0].cancel_turn_id.is_none());
+        assert_eq!(queued.len(), 2, "only the two accepted message items remain queued");
+        assert!(!handler.store.cancel_requested(&session.id, &turn.id).await.unwrap());
         session.status = SessionStatus::InProgress;
         let next = SessionTurn::new(&session);
         let empty = CreateSessionEvents { events: Vec::new() };
@@ -139,7 +140,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     let handler = AgentSessionHandler::new(AgentStore::new(
         create_pool_with_schema(Some("sqlite::memory:")).await.unwrap(),
     ));
-    let (mut session, turn) = waiting_session(&handler).await;
+    let (mut session, turn) = waiting_session(&handler, None).await;
     let channel = handler.runtime.channel(&session.id, 1024 * 1024);
     let message = |text: &str| {
         json!({"type": "agent.session.input.message", "input": [{"role": "user", "content": [
@@ -194,7 +195,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     assert_eq!(items, expected);
 }
 
-async fn waiting_session(handler: &AgentSessionHandler) -> (SessionResource, SessionTurn) {
+async fn waiting_session(handler: &AgentSessionHandler, history_store: Option<&str>) -> (SessionResource, SessionTurn) {
     let request: AgentsRequestPayload = serde_json::from_value(json!({"agent": {"model": "test-model"}})).unwrap();
     let mut session = SessionResource {
         id: uuid7_str("sess_"),
@@ -213,6 +214,9 @@ async fn waiting_session(handler: &AgentSessionHandler) -> (SessionResource, Ses
         spend_control: SpendControl::default(),
         review: ReviewMode::None,
     };
+    if let Some(id) = history_store {
+        session.agent.tools = serde_json::from_value(json!([{"type":"history", "store_id":id}])).unwrap();
+    }
     let mut turn = SessionTurn::new(&session);
     turn.status = TurnStatus::Waiting;
     let calls: Vec<_> = ["call_old", "call_other"]

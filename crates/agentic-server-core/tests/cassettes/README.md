@@ -1616,6 +1616,10 @@ proxy. Streaming creation returns 201; streaming GET subscriptions use `Accept` 
 memory until it completes, without creating temporary files. Successful captures replace their named scenario within a group,
 preserving the group's other scenarios. Each turn carries a `scenario` label alongside its
 captured request and response; `filename: tN` numbers requests within the combined file.
+If a scenario assertion or deadline fails after valid HTTP exchanges, those exchanges are
+retained with `scenario_failure` and the recorder exits unsuccessfully. This preserves the
+failure evidence without treating it as a completed scenario. A successful focused rerun
+replaces the failure marker. Transport-incomplete captures still cannot replace a saved scenario.
 
 Each group has a separate output path for each provider.
 
@@ -1626,21 +1630,42 @@ Each group has a separate output path for each provider.
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
-| `history-stores` | history-stores, history-retrieval |
+| `history-stores` | history-stores, history-validation, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 
 Use an isolated project and database for the history scenarios. The recorder lists
 stores and stops before saving a page with unrelated resources. It probes metadata
-replacement, cursor handling, membership changes, source retention, cross-session
-references and follow-up turns. It also requests a mixed tool turn and records
-whether the provider accepts multi-agent configuration. Inspect actual tool calls
-and results in each capture, including the public IDs before and after continuation.
+replacement, invalid field/body/query types, membership changes, source retention,
+cross-session references, continuation, missing items, and cross-store lookup. Tool
+variants cover client success/failure/cancellation, streaming, deferred functions,
+custom-tool rejection, and required MCP failure, alongside a mixed history/web/MCP/function turn.
+The multi-agent probe runs independently so its timeout cannot discard completed retrieval captures.
+Inspect actual calls and results, including the history references before and after continuation.
+History tool references are opaque: the recorded OpenAI input-message and turn IDs differ
+from those returned by the public session items endpoint.
 An accepted request alone does not demonstrate retrieval. For a focused run, pass
 `--group history-stores` instead of `--scenario all` to both commands.
 After recording both providers, run
 `python crates/agentic-server-core/tests/cassettes/validate_agent_history.py`.
-It fails on missing captures, changed status codes, missing calls and broken public
-references. Inspect differences against the original traffic before revising the
-gateway. The mixed and multi-agent probes still require review of tool attribution.
+It fails on missing or failed scenarios, changed status codes or complete error envelopes,
+missing calls, different history tool contracts, membership retention, and different
+streaming lifecycles. Inspect differences against the original traffic before revising the
+gateway. Tool discovery and multi-agent attribution still require inspecting the captures;
+accepting their declarations is not proof that discovery or delegation completed.
+
+Run the same scenarios against a live gateway, comparing fresh HTTP traffic with the OpenAI cassette:
+
+```bash
+GATEWAY_BASE_URL=http://localhost:9026 GATEWAY_MODEL=YOUR_SERVED_MODEL \
+GATEWAY_API_KEY=YOUR_GATEWAY_KEY \
+HISTORY_RECORD_DIR=crates/agentic-server-core/tests/cassettes/agent_sessions \
+python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_history_live.py
+```
+
+Without `HISTORY_RECORD_DIR`, captures stay in pytest's temporary directory. The multi-agent
+probe is explicitly marked as an expected failure: multi-agent Sessions is separate work and the
+OpenAI reference timed out. The offline validator checks the 15 supported scenarios by default;
+`--include-probes` additionally checks the multi-agent recording and currently reports its gap.
+Concurrent recordings require separate gateway databases and proxy ports, with one writer per output file.
 
 ```bash
 # OPENAI_API_KEY must be set in the environment.

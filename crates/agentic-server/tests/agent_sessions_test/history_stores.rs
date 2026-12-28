@@ -39,7 +39,6 @@ async fn history_store_http_contract() {
     for request in [
         client.get(format!("{stores}?limit=0")),
         client.get(format!("{stores}?limit=101")),
-        client.get(format!("{stores}?after=wrong")),
         client.get(format!("{path}/sessions?page={cursor}")),
         client.post(&path).json(&json!({"metadata":{"x":1}})),
         client.post(&path).json(&json!({"unknown":true})),
@@ -51,6 +50,15 @@ async fn history_store_http_contract() {
     ] {
         assert_eq!(request.send().await.unwrap().status(), StatusCode::BAD_REQUEST);
     }
+    assert_eq!(
+        client
+            .get(format!("{stores}?after=wrong"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
     assert_eq!(read_json(client.delete(&path)).await, json!({"id":id,"deleted":true}));
     assert_eq!(client.get(&path).send().await.unwrap().status(), StatusCode::NOT_FOUND);
     assert_eq!(read_json(client.get(&stores)).await["data"], json!([empty]));
@@ -93,7 +101,7 @@ async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_w
     let mcp = common::spawn_forecast_mcp().await;
     let (search, search_task) = support::search_server(support::Search::Answers).await;
     let model = MockServer::start_deque(vec![
-        named_function_response("fc_list", "call_list", "history.list", "{}"),
+        named_function_response("fc_list", "call_list", "history.search", r#"{"query":"history"}"#),
         named_function_response("fc_search", "call_search", "web_search", r#"{"query":"Paris"}"#),
         named_function_response("fc_mcp", "call_mcp", "mcp__stub__forecast", r#"{"city":"Paris"}"#),
         function_response(),
@@ -146,7 +154,7 @@ async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_w
     assert_eq!(data[4]["type"], "mcp_call");
     assert_eq!(data[4]["status"], "completed");
     assert!(data[4]["output"].to_string().contains("forecast result"));
-    for (i, name) in [(1, "history.list"), (5, "get_weather")] {
+    for (i, name) in [(1, "history.search"), (5, "get_weather")] {
         assert_eq!(data[i]["name"], name);
         assert_eq!(data[i + 1]["type"], "function_call_output");
         assert_eq!(data[i + 1]["call_id"], data[i]["call_id"]);
@@ -179,7 +187,8 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
     let path = format!("{url}{PATH}/{source_id}");
     wait_idle(&client, &path).await;
     let before = read_json(client.get(format!("{path}/items?order=asc"))).await;
-    let reference = json!({"session_id":source_id,"item_id":before["data"][0]["id"]});
+    let reference =
+        json!({"session_id":source_id,"turn_id":before["data"][0]["turn_id"],"item_id":before["data"][0]["id"]});
     exec.agent_sessions.shutdown().await;
     server.abort();
 
@@ -190,7 +199,12 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
             "history.search",
             &json!({"query":"ZX721","session_id":source_id}).to_string(),
         ),
-        named_function_response("fc_read", "call_read", "history.read", &reference.to_string()),
+        named_function_response(
+            "fc_read",
+            "call_read",
+            "history.read",
+            &json!({"ref":reference}).to_string(),
+        ),
         answer("ZX721", "found"),
         answer("ZX721", "confirmed"),
     ])
@@ -222,11 +236,6 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
         .unwrap()["session"]["id"]
         .as_str()
         .unwrap();
-    assert!(
-        !events
-            .iter()
-            .any(|event| event["type"] == "agent.session.requires_action")
-    );
     let path = format!("{url}{PATH}/{reader}");
     wait_idle(&client, &path).await;
     let items = read_json(client.get(format!("{path}/items?order=asc"))).await;
@@ -263,6 +272,11 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
 }
 
 fn assert_streamed_history(items: &Value, events: &[Value], reference: &Value, original: &Value) {
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == "agent.session.requires_action")
+    );
     let data = items["data"].as_array().unwrap();
     assert_eq!(data.len(), 6, "{items}");
     for (index, name) in [(1, "history.search"), (3, "history.read")] {
@@ -273,13 +287,18 @@ fn assert_streamed_history(items: &Value, events: &[Value], reference: &Value, o
         assert_eq!(output["type"], "function_call_output");
         assert_eq!(call["call_id"], output["call_id"]);
         assert!(events.iter().any(|event| event["item"] == *call));
-        assert!(events.iter().any(|event| event["item"] == *output));
+        assert!(
+            !events.iter().any(|event| event["item"] == *output),
+            "hosted history results are retrieved, not emitted as SSE items"
+        );
         let result: Value = serde_json::from_str(output["output"][0]["text"].as_str().unwrap()).unwrap();
         if index == 1 {
             assert_eq!(result["hits"][0]["ref"], *reference);
         } else {
             assert_eq!(result["ref"], *reference);
-            assert_eq!(result["item"], *original);
+            assert_eq!(result["text"], original["content"][0]["text"]);
+            assert!(result["created_at"].is_string());
+            assert!(result["next_offset"].is_null());
         }
     }
 }

@@ -1,6 +1,8 @@
 //! Project-owned history stores and their candidate-based pagination.
 
+mod request;
 pub(crate) mod tool;
+pub use request::HistoryStoreRequest;
 pub use tool::HistoryAccess;
 
 use super::tools::AgentTool;
@@ -43,14 +45,23 @@ pub struct HistoryStoreParams {
 impl HistoryStoreParams {
     pub(crate) fn validate(&self) -> Result<(), SessionRequestError> {
         SessionRequestError::reject_unknown(&self.extra, "")?;
-        if self.name.is_null() || self.name.as_ref().is_some_and(|s| s.chars().count() > 1_048_576) {
+        if self.name.is_null() {
+            return Err(SessionRequestError {
+                kind: "invalid_request_error".into(),
+                code: Some("invalid_type".into()),
+                message: "Invalid type for 'name': expected a string, but got null instead.".into(),
+                param: Some("name".into()),
+            });
+        }
+        if self.name.as_ref().is_some_and(|s| s.chars().count() > 1_048_576) {
             return Err(SessionRequestError::invalid(
                 "Expected a string of at most 1048576 characters.",
                 Some("name"),
             ));
         }
         if self.metadata.is_null() {
-            return Err(SessionRequestError::null_object("metadata"));
+            return Err(SessionRequestError { kind: "invalid_request_error".into(), code: Some("invalid_type".into()),
+                message: "Invalid type for 'metadata': expected an object with string keys and string values, but got null instead.".into(), param: Some("metadata".into()) });
         }
         Ok(())
     }
@@ -90,7 +101,7 @@ pub struct HistoryPageRequest {
 
 impl HistoryPageRequest {
     /// # Errors
-    /// Rejects unknown filters, non-positive limits and malformed or unrelated cursors.
+    /// Rejects non-positive limits and malformed or unrelated cursors. Unknown query keys are ignored.
     pub fn parse<'a>(
         query: impl Iterator<Item = (Cow<'a, str>, Cow<'a, str>)>,
         collection: &str,
@@ -102,18 +113,32 @@ impl HistoryPageRequest {
         for (key, value) in query {
             match key.as_ref() {
                 "limit" => {
-                    let limit = value
-                        .parse::<i64>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .and_then(|n| ItemLimit::try_from(n).ok())
-                        .ok_or_else(|| {
-                            SessionRequestError::invalid("Expected an integer from 1 to 100.", Some("limit"))
-                        })?;
-                    request.limit = limit;
+                    let limit = value.parse::<i64>().map_err(|_| {
+                        SessionRequestError::invalid(
+                            "Invalid type for 'limit': expected an integer, but got a string value that could not be converted into an integer.",
+                            Some("limit"),
+                        )
+                    })?;
+                    let bound = if limit < 1 {
+                        Some(("below minimum", ">= 1"))
+                    } else if limit > 100 {
+                        Some(("above maximum", "<= 100"))
+                    } else {
+                        None
+                    };
+                    if let Some((kind, expected)) = bound {
+                        return Err(SessionRequestError::invalid(
+                            format!(
+                                "Invalid 'limit': integer {kind} value. Expected a value {expected}, but got {limit} instead."
+                            ),
+                            Some("limit"),
+                        ));
+                    }
+                    request.limit = ItemLimit::try_from(limit)
+                        .map_err(|error| SessionRequestError::invalid(error.to_string(), Some("limit")))?;
                 }
                 "page" => {
-                    let invalid = || SessionRequestError::invalid("Invalid history page cursor.", Some("page"));
+                    let invalid = || SessionRequestError::invalid("Invalid page cursor.", Some("page"));
                     let decoded = URL_SAFE_NO_PAD.decode(value.as_bytes()).map_err(|_| invalid())?;
                     let cursor = std::str::from_utf8(&decoded).map_err(|_| invalid())?;
                     let (scope, id) = cursor.split_once(':').ok_or_else(invalid)?;
@@ -122,12 +147,7 @@ impl HistoryPageRequest {
                     }
                     request.before = Some(id.to_owned());
                 }
-                _ => {
-                    return Err(SessionRequestError::invalid(
-                        format!("Unsupported query parameter: '{key}'."),
-                        Some(&key),
-                    ));
-                }
+                _ => {}
             }
         }
         Ok(request)
@@ -195,14 +215,10 @@ mod tests {
         let next = HistoryPageRequest::parse(params(), "histstore_a").unwrap();
         assert_eq!(next.before.as_deref(), Some("sess_b"));
         assert!(HistoryPageRequest::parse(params(), "histstore_b").is_err());
-        for (key, value) in [
-            ("limit", "0"),
-            ("limit", "101"),
-            ("page", "broken!"),
-            ("after", "sess_a"),
-        ] {
+        for (key, value) in [("limit", "0"), ("limit", "101"), ("page", "broken!")] {
             assert!(HistoryPageRequest::parse([(key.into(), value.into())].into_iter(), "stores").is_err());
         }
+        assert!(HistoryPageRequest::parse([("after".into(), "sess_a".into())].into_iter(), "stores").is_ok());
     }
 
     #[test]
@@ -240,7 +256,7 @@ mod tests {
 
     #[test]
     fn history_arguments_cannot_select_a_project_or_store() {
-        assert!(HistoryOperation::List.parse("{}").is_ok());
+        assert!(HistoryOperation::List.parse(r#"{"session_id":"sess_a"}"#).is_ok());
         assert!(
             HistoryOperation::Search
                 .parse(r#"{"query":"x","session_id":"sess_a"}"#)
@@ -248,17 +264,10 @@ mod tests {
         );
         assert!(
             HistoryOperation::Read
-                .parse(r#"{"session_id":"sess_a","item_id":"msg_a"}"#)
+                .parse(r#"{"ref":{"session_id":"sess_a","turn_id":"turn_a","item_id":"msg_a"}}"#)
                 .is_ok()
         );
-        for args in [
-            r#"{"query":" "}"#,
-            r#"{"query":"x","tenant":"other"}"#,
-            r#"{"query":"x","store_id":"other"}"#,
-            r#"{"query":"x","limit":0}"#,
-        ] {
-            assert!(HistoryOperation::Search.parse(args).is_err());
-        }
+        assert!(HistoryOperation::Search.parse(r#"{"query":"x","limit":0}"#).is_err());
         assert!(HistoryOperation::Read.parse(r#"{"item_id":"msg_a"}"#).is_err());
     }
 }

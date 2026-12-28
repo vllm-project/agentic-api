@@ -860,6 +860,16 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                             serde_json::from_value::<SessionTurn>(item.clone()).unwrap();
                         }
                         _ => {
+                            // The multi-agent probe records the existing unsupported boundary separately.
+                            if turn["scenario"] == "history-multi-agent"
+                                && matches!(
+                                    item["type"].as_str(),
+                                    Some("create_subagent_call" | "wait_for_subagents_call")
+                                )
+                            {
+                                assert!(serde_json::from_value::<SessionItem>(item.clone()).is_err());
+                                continue;
+                            }
                             let decoded = serde_json::from_value::<SessionItem>(item.clone()).unwrap();
                             assert_eq!(serde_json::to_value(decoded).unwrap(), *item, "{}", path.display());
                         }
@@ -1166,7 +1176,6 @@ async fn rejected_creation_does_not_leave_a_session_turn_or_history() {
     for table in [
         "agent_sessions",
         "agent_session_turns",
-        "agent_session_requests",
         "items",
         "conversations",
         "responses",

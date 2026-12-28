@@ -2,10 +2,10 @@
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::storage::StorageError;
-use crate::types::agent_sessions::SessionResource;
 use crate::types::agent_sessions::history::{
     HistoryPage, HistoryPageRequest, HistoryStore, HistoryStoreDeleted, HistoryStoreParams,
 };
+use crate::types::agent_sessions::{SessionResource, requests::SessionRequestError, tools::AgentTool};
 
 fn missing(id: &str) -> SessionError {
     SessionError::NotFound {
@@ -14,9 +14,19 @@ fn missing(id: &str) -> SessionError {
     }
 }
 
-pub(super) fn enrollment_error(error: StorageError) -> SessionError {
+pub(super) fn enrollment_error(error: StorageError, tools: &[AgentTool]) -> SessionError {
     match error {
-        StorageError::NotFound { resource_type, id } if resource_type == "history store" => missing(&id),
+        StorageError::NotFound { resource_type, .. } if resource_type == "history store" => {
+            let index = tools
+                .iter()
+                .position(|tool| matches!(tool, AgentTool::History(_)))
+                .unwrap_or(0);
+            SessionRequestError::invalid(
+                "History store not found in this project.",
+                Some(&format!("agent.tools[{index}].store_id")),
+            )
+            .into()
+        }
         other => other.into(),
     }
 }

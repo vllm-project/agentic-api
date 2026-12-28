@@ -6,6 +6,7 @@ mod input;
 mod runtime;
 mod stores;
 use crate::types::agent_sessions::history::Enrollment;
+use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
@@ -151,7 +152,7 @@ impl AgentSessionHandler {
         self.store
             .create(&tenant, &session, &turn, &context, &enrollment)
             .await
-            .map_err(stores::enrollment_error)?;
+            .map_err(|error| stores::enrollment_error(error, &session.agent.tools))?;
         if let Err(error) = self
             .start_turn(TurnTask {
                 permit: Some(permit),
@@ -223,7 +224,18 @@ impl AgentSessionHandler {
                 }
                 match &agent.tools {
                     RequestField::Value(tools) => {
+                        let previous = session.agent.tools.iter().find_map(|tool| match tool {
+                            AgentTool::History(history) => history.store_id.clone(),
+                            _ => None,
+                        });
                         session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
+                        for tool in &mut session.agent.tools {
+                            if let AgentTool::History(history) = tool
+                                && history.store_id.is_none()
+                            {
+                                history.store_id.clone_from(&previous);
+                            }
+                        }
                     }
                     RequestField::Null => session.agent.tools.clear(),
                     RequestField::Missing => {}
@@ -238,7 +250,7 @@ impl AgentSessionHandler {
                 .store
                 .update(tenant, revision, &session, enrollment.as_ref())
                 .await
-                .map_err(stores::enrollment_error)?
+                .map_err(|error| stores::enrollment_error(error, &session.agent.tools))?
             {
                 return Ok(session);
             }
@@ -357,9 +369,12 @@ impl AgentSessionHandler {
         identity: &SessionTurnIdentity,
         items: &[InOutItem],
         metadata: &ResponseMetadata,
+        failures: &HashMap<String, String>,
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
-        self.store.persist(&identity.tenant_id, &turn, items, metadata).await?;
+        self.store
+            .persist(&identity.tenant_id, &turn, items, metadata, failures)
+            .await?;
         Ok(())
     }
 

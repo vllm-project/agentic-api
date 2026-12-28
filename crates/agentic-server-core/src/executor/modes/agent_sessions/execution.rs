@@ -63,7 +63,13 @@ impl AgentSessionHandler {
             let pending = self.apply_pending(tenant, &mut session, turn, channel).await?;
             if pending.cancel {
                 return self
-                    .finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
+                    .finish_turn(
+                        tenant,
+                        turn,
+                        channel,
+                        (TurnStatus::Cancelled, SessionStatus::Idle),
+                        None,
+                    )
                     .await;
             }
             turn.status = TurnStatus::InProgress;
@@ -85,7 +91,13 @@ impl AgentSessionHandler {
             let Some(response) = response else {
                 self.apply_pending(tenant, &mut session, turn, channel).await?;
                 return self
-                    .finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
+                    .finish_turn(
+                        tenant,
+                        turn,
+                        channel,
+                        (TurnStatus::Cancelled, SessionStatus::Idle),
+                        None,
+                    )
                     .await;
             };
             if let Some(usage) = response.usage {
@@ -144,8 +156,14 @@ impl AgentSessionHandler {
         loop {
             let pending = self.apply_pending(tenant, session, turn, channel).await?;
             if pending.cancel || cancel.is_cancelled() {
-                self.finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
-                    .await?;
+                self.finish_turn(
+                    tenant,
+                    turn,
+                    channel,
+                    (TurnStatus::Cancelled, SessionStatus::Idle),
+                    None,
+                )
+                .await?;
                 return Ok(true);
             }
             if session.required_actions.is_empty() {

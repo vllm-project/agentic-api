@@ -1,5 +1,6 @@
 //! Domain types for storage operations.
 
+pub(crate) mod agent_input;
 pub mod agent_session;
 pub mod background;
 pub mod conversation;

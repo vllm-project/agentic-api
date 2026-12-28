@@ -2,14 +2,12 @@
 
 use super::AgentStore;
 use crate::storage::models::agent_session::{self, AgentSessionTurn};
-use crate::storage::models::agent_session_request;
 use crate::storage::models::item::{self, Item};
-use crate::storage::types::agent_session::PendingSessionRequest;
-use crate::storage::types::agent_session::encode_required_actions;
 use crate::storage::types::item::{encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
-use crate::types::agent_sessions::{RequiredAction, SessionItem, SessionTurn};
-use crate::types::io::{InOutItem, InputItem};
+use crate::types::agent_sessions::{SessionItem, SessionTurn};
+use crate::types::io::{InOutItem, InputItem, OutputItem};
+use std::collections::HashMap;
 
 impl AgentStore {
     /// Load session-owned rows through the same item codec and checkpoint used by Responses.
@@ -44,13 +42,23 @@ impl AgentStore {
         turn: &SessionTurn,
         items: &[InOutItem],
         metadata: &ResponseMetadata,
+        failures: &HashMap<String, String>,
     ) -> StoreResult<()> {
         let rows = items
             .iter()
             .map(|item| {
-                if let Some(public) = SessionItem::from_canonical(item.clone(), &turn.id)
+                if let Some(mut public) = SessionItem::from_canonical(item.clone(), &turn.id)
                     .map_err(|_| StorageError::Validation("unsupported session item".into()))?
                 {
+                    let call_id = match item {
+                        InOutItem::Output(OutputItem::FunctionCall(call)) => Some(&call.call_id),
+                        InOutItem::Input(InputItem::FunctionCallOutput(output)) => Some(&output.call_id),
+                        _ => None,
+                    };
+                    if let Some(error) = call_id.and_then(|id| failures.get(id)) {
+                        public.failed = true;
+                        public.tool_error = Some(error.clone());
+                    }
                     let mut row = encode_session(&public)?;
                     // A hosted answer arrives with the call. Publish both when the turn finishes.
                     if matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(_))) {
@@ -78,40 +86,6 @@ impl AgentStore {
             .iter()
             .map(SessionItem::try_from)
             .collect()
-    }
-
-    /// Stores the input applied from queued requests and, in the same transaction, leaves only each request's held
-    /// messages queued and writes the `required_actions` its tool results left, so each input is applied exactly once.
-    pub(crate) async fn apply_requests(
-        &self,
-        tenant: &str,
-        turn: &SessionTurn,
-        items: &[SessionItem],
-        acknowledged: &[PendingSessionRequest],
-        required_actions: Option<&[RequiredAction]>,
-    ) -> StoreResult<Vec<SessionItem>> {
-        let rows = items.iter().map(encode_session).collect::<StoreResult<Vec<_>>>()?;
-        let acknowledged = acknowledged
-            .iter()
-            .map(|request| {
-                let held = request.held.then(|| String::try_from(&request.input)).transpose()?;
-                Ok((request.id.as_str(), held))
-            })
-            .collect::<StoreResult<Vec<_>>>()?;
-        let required_actions = required_actions.map(encode_required_actions).transpose()?;
-        self.insert_items(
-            tenant,
-            turn,
-            rows,
-            Append::Requests {
-                acknowledged,
-                required_actions,
-            },
-        )
-        .await?
-        .iter()
-        .map(SessionItem::try_from)
-        .collect()
     }
 
     async fn insert_items(
@@ -144,17 +118,6 @@ impl AgentStore {
         }
         match append {
             Append::Input => {}
-            Append::Requests {
-                acknowledged,
-                required_actions,
-            } => {
-                for (id, held) in acknowledged {
-                    agent_session_request::acknowledge_in_tx(&mut tx, id, held.as_deref()).await?;
-                }
-                if let Some(actions) = required_actions {
-                    agent_session::set_required_actions_in_tx(&mut tx, &turn.session_id, &actions).await?;
-                }
-            }
             Append::Output(metadata) => {
                 agent_session::checkpoint_in_tx(&mut tx, &turn.id, &String::try_from(metadata)?).await?;
             }
@@ -167,12 +130,6 @@ impl AgentStore {
 /// What a session item append completes in its transaction.
 enum Append<'a> {
     Input,
-    /// Input applied from queued requests. Only their held messages stay queued; tool results update the session's
-    /// required actions.
-    Requests {
-        acknowledged: Vec<(&'a str, Option<String>)>,
-        required_actions: Option<String>,
-    },
     /// Inference output, with the continuation metadata it produced.
     Output(&'a ResponseMetadata),
 }

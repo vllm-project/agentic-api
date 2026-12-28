@@ -2,8 +2,8 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 106;
-pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 36;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 101;
+pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 30;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
 pub(super) async fn postgres_required_schema_column_count<'e, E>(executor: E) -> DbResult<i64>
@@ -26,21 +26,15 @@ where
                  ('message_threads', 'c', 'CHECK ((state = ANY (ARRAY[''ready''::text, ''in_flight''::text, ''consumed''::text])))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''consumed''::text) AND (checkpoint IS NULL)) OR ((state <> ''consumed''::text) AND (checkpoint IS NOT NULL))))'), \
                  ('message_threads', 'c', 'CHECK ((((state = ''in_flight''::text) AND (lease_token IS NOT NULL)) OR ((state <> ''in_flight''::text) AND (lease_token IS NULL))))'), \
-                 ('agent_history_stores', 'p', 'PRIMARY KEY (tenant_id, id)'), \
-                 ('agent_history_store_sessions', 'p', 'PRIMARY KEY (tenant_id, store_id, session_id)'), \
-                 ('agent_history_store_sessions', 'f', 'FOREIGN KEY (tenant_id, store_id) REFERENCES agent_history_stores(tenant_id, id) ON DELETE CASCADE'), \
-                 ('agent_history_store_sessions', 'f', 'FOREIGN KEY (tenant_id, session_id) REFERENCES agent_sessions(tenant_id, id) ON DELETE CASCADE'), \
                  ('agent_sessions', 'p', 'PRIMARY KEY (id)'), \
+                 ('agent_sessions', 'c', 'CHECK ((((record_type = ''session''::text) AND (agent_id IS NOT NULL) AND (agent_settings IS NOT NULL) AND (last_active_at IS NOT NULL) AND (status IS NOT NULL) AND (required_actions IS NOT NULL) AND (store_name IS NULL) AND (store_members IS NULL)) OR ((record_type = ''history_store''::text) AND (agent_id IS NULL) AND (agent_settings IS NULL) AND (last_active_at IS NULL) AND (status IS NULL) AND (required_actions IS NULL) AND (active_history_store IS NULL) AND (store_members IS NOT NULL))))'), \
                  ('agent_session_turns', 'p', 'PRIMARY KEY (id)'), \
                  ('agent_session_turns', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
-                 ('agent_session_requests', 'p', 'PRIMARY KEY (id)'), \
-                 ('agent_session_requests', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
-                 ('agent_session_requests', 'f', 'FOREIGN KEY (cancel_turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
-                 ('agent_session_requests', 'u', 'UNIQUE (session_id, request_key)'), \
                  ('items', 'f', 'FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE'), \
                  ('items', 'f', 'FOREIGN KEY (turn_id) REFERENCES agent_session_turns(id) ON DELETE CASCADE'), \
                  ('items', 'c', 'CHECK (((session_id IS NULL) OR (conversation_id IS NULL)))'), \
                  ('items', 'c', 'CHECK ((session_visibility = ANY (ARRAY[''context''::text, ''pending''::text, ''published''::text])))'), \
+                 ('items', 'c', 'CHECK ((session_input_state = ANY (ARRAY[''queued''::text, ''held''::text])))'), \
                  ('conversations', 'p', 'PRIMARY KEY (id)'), \
                  ('items', 'p', 'PRIMARY KEY (id)'), \
                  ('responses', 'p', 'PRIMARY KEY (id)'), \
@@ -142,25 +136,26 @@ pub(super) fn validate_supervisor_schema(
 
 const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data_type, is_nullable) AS ( \
              VALUES \
-                 ('agent_history_stores', 'tenant_id', 'text', 'NO'), \
-                 ('agent_history_stores', 'id', 'text', 'NO'), \
-                 ('agent_history_stores', 'created_at', 'bigint', 'NO'), \
-                 ('agent_history_stores', 'name', 'text', 'YES'), \
-                 ('agent_history_stores', 'metadata', 'text', 'YES'), \
-                 ('agent_history_store_sessions', 'tenant_id', 'text', 'NO'), \
-                 ('agent_history_store_sessions', 'store_id', 'text', 'NO'), \
-                 ('agent_history_store_sessions', 'session_id', 'text', 'NO'), \
                  ('agent_sessions', 'id', 'text', 'NO'), \
+                 ('agent_sessions', 'record_type', 'text', 'NO'), \
+                 ('agent_sessions', 'store_name', 'text', 'YES'), \
+                 ('agent_sessions', 'store_members', 'text', 'YES'), \
+                 ('agent_sessions', 'active_history_store', 'text', 'YES'), \
+                 ('agent_session_turns', 'history_enabled', 'bigint', 'NO'), \
+                 ('agent_session_turns', 'request_keys', 'text', 'NO'), \
+                 ('agent_session_turns', 'cancel_requested', 'bigint', 'NO'), \
+                 ('items', 'session_input_state', 'text', 'YES'), \
+                 ('items', 'session_input_id', 'text', 'YES'), \
                  ('agent_sessions', 'tenant_id', 'text', 'NO'), \
                  ('agent_sessions', 'created_at', 'bigint', 'NO'), \
                  ('agent_sessions', 'revision', 'bigint', 'NO'), \
                  ('agent_sessions', 'deleted', 'bigint', 'NO'), \
-                 ('agent_sessions', 'agent_id', 'text', 'NO'), \
-                 ('agent_sessions', 'agent_settings', 'text', 'NO'), \
-                 ('agent_sessions', 'last_active_at', 'bigint', 'NO'), \
-                 ('agent_sessions', 'status', 'text', 'NO'), \
+                 ('agent_sessions', 'agent_id', 'text', 'YES'), \
+                 ('agent_sessions', 'agent_settings', 'text', 'YES'), \
+                 ('agent_sessions', 'last_active_at', 'bigint', 'YES'), \
+                 ('agent_sessions', 'status', 'text', 'YES'), \
                  ('agent_sessions', 'metadata', 'text', 'NO'), \
-                 ('agent_sessions', 'required_actions', 'text', 'NO'), \
+                 ('agent_sessions', 'required_actions', 'text', 'YES'), \
                  ('agent_sessions', 'error', 'text', 'YES'), \
                  ('agent_sessions', 'usage', 'text', 'YES'), \
                  ('agent_sessions', 'execution_owner', 'text', 'YES'), \
@@ -175,12 +170,6 @@ const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data
                  ('agent_session_turns', 'error', 'text', 'YES'), \
                  ('agent_session_turns', 'usage', 'text', 'YES'), \
                  ('agent_session_turns', 'execution_metadata', 'text', 'YES'), \
-                 ('agent_session_requests', 'id', 'text', 'NO'), \
-                 ('agent_session_requests', 'session_id', 'text', 'NO'), \
-                 ('agent_session_requests', 'request_key', 'text', 'NO'), \
-                 ('agent_session_requests', 'payload', 'text', 'YES'), \
-                 ('agent_session_requests', 'held', 'bigint', 'NO'), \
-                 ('agent_session_requests', 'cancel_turn_id', 'text', 'YES'), \
                  ('items', 'session_id', 'text', 'YES'), \
                  ('items', 'turn_id', 'text', 'YES'), \
                  ('items', 'agent_id', 'text', 'YES'), \

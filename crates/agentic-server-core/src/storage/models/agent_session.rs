@@ -1,7 +1,13 @@
 //! Portable SQL operations for managed session resources and public history.
 
+pub(crate) mod input;
+pub(crate) mod stores;
+#[cfg(test)]
+mod tests;
+
 use super::item::Item;
 use crate::storage::pool::{DbPool, DbResult, DbTransaction};
+use crate::storage::types::agent_session::AgentRecordType;
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct AgentSession {
@@ -10,14 +16,23 @@ pub struct AgentSession {
     pub created_at: i64,
     pub revision: i64,
     pub deleted: i64,
-    pub agent_id: String,
-    pub agent_settings: String,
-    pub last_active_at: i64,
-    pub status: String,
+    pub agent_id: Option<String>,
+    pub agent_settings: Option<String>,
+    pub last_active_at: Option<i64>,
+    pub status: Option<String>,
     pub metadata: String,
-    pub required_actions: String,
+    pub required_actions: Option<String>,
     pub error: Option<String>,
     pub usage: Option<String>,
+    /// Discriminates sessions from standalone history store records.
+    #[sqlx(try_from = "String")]
+    pub record_type: AgentRecordType,
+    /// Store display name; absent on session records.
+    pub store_name: Option<String>,
+    /// Typed set of enrolled session IDs; no transcript content is duplicated.
+    pub store_members: Option<String>,
+    /// Current history tool binding, independent of retained store membership.
+    pub active_history_store: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -35,7 +50,7 @@ pub struct AgentSessionTurn {
 }
 
 pub(crate) async fn create_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSession) -> DbResult<()> {
-    sqlx::query("INSERT INTO agent_sessions (id, tenant_id, created_at, agent_id, agent_settings, last_active_at, status, metadata, required_actions, error, usage) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)")
+    sqlx::query("INSERT INTO agent_sessions (id, tenant_id, created_at, agent_id, agent_settings, last_active_at, status, metadata, required_actions, error, usage, active_history_store) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)")
         .bind(&row.id)
         .bind(&row.tenant_id)
         .bind(row.created_at)
@@ -47,12 +62,13 @@ pub(crate) async fn create_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSession)
         .bind(&row.required_actions)
         .bind(&row.error)
         .bind(&row.usage)
+        .bind(&row.active_history_store)
         .execute(&mut **tx).await?;
     Ok(())
 }
 
 pub(crate) async fn get(pool: &DbPool, id: &str, tenant: &str) -> DbResult<Option<AgentSession>> {
-    sqlx::query_as("SELECT * FROM agent_sessions WHERE id = $1 AND tenant_id = $2")
+    sqlx::query_as("SELECT * FROM agent_sessions WHERE id = $1 AND tenant_id = $2 AND record_type = 'session'")
         .bind(id)
         .bind(tenant)
         .fetch_optional(pool)
@@ -60,14 +76,14 @@ pub(crate) async fn get(pool: &DbPool, id: &str, tenant: &str) -> DbResult<Optio
 }
 
 pub(crate) async fn list(pool: &DbPool, tenant: &str) -> DbResult<Vec<AgentSession>> {
-    sqlx::query_as("SELECT * FROM agent_sessions WHERE tenant_id = $1 AND deleted = 0 ORDER BY created_at, id")
+    sqlx::query_as("SELECT * FROM agent_sessions WHERE tenant_id = $1 AND record_type = 'session' AND deleted = 0 ORDER BY created_at, id")
         .bind(tenant)
         .fetch_all(pool)
         .await
 }
 
 pub(crate) async fn update_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSession) -> DbResult<bool> {
-    let changed = sqlx::query("UPDATE agent_sessions SET agent_id = $1, agent_settings = $2, last_active_at = $3, status = $4, metadata = $5, required_actions = $6, error = $7, usage = $8, revision = revision + 1 WHERE id = $9 AND tenant_id = $10 AND revision = $11 AND deleted = 0")
+    let changed = sqlx::query("UPDATE agent_sessions SET agent_id = $1, agent_settings = $2, last_active_at = $3, status = $4, metadata = $5, required_actions = $6, error = $7, usage = $8, active_history_store = $12, revision = revision + 1 WHERE id = $9 AND tenant_id = $10 AND revision = $11 AND deleted = 0")
         .bind(&row.agent_id)
         .bind(&row.agent_settings)
         .bind(row.last_active_at)
@@ -76,16 +92,8 @@ pub(crate) async fn update_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSession)
         .bind(&row.required_actions)
         .bind(&row.error)
         .bind(&row.usage)
-        .bind(&row.id).bind(&row.tenant_id).bind(row.revision).execute(&mut **tx).await?;
+        .bind(&row.id).bind(&row.tenant_id).bind(row.revision).bind(&row.active_history_store).execute(&mut **tx).await?;
     Ok(changed.rows_affected() == 1)
-}
-
-#[cfg(test)]
-pub(crate) async fn discard(pool: &DbPool, id: &str, tenant: &str) -> DbResult<()> {
-    let mut tx = pool.begin().await?;
-    discard_in_tx(&mut tx, id, tenant).await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 pub(crate) async fn discard_in_tx(tx: &mut DbTransaction<'_>, id: &str, tenant: &str) -> DbResult<()> {
@@ -118,16 +126,12 @@ pub(crate) async fn delete(pool: &DbPool, id: &str, tenant: &str) -> DbResult<bo
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM agent_session_requests WHERE session_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
     tx.commit().await?;
     Ok(true)
 }
 
 pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSessionTurn) -> DbResult<()> {
-    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
+    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage, history_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT CASE WHEN active_history_store IS NULL THEN 0 ELSE 1 END FROM agent_sessions WHERE id = $2)) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
         .bind(&row.id)
         .bind(&row.session_id)
         .bind(&row.agent_id)
@@ -169,7 +173,7 @@ pub(crate) async fn history(pool: &DbPool, session: &str) -> DbResult<Option<(Op
         return Ok(None);
     }
     let metadata = sqlx::query_scalar("SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 AND execution_metadata IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1").bind(session).fetch_optional(&mut *tx).await?;
-    let rows = sqlx::query_as("SELECT * FROM items WHERE session_id = $1 ORDER BY seq")
+    let rows = sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND session_input_state IS NULL ORDER BY seq")
         .bind(session)
         .fetch_all(&mut *tx)
         .await?;
@@ -266,7 +270,7 @@ pub(crate) async fn claim_waiting_in_tx(
     session: &str,
     claim: super::background::Claim<'_>,
 ) -> DbResult<bool> {
-    let updated = sqlx::query("UPDATE agent_sessions SET execution_owner = $1, lease_expires_at = $2 WHERE id = $3 AND status = 'requires_action' AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $4) AND NOT EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $3 AND ((payload IS NOT NULL AND held = 0) OR cancel_turn_id IS NOT NULL))")
+    let updated = sqlx::query("UPDATE agent_sessions SET execution_owner = $1, lease_expires_at = $2 WHERE id = $3 AND status = 'requires_action' AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $4) AND NOT EXISTS (SELECT 1 FROM items WHERE session_id = $3 AND session_input_state = 'queued') AND NOT EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $3 AND cancel_requested = 1)")
         .bind(claim.owner).bind(claim.lease_expires_at).bind(session).bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
     Ok(updated.rows_affected() == 1)
 }
@@ -276,7 +280,7 @@ pub(crate) async fn lock_interrupted_in_tx(
     tenant: &str,
     session: &str,
 ) -> DbResult<Option<AgentSession>> {
-    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM agent_session_requests WHERE session_id = $1 AND ((payload IS NOT NULL AND held = 0) OR cancel_turn_id IS NOT NULL)) OR required_actions = '[]')))")
+    let locked = sqlx::query("UPDATE agent_sessions SET revision = revision WHERE id = $1 AND tenant_id = $2 AND deleted = 0 AND (lease_expires_at IS NULL OR lease_expires_at < $3) AND (status = 'in_progress' OR (status = 'requires_action' AND (EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND completed_at IS NULL AND status <> 'waiting') OR EXISTS (SELECT 1 FROM items WHERE session_id = $1 AND session_input_state = 'queued') OR EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id = $1 AND cancel_requested = 1) OR required_actions = '[]')))")
         .bind(session).bind(tenant).bind(chrono::Utc::now().timestamp_millis()).execute(&mut **tx).await?;
     if locked.rows_affected() == 0 {
         return Ok(None);
@@ -298,7 +302,11 @@ pub(crate) async fn recoverable(pool: &DbPool, after: &str) -> DbResult<Vec<(Str
 }
 
 pub(crate) async fn finish_interrupted_in_tx(tx: &mut DbTransaction<'_>, session: &str, turn: &str) -> DbResult<()> {
-    sqlx::query("UPDATE agent_session_requests SET payload = CASE WHEN held = 0 THEN NULL ELSE payload END, cancel_turn_id = NULL WHERE session_id = $1")
+    sqlx::query("DELETE FROM items WHERE session_id = $1 AND session_input_state = 'queued'")
+        .bind(session)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE agent_session_turns SET cancel_requested = 0 WHERE session_id = $1")
         .bind(session)
         .execute(&mut **tx)
         .await?;

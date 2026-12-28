@@ -9,7 +9,7 @@ use crate::executor::response_events::session::SessionChannel;
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurnIdentity};
 use crate::types::event::MessageStatus;
-use crate::types::io::{FunctionToolCall, FunctionToolResultMessage, InputItem};
+use crate::types::io::FunctionToolCall;
 use crate::types::io::{InOutItem, InputContent};
 use crate::types::io::{OutputItem, ReasoningSummaryContent};
 use crate::utils::common::deserialize_from_value;
@@ -311,7 +311,7 @@ impl StreamRelay {
         &self,
         local: u32,
         call: &FunctionToolCall,
-        result: &FunctionToolResultMessage,
+        error: Option<&str>,
     ) -> ExecutorResult<()> {
         let RelaySink::Session(session) = &self.sink else {
             return Ok(());
@@ -322,26 +322,17 @@ impl StreamRelay {
             round: 0,
         };
         let index = session.addresses.index(&source, u64::from(local))?;
-        let call = SessionItem::from_output(OutputItem::FunctionCall(call.clone()), &identity.turn_id)
+        let mut call = SessionItem::from_output(OutputItem::FunctionCall(call.clone()), &identity.turn_id)
             .map_err(|error| ExecutorError::StreamError(error.to_string()))?
             .ok_or_else(missing_item)?;
+        call.failed = error.is_some();
+        call.tool_error = error.map(str::to_owned);
         session.channel.emit(SessionEventData::ItemDone {
             session_id: identity.session_id.clone(),
             turn_id: identity.turn_id.clone(),
             output_index: Some(checked_index(index)?),
             item: call,
         })?;
-        let output = SessionItem::from_canonical(
-            InOutItem::Input(InputItem::FunctionCallOutput(result.clone())),
-            &identity.turn_id,
-        )
-        .map_err(|error| ExecutorError::StreamError(error.to_string()))?
-        .ok_or_else(missing_item)?;
-        session.channel.emit(SessionEventData::ItemAdded {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
-            output_index: None,
-            item: output,
-        })
+        Ok(())
     }
 }

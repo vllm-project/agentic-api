@@ -1,6 +1,9 @@
-//! Store metadata has one typed codec for create, partial update and retrieval.
+//! Typed codecs for store records in the agent table. Stores do not have session or agent identities.
 
-use crate::storage::models::history_store::StoreRow;
+use std::collections::BTreeSet;
+
+use crate::storage::models::agent_session::AgentSession;
+use crate::storage::types::agent_session::AgentRecordType;
 use crate::storage::{StorageError, StoreResult};
 use crate::types::agent_sessions::history::HistoryStore;
 use crate::types::conversations::ConversationMetadata;
@@ -10,28 +13,56 @@ pub(crate) fn encode_metadata(metadata: Option<&ConversationMetadata>) -> StoreR
     Ok(metadata.map(serialize_to_string).transpose()?)
 }
 
-impl TryFrom<&HistoryStore> for StoreRow {
+pub(crate) fn members(row: &AgentSession) -> StoreResult<BTreeSet<String>> {
+    let encoded = row
+        .store_members
+        .as_deref()
+        .ok_or_else(|| StorageError::Validation("missing store membership".into()))?;
+    Ok(deserialize_from_str(encoded)?)
+}
+
+pub(crate) fn encode_members(members: &BTreeSet<String>) -> StoreResult<String> {
+    Ok(serialize_to_string(members)?)
+}
+
+impl TryFrom<(&HistoryStore, &str)> for AgentSession {
     type Error = StorageError;
 
-    fn try_from(store: &HistoryStore) -> StoreResult<Self> {
+    fn try_from((store, tenant): (&HistoryStore, &str)) -> StoreResult<Self> {
         Ok(Self {
             id: store.id.clone(),
+            tenant_id: tenant.into(),
             created_at: store.created_at,
-            name: store.name.clone(),
-            metadata: encode_metadata(store.metadata.as_ref())?,
+            revision: 0,
+            deleted: 0,
+            agent_id: None,
+            agent_settings: None,
+            last_active_at: None,
+            status: None,
+            required_actions: None,
+            error: None,
+            usage: None,
+            metadata: serialize_to_string(&store.metadata)?,
+            record_type: AgentRecordType::HistoryStore,
+            store_name: store.name.clone(),
+            store_members: Some(encode_members(&BTreeSet::new())?),
+            active_history_store: None,
         })
     }
 }
 
-impl TryFrom<StoreRow> for HistoryStore {
+impl TryFrom<AgentSession> for HistoryStore {
     type Error = StorageError;
 
-    fn try_from(row: StoreRow) -> StoreResult<Self> {
+    fn try_from(row: AgentSession) -> StoreResult<Self> {
+        if row.record_type != AgentRecordType::HistoryStore {
+            return Err(StorageError::Validation("expected a history store record".into()));
+        }
         Ok(Self {
             id: row.id,
             created_at: row.created_at,
-            name: row.name,
-            metadata: row.metadata.as_deref().map(deserialize_from_str).transpose()?,
+            name: row.store_name,
+            metadata: deserialize_from_str(&row.metadata)?,
         })
     }
 }

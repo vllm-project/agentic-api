@@ -5,7 +5,7 @@ use agentic_core::executor::modes::agent_sessions::SessionResult;
 use agentic_core::types::agent_sessions::SessionResource;
 #[cfg(feature = "openapi")]
 use agentic_core::types::agent_sessions::history::{HistoryPage, HistoryStore, HistoryStoreDeleted};
-use agentic_core::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreParams};
+use agentic_core::types::agent_sessions::history::{HistoryPageRequest, HistoryStoreParams, HistoryStoreRequest};
 use axum::Json;
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::response::{IntoResponse, Response};
@@ -25,7 +25,7 @@ fn response<T: Serialize>(result: SessionResult<T>) -> Response {
     request_body = HistoryStoreParams, responses((status = 200, description = "Create a history store.", body = HistoryStore)), security(("bearer_auth" = []))
 ))]
 pub(crate) async fn create_history_store(State(state): State<AppState>, req: Request) -> Response {
-    let (parts, params) = match read::<HistoryStoreParams>(req, &state).await {
+    let (parts, params) = match read::<HistoryStoreRequest>(req, &state).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -33,7 +33,7 @@ pub(crate) async fn create_history_store(State(state): State<AppState>, req: Req
         state
             .exec_ctx
             .agent_sessions
-            .create_store(&owner(&parts.extensions), params)
+            .create_store(&owner(&parts.extensions), params.0)
             .await,
     )
 }
@@ -87,7 +87,7 @@ pub(crate) async fn update_history_store(
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
-    let (parts, params) = match read::<HistoryStoreParams>(req, &state).await {
+    let (parts, params) = match read::<HistoryStoreRequest>(req, &state).await {
         Ok(value) => value,
         Err(error) => return *error,
     };
@@ -95,7 +95,7 @@ pub(crate) async fn update_history_store(
         state
             .exec_ctx
             .agent_sessions
-            .update_store(&owner(&parts.extensions), &id, params)
+            .update_store(&owner(&parts.extensions), &id, params.0)
             .await,
     )
 }

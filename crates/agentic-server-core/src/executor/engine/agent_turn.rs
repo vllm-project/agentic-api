@@ -414,6 +414,11 @@ impl<'a> AgentTurn<'a> {
             if self.pipeline.request.original_request.session_id.is_some()
                 && let Some(output) = result.function_output()
             {
+                if let Some(error) = &result.error {
+                    self.pipeline
+                        .tool_failures
+                        .insert(output.call_id.clone(), error.clone());
+                }
                 self.pipeline
                     .request
                     .new_input_items

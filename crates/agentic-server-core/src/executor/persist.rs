@@ -19,6 +19,7 @@ use crate::types::event::ResponseStatus;
 use crate::types::io::InOutItem;
 use crate::types::io::OutputItem;
 use crate::types::request_response::ResponsePayload;
+use std::collections::HashMap;
 use tracing::error;
 
 /// What a finished turn stores beside its input items.
@@ -26,7 +27,11 @@ pub(crate) enum TurnOutput<'a> {
     /// A generated response: its public output, and its snapshot when the request is stored.
     Response(&'a ResponsePayload),
     /// A session turn uses its agent identity and item history, without creating a Response resource.
-    AgentSession(&'a ResponsePayload, &'a SessionTurnIdentity),
+    AgentSession(
+        &'a ResponsePayload,
+        &'a SessionTurnIdentity,
+        &'a HashMap<String, String>,
+    ),
     /// A turn that generated no output, such as an empty session turn.
     Empty,
     /// A standalone compaction's window: stored whatever `store` says, so `previous_response_id` can continue it.
@@ -61,7 +66,7 @@ pub(crate) async fn persist(
     if !matches!(output, TurnOutput::Compaction | TurnOutput::AgentSession(..)) && !should_persist(&ctx) {
         return Ok(());
     }
-    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) | TurnOutput::AgentSession(payload, _) =
+    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) | TurnOutput::AgentSession(payload, _, _) =
         output
         && (payload.id.is_empty()
             || !matches!(
@@ -125,14 +130,17 @@ async fn write_turn(
     exec_ctx: &ExecutionContext,
 ) -> ExecutorResult<()> {
     let metadata = prepare_metadata(&mut ctx, tool_search_metadata);
-    if let TurnOutput::AgentSession(payload, identity) = output {
+    if let TurnOutput::AgentSession(payload, identity, failures) = output {
         if ctx.original_request.session_id.as_deref() != Some(identity.session_id.as_str()) {
             return Err(ExecutorError::InvalidRequest(
                 "session persistence identity does not match the request".into(),
             ));
         }
         let items = SessionItem::order_turn(turn_items(&mut ctx, &payload.output, None));
-        return exec_ctx.agent_sessions.persist(identity, &items, &metadata).await;
+        return exec_ctx
+            .agent_sessions
+            .persist(identity, &items, &metadata, failures)
+            .await;
     }
     if let TurnOutput::Background(payload, run) = output {
         return finish_background(ctx, payload, run, &metadata, exec_ctx).await;

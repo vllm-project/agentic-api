@@ -20,19 +20,23 @@ import record_cassette as recorder
 
 
 PATH = "/v1/agents/sessions"
+HISTORY_TOOL_SCENARIOS = (
+    "history-function", "history-function-error", "history-function-cancel", "history-stream",
+    "history-tool-search", "history-custom", "history-mcp-error",
+)
 GROUPS = {
     "lifecycle": ("lifecycle", "history", "initial-input", "controls", "cross-api-history", "compaction"),
     "streaming": ("stream", "disconnect", "stream-options", "reasoning"),
     "tools": ("tools", "tools-stream", "tool-error", "tools-cancel", "tools-validation", "tools-reconnect", "responses-tools", "web-search", "mcp"),
     "validation": ("validation",),
     "requires-action": ("tools-message",),
-    "history-stores": ("history-stores", "history-retrieval"),
+    "history-stores": ("history-stores", "history-validation", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
 
-def save_scenario(output, name, capture):
-    """Replace one complete scenario without changing other recorded exchanges."""
+def save_scenario(output, name, capture, *, failure=None):
+    """Retain actual traffic, labeling failed scenarios so validation cannot call them complete."""
     if not capture or not capture.get("turns") or any("transport_error" in turn["response"] for turn in capture["turns"]):
         raise RuntimeError(f"Incomplete capture for {name}")
     existing = yaml.safe_load(output.read_text()) if output.exists() else {"turns": []}
@@ -40,7 +44,8 @@ def save_scenario(output, name, capture):
     if any(turn.get("scenario") not in order for turn in existing["turns"]):
         raise ValueError(f"Unexpected or unnamed scenario in {output}")
     turns = [turn for turn in existing["turns"] if turn["scenario"] != name]
-    turns.extend({"scenario": name, **turn} for turn in capture["turns"])
+    outcome = {"scenario_failure": failure} if failure else {}
+    turns.extend({"scenario": name, **outcome, **turn} for turn in capture["turns"])
     turns.sort(key=lambda turn: order.index(turn["scenario"]))
     for index, turn in enumerate(turns, 1):
         turn["filename"] = f"t{index}"
@@ -262,10 +267,11 @@ def validation(client, _direct, model, _stream):
         send(client, "missing" + suffix, "GET", PATH + "/sess_missing" + suffix)
 
 
-def tools(client, direct, model, failure=False, cancel=False, result_case=None):
+def tools(client, direct, model, failure=False, cancel=False, result_case=None, *, additional_tools=(), prompt=None):
     body = creation(model)
     body["agent"]["tools"] = [{"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}]
-    body["input"] = "Call get_weather for Paris. Then report the result in one sentence."
+    body["agent"]["tools"].extend(additional_tools)
+    body["input"] = prompt or "Call get_weather for Paris. Then report the result in one sentence."
     response = send(client, "create", "POST", json=body)
     response.raise_for_status()
     session_id = response.json()["id"]
@@ -289,8 +295,10 @@ def tools(client, direct, model, failure=False, cancel=False, result_case=None):
             send(client, "cancel", "POST", path + "/events", json={"events": [{"type": "agent.session.input.cancel"}]}).raise_for_status()
             wait_idle(direct, session_id, allow_requires_action=True)
             send(client, "cancelled-items", "GET", path + "/items", params={"order": "asc"}).raise_for_status()
-            send(client, "cancelled-turns", "GET", path + "/turns").raise_for_status()
+            cancelled = send(client, "cancelled-turns", "GET", path + "/turns")
+            cancelled.raise_for_status()
             send(client, "followup", "POST", path + "/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Do not call any tools. Reply with OK."}]}]}]}).raise_for_status()
+            finish_session_tools(client, direct, path, "cancel-followup", after_turn=cancelled.json()["data"][0]["id"])
         else:
             result = {
                 "type": "agent.session.input.tool_result", "turn_id": action["turn_id"],
@@ -362,11 +370,12 @@ def tools_reconnect(client, direct, model, _stream):
             send(client, "delete", "DELETE", f"{PATH}/{session_id}").raise_for_status()
 
 
-def tools_stream(client, direct, model, _stream=False, message=False):
+def tools_stream(client, direct, model, _stream=False, message=False, *, additional_tools=(), prompt=None):
     """Answer streamed required actions; with message, first send user input while the turn waits."""
     body = creation(model, True)
     body["agent"]["tools"] = [{"type": "function", "name": "get_weather", "description": "Get weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}]
-    body["input"] = "Call get_weather for Paris. Then report the result in one sentence."
+    body["agent"]["tools"].extend(additional_tools)
+    body["input"] = prompt or "Call get_weather for Paris. Then report the result in one sentence."
     session_id = None
     try:
         with client.stream("POST", PATH, json=body, headers=request_headers(client, "create-stream")) as response:
@@ -381,6 +390,8 @@ def tools_stream(client, direct, model, _stream=False, message=False):
                     if message:
                         send(client, "message-while-waiting", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Also say which city you checked."}]}]}]})
                     for action in event["session"]["required_actions"]:
+                        if action.get("name", "").startswith("history."):
+                            raise RuntimeError("Hosted history was routed to the client")
                         send(client, "tool-result", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.tool_result", "turn_id": action["turn_id"], "call_id": action["call_id"], "success": True, "output": "Paris is sunny, 20 C."}]}).raise_for_status()
                 elif event["type"] == "agent.session.idle":
                     break
@@ -596,7 +607,7 @@ def reasoning(client, _direct, model, _stream):
         send(client, "delete", "DELETE", path).raise_for_status()
 
 
-def finish_session_tools(client, direct, path, step, outputs=None, after_turn=None):
+def finish_session_tools(client, direct, path, step, outputs=None, after_turn=None, *, allow_failed=False, before_result=None):
     deadline = time.monotonic() + 240
     submitted = set()
     while time.monotonic() < deadline:
@@ -611,7 +622,7 @@ def finish_session_tools(client, direct, path, step, outputs=None, after_turn=No
                 if not latest or latest[0]["id"] == after_turn or latest[0]["completed_at"] is None:
                     time.sleep(0.3)
                     continue
-            if session["status"] == "failed":
+            if session["status"] == "failed" and not allow_failed:
                 raise RuntimeError(f"{step} failed")
             return session
         actions = [action for action in session["required_actions"] if action["call_id"] not in submitted]
@@ -620,6 +631,9 @@ def finish_session_tools(client, direct, path, step, outputs=None, after_turn=No
         for action in actions:
             if action.get("name", "").startswith("history."):
                 raise RuntimeError("Hosted history was routed to the client")
+            if before_result is not None:
+                before_result()
+                before_result = None
             output = "Paris is sunny, 20 C."
             if outputs is not None:
                 output = json.dumps(getattr(outputs, action["name"])(**action["arguments"]))
@@ -665,7 +679,7 @@ def responses_tools(client, direct, model, _stream):
         run_mixed_tools(client, direct, model, name, declarations, prompt)
 
 
-def run_mixed_tools(client, direct, model, name, declarations, prompt):
+def run_mixed_tools(client, direct, model, name, declarations, prompt, *, allow_failed=False):
     body = creation(model)
     body["agent"]["tools"] = declarations
     body["input"] = prompt
@@ -676,7 +690,7 @@ def run_mixed_tools(client, direct, model, name, declarations, prompt):
     session_id = response.json()["id"]
     path = f"{PATH}/{session_id}"
     try:
-        session = finish_session_tools(client, direct, path, name)
+        session = finish_session_tools(client, direct, path, name, allow_failed=allow_failed)
         for suffix in ["", "/items", "/turns"]:
             send(client, name + "-completed" + suffix, "GET", path + suffix).raise_for_status()
         if session["status"] == "idle":
@@ -758,6 +772,118 @@ def history_stores(client, direct, model, _stream=False):
         send(client, "retained-turns", "GET", session_path + "/turns").raise_for_status()
 
 
+def history_validation(client, _direct, _model, _stream=False):
+    """Capture accepted values and complete error envelopes without predicting either."""
+    with ExitStack() as cleanup:
+        created = send(client, "validation-store", "POST", STORES,
+                       json={"name": "Validation", "metadata": {"original": "kept"}})
+        created.raise_for_status()
+        store = created.json()["id"]
+        path = f"{STORES}/{store}"
+        delete = cleanup.enter_context(ExitStack())
+        delete.callback(lambda: send(client, "validation-delete", "DELETE", path).raise_for_status())
+
+        def remember_created(response, label):
+            if response.is_success:
+                new_id = response.json()["id"]
+                cleanup.callback(lambda: send(client, "validation-cleanup-" + label,
+                                              "DELETE", f"{STORES}/{new_id}").raise_for_status())
+
+        cases = {
+            "omitted": {}, "empty-name": {"name": ""}, "unicode-name": {"name": "旅行 🧳"},
+            "null-name": {"name": None}, "number-name": {"name": 3},
+            "boolean-name": {"name": True}, "array-name": {"name": []},
+            "empty-metadata": {"metadata": {}}, "null-metadata": {"metadata": None},
+            "string-metadata": {"metadata": "invalid"}, "array-metadata": {"metadata": []},
+            "number-value": {"metadata": {"key": 3}}, "null-value": {"metadata": {"key": None}},
+            "boolean-value": {"metadata": {"key": True}}, "object-value": {"metadata": {"key": {}}},
+            "unicode-metadata": {"metadata": {"旅行": "行李 🧳"}},
+            "long-key": {"metadata": {"k" * 65: "value"}},
+            "long-value": {"metadata": {"key": "v" * 513}},
+            "many-keys": {"metadata": {f"key{i}": "value" for i in range(17)}},
+            "unknown": {"extra": True},
+        }
+        for operation, target in (("create", STORES), ("update", path)):
+            for label, fields in cases.items():
+                response = send(client, f"validation-{operation}-{label}", "POST", target, json=fields)
+                if operation == "create":
+                    remember_created(response, label)
+            for label, value in (("array-body", []), ("null-body", None), ("false-body", False),
+                                 ("zero-body", 0), ("empty-string-body", ""), ("string-body", "invalid"),
+                                 ("nonempty-array-body", ["invalid"]), ("true-body", True)):
+                response = send(client, f"validation-{operation}-{label}", "POST", target,
+                                content=json.dumps(value), headers={"Content-Type": "application/json"})
+                if operation == "create":
+                    remember_created(response, label)
+        # Member pages contain only this run's resource, including on shared test projects.
+        for label, params in (
+            ("minimum", {"limit": 1}), ("maximum", {"limit": 100}),
+            ("zero", {"limit": 0}), ("negative", {"limit": -1}), ("large", {"limit": 101}),
+            ("text-limit", {"limit": "many"}), ("fractional-limit", {"limit": "1.5"}),
+            ("empty-limit", {"limit": ""}), ("empty-page", {"page": ""}),
+            ("invalid-page", {"page": "!"}), ("unknown", {"extra": "value"}),
+            ("after", {"after": "sess_missing"}), ("before", {"before": "sess_missing"}),
+            ("order", {"order": "asc"}),
+        ):
+            send(client, "validation-members-" + label, "GET", path + "/sessions", params=params)
+        missing = STORES + "/histstore_missing"
+        for label, method, suffix, kwargs in (
+            ("retrieve", "GET", "", {}), ("update", "POST", "", {"json": {"name": "Missing"}}),
+            ("members", "GET", "/sessions", {}), ("delete", "DELETE", "", {}),
+        ):
+            send(client, "validation-missing-" + label, method, missing + suffix, **kwargs)
+        send(client, "validation-final-store", "GET", path).raise_for_status()
+        delete.close()
+        send(client, "validation-repeat-delete", "DELETE", path)
+        send(client, "validation-deleted-update", "POST", path, json={"name": "Deleted"})
+        send(client, "validation-deleted-members", "GET", path + "/sessions")
+
+
+def history_membership(client, direct, model, _stream=False):
+    """Distinguish current tool access from historical store enrollment."""
+    with ExitStack() as cleanup:
+        stores = []
+        for label in ("a", "b"):
+            response = send(client, "membership-store-" + label, "POST", STORES,
+                            json={"name": "Membership " + label})
+            response.raise_for_status()
+            store = response.json()["id"]
+            stores.append(store)
+            cleanup.callback(lambda id=store, name=label: send(client, "membership-delete-store-" + name,
+                                                   "DELETE", f"{STORES}/{id}").raise_for_status())
+        a, b = ({"type": "history", "store_id": id} for id in stores)
+        body = creation(model)
+        body["agent"]["tools"] = [a]
+        body["input"] = "The membership test marker is amber-orchid-527. Reply OK."
+        response = send(client, "membership-create", "POST", json=body)
+        response.raise_for_status()
+        session = response.json()["id"]
+        session_path = f"{PATH}/{session}"
+        cleanup.callback(lambda: send(client, "membership-delete-session", "DELETE", session_path).raise_for_status())
+        wait_idle(direct, session)
+        send(client, "membership-original-items", "GET", session_path + "/items").raise_for_status()
+        for label, settings in (
+            ("duplicate-same", {"tools": [a, a]}), ("duplicate-different", {"tools": [a, b]}),
+            ("remove", {"tools": []}), ("omit", {"instructions": "Reply briefly."}),
+            ("switch-b", {"tools": [b]}), ("switch-a", {"tools": [a]}),
+            ("missing-store", {"tools": [{"type": "history", "store_id": "histstore_missing"}]}),
+            ("unknown-field", {"tools": [{**a, "extra": True}]}),
+            ("auto-store", {"tools": [{"type": "history"}]}),
+        ):
+            response = send(client, "membership-" + label, "POST", session_path, json={"agent": settings})
+            if response.is_success:
+                for tool in response.json()["agent"]["tools"]:
+                    if tool["type"] == "history" and tool["store_id"] not in stores:
+                        new_id = tool["store_id"]
+                        stores.append(new_id)
+                        cleanup.callback(lambda id=new_id, name=label: send(client, "membership-delete-auto-" + name,
+                                                               "DELETE", f"{STORES}/{id}").raise_for_status())
+            send(client, "membership-" + label + "-session", "GET", session_path).raise_for_status()
+            for index, store in enumerate(stores):
+                history_pages(client, f"membership-{label}-store-{index}", f"{STORES}/{store}/sessions", {session})
+        send(client, "membership-retained-items", "GET", session_path + "/items").raise_for_status()
+
+
 def history_retrieval(client, direct, model, _stream=False):
     """Capture public references before and after continuation and source deletion."""
     with ExitStack() as cleanup:
@@ -808,15 +934,201 @@ def history_retrieval(client, direct, model, _stream=False):
         run_mixed_tools(client, direct, model, "history-mixed", tools,
                         "Use get_weather for Paris, web search for serde_json, MCP search_tiktoken_documentation "
                         "for encoding, and history search for cobalt. Summarize each result.")
+
+
+def history_multi_agent(client, direct, model, _stream=False):
+    """Keep the multi-agent capability probe independent of ordinary history retrieval."""
+    with ExitStack() as cleanup:
+        store = send(client, "multi-agent-store", "POST", STORES, json={})
+        store.raise_for_status()
+        store_id = store.json()["id"]
+        cleanup.callback(lambda: send(client, "delete-multi-agent-store", "DELETE", f"{STORES}/{store_id}").raise_for_status())
         body = creation(model)
-        body["agent"].update(tools=reader["agent"]["tools"], multi_agent={"enabled": True})
+        body["agent"].update(tools=[{"type": "history", "store_id": store_id}], multi_agent={"enabled": True})
         body["input"] = "Ask a subagent to use history search for cobalt and return its result."
         probe = send(client, "history-multi-agent", "POST", json=body)
         if probe.is_success:
             child = probe.json()["id"]
             cleanup.callback(lambda: send(client, "delete-multi-agent", "DELETE", f"{PATH}/{child}").raise_for_status())
-            wait_idle(direct, child)
+            try:
+                wait_idle(direct, child)
+            except TimeoutError:
+                for suffix in ("", "/turns", "/items"):
+                    send(client, "multi-agent-timeout" + suffix, "GET", f"{PATH}/{child}{suffix}").raise_for_status()
+                raise
             send(client, "multi-agent-items", "GET", f"{PATH}/{child}/items").raise_for_status()
+
+
+def history_continuation(client, direct, model, _stream=False, *, unhappy=False):
+    """Exercise returned references, cursor/offset requests and an inaccessible source."""
+    with ExitStack() as cleanup:
+        sessions = []
+        for label in ("source", "unattached"):
+            body = creation(model)
+            body["agent"]["tools"] = [{"type": "history"}]
+            body["input"] = "My cobalt suitcase has tag ZX721. The cobalt suitcase is stored in locker 42. Reply OK."
+            created = send(client, "continuation-" + label, "POST", json=body)
+            created.raise_for_status()
+            session = created.json()
+            sessions.append(session)
+            store = next(tool["store_id"] for tool in session["agent"]["tools"] if tool["type"] == "history")
+            cleanup.callback(lambda id=store, step=label: send(client, "continuation-delete-store-" + step,
+                                                              "DELETE", f"{STORES}/{id}").raise_for_status())
+            cleanup.callback(lambda id=session["id"], step=label: send(client, "continuation-delete-" + step,
+                                                                      "DELETE", f"{PATH}/{id}").raise_for_status())
+            wait_idle(direct, session["id"])
+        source, unattached = sessions
+        body = creation(model)
+        body["agent"]["tools"] = source["agent"]["tools"]
+        body["input"] = (f"Use history.search for cobalt restricted to session {source['id']}. "
+                         "Read the exact reference returned by the search and report the suitcase tag.")
+        created = send(client, "continuation-reader", "POST", json=body)
+        created.raise_for_status()
+        path = f"{PATH}/{created.json()['id']}"
+        cleanup.callback(lambda: send(client, "continuation-delete-reader", "DELETE", path).raise_for_status())
+        wait_idle(direct, created.json()["id"])
+        send(client, "continuation-initial-items", "GET", path + "/items", params={"order": "asc", "limit": 100}).raise_for_status()
+        cases = (
+            ("reread", "Use history.read again with exactly the same history reference you successfully read in the previous turn."),
+            ("pagination", f"Use history.list for session {source['id']} with limit 1. If it returns a next cursor, fetch the next page. "
+             "Read only the first 12 characters of the original user message, then the next 12 using the read tool's offset/length parameters."),
+            ("missing-item", "Use history.read with the same source reference but replace its item_id with msg_missing. Report the error without retrying."),
+            ("unattached-source", f"Use history.search for cobalt restricted to session {unattached['id']}, which is in a different history store. Report the result without retrying."),
+        )
+        if unhappy:
+            cases = (
+                ("wrong-turn", "Call history.read with the original reference but set turn_id to turn_missing. Execute exactly that call once; report its result."),
+                ("bad-cursor", f"Call history.list with session_id {source['id']}, limit 1, and cursor invalid-cursor. Execute exactly that call once; report its error without retrying."),
+                ("past-end", "Call history.read with the original valid reference, offset 100000, and limit_chars 12. Report the result without retrying."),
+            )
+        for label, prompt in cases:
+            previous = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
+            previous.raise_for_status()
+            event = {"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": prompt}]}]}
+            step = "continuation-" + label
+            send(client, step, "POST", path + "/events", json={"events": [event]}).raise_for_status()
+            finish_session_tools(client, direct, path, step, after_turn=previous.json()["data"][0]["id"])
+            send(client, step + "-items", "GET", path + "/items", params={"order": "asc", "limit": 100}).raise_for_status()
+
+
+def history_tools(client, direct, model, variant):
+    """Reuse existing tool drivers with history attached; record each variant independently."""
+    with ExitStack() as cleanup:
+        response = send(client, "tool-store", "POST", STORES, json={"name": variant})
+        response.raise_for_status()
+        store = response.json()["id"]
+        cleanup.callback(lambda: send(client, "delete-tool-store", "DELETE", f"{STORES}/{store}").raise_for_status())
+        history = {"type": "history", "store_id": store}
+        prompt = ("First use history.search to search for amber-orchid-527. Then call get_weather for Paris. "
+                  "Summarize the actual results. If a tool fails, report that failure without retrying it.")
+        if variant == "history-stream":
+            tools_stream(client, direct, model, additional_tools=[history], prompt=prompt)
+        elif variant.startswith("history-function"):
+            tools(client, direct, model, failure=variant.endswith("-error"), cancel=variant.endswith("-cancel"),
+                  additional_tools=[history], prompt=prompt)
+        else:
+            mixed, builtin = mixed_fixtures()
+            if variant == "history-tool-search":
+                deferred = json.loads((Path(__file__).parent / "hosted_tool_search/inputs/tools-query.json").read_text())
+                function = {key: value for key, value in deferred[1].items() if key != "strict"}
+                declarations = [history, {"type": "tool_search"}, function]
+                prompt = "Discover get_weather using tool search. " + prompt
+            elif variant == "history-custom":
+                declarations = [history, *[tool for tool in mixed if tool["type"] == "custom"]]
+                prompt = "Search history for amber-orchid-527, then call set_temperature_unit with fahrenheit."
+            else:
+                mcp = mixed_agent_tools(mixed, builtin)[2]
+                mcp["transport"]["server_url"] = "https://developers.openai.com/nonexistent-history-parity-mcp"
+                mcp["required"] = True
+                declarations = [history, mcp]
+                prompt = "Search history for amber-orchid-527 and use the MCP documentation tool. Report any failures."
+            run_mixed_tools(client, direct, model, variant, declarations, prompt,
+                            allow_failed=variant == "history-mcp-error")
+
+
+def history_store_switch(client, direct, model):
+    """Observe whether old stores can see turns written after switching or removing history."""
+    with ExitStack() as cleanup:
+        stores = []
+        for label in ("a", "b"):
+            created = send(client, "switch-store-" + label, "POST", STORES, json={"name": label})
+            created.raise_for_status()
+            store = created.json()["id"]
+            stores.append(store)
+            cleanup.callback(lambda id=store, step=label: send(client, "switch-delete-store-" + step,
+                                                              "DELETE", f"{STORES}/{id}").raise_for_status())
+        body = creation(model)
+        body["agent"]["tools"] = [{"type": "history", "store_id": stores[0]}]
+        body["input"] = "The alpha marker is apricot-621. Reply OK."
+        created = send(client, "switch-source", "POST", json=body)
+        created.raise_for_status()
+        source = created.json()["id"]
+        path = f"{PATH}/{source}"
+        cleanup.callback(lambda: send(client, "switch-delete-source", "DELETE", path).raise_for_status())
+        wait_idle(direct, source)
+        for label, declarations, prompt in (
+            ("b", [{"type": "history", "store_id": stores[1]}], "The beta marker is cobalt-738. Reply OK."),
+            ("none", [], "The gamma marker is fern-952. Reply OK."),
+        ):
+            send(client, "switch-tools-" + label, "POST", path, json={"agent": {"tools": declarations}}).raise_for_status()
+            previous = direct.get(path + "/turns", params={"order": "desc", "limit": 1})
+            previous.raise_for_status()
+            event = {"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": prompt}]}]}
+            send(client, "switch-input-" + label, "POST", path + "/events", json={"events": [event]}).raise_for_status()
+            finish_session_tools(client, direct, path, "switch-input-" + label, after_turn=previous.json()["data"][0]["id"])
+        send(client, "switch-source-items", "GET", path + "/items", params={"order": "asc", "limit": 100}).raise_for_status()
+        for label, store in zip(("a", "b"), stores):
+            body = creation(model)
+            body["agent"]["tools"] = [{"type": "history", "store_id": store}]
+            body["input"] = (f"Use history.search three times, restricted to session {source}, for queries alpha, beta, and gamma. "
+                             "Then use history.list for that session. Report which markers the tools can retrieve. Do not guess or retry errors.")
+            reader = send(client, "switch-reader-" + label, "POST", json=body)
+            reader.raise_for_status()
+            reader_id = reader.json()["id"]
+            cleanup.callback(lambda id=reader_id, step=label: send(client, "switch-delete-reader-" + step,
+                                                                  "DELETE", f"{PATH}/{id}").raise_for_status())
+            finish_session_tools(client, direct, f"{PATH}/{reader_id}", "switch-reader-" + label)
+            send(client, "switch-reader-" + label + "-items", "GET", f"{PATH}/{reader_id}/items",
+                 params={"order": "asc", "limit": 100}).raise_for_status()
+            history_pages(client, "switch-members-" + label, f"{STORES}/{store}/sessions", {source, reader_id})
+
+
+def history_delete_pending(client, direct, model):
+    """Delete a history store while the session is paused for a client function result."""
+    with ExitStack() as cleanup:
+        created = send(client, "pending-store", "POST", STORES, json={})
+        created.raise_for_status()
+        store = created.json()["id"]
+        delete = cleanup.enter_context(ExitStack())
+        delete.callback(lambda: send(client, "pending-delete-store", "DELETE", f"{STORES}/{store}").raise_for_status())
+        mixed, _ = mixed_fixtures()
+        function = {k: v for k, v in next(t for t in mixed if t["type"] == "function").items() if k != "strict"}
+        body = creation(model)
+        body["agent"]["tools"] = [function, {"type": "history", "store_id": store}]
+        body["input"] = "First call get_weather for Paris. After its result arrives, use history.search for the weather. Report any error without retrying."
+        response = send(client, "pending-session", "POST", json=body)
+        response.raise_for_status()
+        path = f"{PATH}/{response.json()['id']}"
+        cleanup.callback(lambda: send(client, "pending-delete-session", "DELETE", path).raise_for_status())
+        finish_session_tools(client, direct, path, "pending", allow_failed=True, before_result=delete.close)
+        for suffix in ("", "/items", "/turns"):
+            send(client, "pending-completed" + suffix, "GET", path + suffix).raise_for_status()
+        send(client, "pending-deleted-store", "GET", f"{STORES}/{store}")
+
+
+def run_history_scenario(name, client, direct, model):
+    """One live scenario implementation shared by recording and gateway parity tests."""
+    if name == "history-unhappy-tools":
+        return history_continuation(client, direct, model, unhappy=True)
+    if name in HISTORY_TOOL_SCENARIOS:
+        return history_tools(client, direct, model, name)
+    scenarios = {
+        "history-stores": history_stores, "history-validation": history_validation,
+        "history-membership": history_membership, "history-retrieval": history_retrieval,
+        "history-continuation": history_continuation, "history-store-switch": history_store_switch,
+        "history-delete-pending": history_delete_pending, "history-multi-agent": history_multi_agent,
+    }
+    return scenarios[name](client, direct, model)
 
 
 def main():
@@ -844,11 +1156,14 @@ def main():
     for name in scenarios:
         output = args.output_dir / f"sessions-{SCENARIO_GROUP[name]}-{args.provider}.yaml"
         capture = {"turns": []}
+        failure = None
         server = recorder._start_proxy(output, base.rstrip("/"), args.proxy_port, capture=capture)
         try:
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
-                scenario = {"history-stores": history_stores, "history-retrieval": history_retrieval, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
-                if name == "tools-cancel":
+                scenario = {"history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
+                if name in GROUPS["history-stores"]:
+                    run_history_scenario(name, client, direct, model)
+                elif name == "tools-cancel":
                     tools(client, direct, model, cancel=True)
                 elif name == "tools-validation":
                     cases = {
@@ -871,8 +1186,15 @@ def main():
                     server_tools(client, direct, model, name)
                 else:
                     scenario(client, direct, model, name == "stream")
+        except Exception as error:
+            # Keep successful HTTP exchanges from a failed assertion or timeout, explicitly marked.
+            # Transport-incomplete captures are still rejected by save_scenario.
+            failure = f"{type(error).__name__}: {error}"
+            raise
         finally:
             recorder._stop_proxy(server)
+            if failure:
+                save_scenario(output, name, capture, failure=failure)
         save_scenario(output, name, capture)
         print(f"Saved {name} in {output}", flush=True)
 

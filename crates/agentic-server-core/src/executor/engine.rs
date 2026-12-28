@@ -22,6 +22,7 @@ pub use non_generating::NonGeneratingTurn;
 pub use retained::PreparedRetainedResponse;
 use usage::accumulate_usage;
 
+use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -235,20 +236,6 @@ fn finalize_loop(
     ctx.inject_ids(payload);
 }
 
-/// Shared inference, ingestion, and tool loop. The API mode owns persistence of the returned turn.
-pub(super) async fn execute_prepared(
-    ctx: RequestContext,
-    tool_search_state: Option<ToolSearchState>,
-    exec_ctx: &ExecutionContext,
-    auth: Option<Arc<UpstreamHeaders>>,
-    relay: StreamRelay,
-) -> ExecutorResult<(RequestContext, ResponsePayload, Option<ToolSearchMetadata>)> {
-    let mut agent = AgentPipeline::new(ctx, tool_search_state, relay, auth);
-    let (payload, metadata) = Box::pin(run_until_gateway_tools_complete(&mut agent, exec_ctx)).await?;
-    let (ctx, _) = agent.into_parts();
-    Ok((ctx, payload, metadata))
-}
-
 /// What a turn run to its terminal payload is stored as.
 pub(super) enum TurnTarget<'a> {
     Response,
@@ -266,8 +253,11 @@ async fn run_blocking(
     relay: StreamRelay,
     target: TurnTarget<'_>,
 ) -> ExecutorResult<ResponsePayload> {
-    let (ctx, mut payload, tool_search_metadata) =
-        execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay).await?;
+    let mut pipeline = AgentPipeline::new(ctx, tool_search_state, relay, auth);
+    let (mut payload, tool_search_metadata) =
+        Box::pin(run_until_gateway_tools_complete(&mut pipeline, exec_ctx)).await?;
+    let failures = mem::take(&mut pipeline.tool_failures);
+    let (ctx, _) = pipeline.into_parts();
 
     // Persist both halves of a hosted call. The session scheduler only needs calls still awaiting the client.
     let answered =
@@ -278,7 +268,7 @@ async fn run_blocking(
             TurnOutput::Background(&payload, run)
         }
         TurnTarget::Response => TurnOutput::Response(&payload),
-        TurnTarget::AgentSession(identity) => TurnOutput::AgentSession(&payload, identity),
+        TurnTarget::AgentSession(identity) => TurnOutput::AgentSession(&payload, identity, &failures),
     };
     Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
     if let Some(answered) = answered {

@@ -198,40 +198,38 @@ functions require a reply from your application.
 
 | Function | Arguments | Result |
 | --- | --- | --- |
-| `history.search` | Nonblank `query`, optional `session_id` and `limit` | `hits` with a text snippet and a public `ref` for each match |
-| `history.list` | Optional `session_id` and `limit` | Message references and snippets without a text filter |
-| `history.read` | `session_id` and `item_id` from one `ref` | The original session `item` and its `ref` |
+| `history.search` | `query`, optional `session_id` and `limit` | `hits`, `partial`, `next_cursor`; each hit has `ref`, `snippet`, `created_at` |
+| `history.list` | `session_id`, optional `limit` and `cursor` | `items` with references, roles and snippets, plus `next_cursor` |
+| `history.read` | `ref: {session_id, turn_id, item_id}`, optional `offset` and `limit_chars` | `ref`, `text`, `created_at`, `next_offset` |
 
-Compare the reference with the source session's `/items` response. Search and
-listing can include the current session. Function arguments cannot select a tenant
-or grant access to another store. A missing store or one owned by another tenant
-returns HTTP 404 on the management routes and when attaching it to a session.
+Pass references and cursors back exactly as returned; OpenAI history references need not equal
+IDs listed by the source session's `/items` endpoint. Each read rechecks project ownership and
+store access. Missing, deleted, or inaccessible sources produce a failed tool call and output
+with `error: "History session is unavailable"`. Store management returns HTTP 404 for a missing
+store; attaching one to a session returns HTTP 400. Only one history tool declaration is accepted.
 
 ### Storage, deletion and parity limits
 
-Migration 0016 adds `agent_history_stores` and `agent_history_store_sessions`.
-Membership changes commit with the session settings. Every lookup checks the
-requesting session's membership and the source session's owner and deletion state.
-Deleting a session removes its messages from subsequent reads. A store deletion
-revokes access through that store. Messages already delivered to another session
-remain part of that session's own transcript.
+The two Agents-specific tables are `agent_sessions` and `agent_session_turns`. Store metadata
+and membership extend agent records; history content remains in the existing `items` table.
+Standalone stores do not need a session. Removing a history tool retains membership, switching
+stores retains both memberships, and an update that omits the active store ID reuses it.
+Only turns admitted with history enabled are available through the history tool. Deleting a
+store leaves its sessions, turns, and items intact. Deleting a session makes its source history
+unavailable; text already delivered to another session remains in that session's own items.
 
-The gateway scans published user and assistant message text in the canonical
-`items` table. Matching is case-insensitive substring search, so latency can grow
-with the number of messages. There is no separate transcript or derived index.
-Any future index must resolve hits back to the original public IDs and recheck
-membership before returning data.
+Search currently scans published user and assistant text using case-insensitive substring
+matching. This preserves storage ownership but does not reproduce OpenAI's search ranking.
+There is no second transcript table or search index. Pagination uses opaque cursors and reads
+support character offsets. History calls use the shared tool loop and require no client reply.
 
-The [OpenAI history guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history)
-describes the store lifecycle and public references. The gateway currently resolves
-inline `agent.tools` on creation. An update that omits `agent.tools` preserves
-memberships. Sending a new tool list replaces them, and an empty list detaches
-the session from every store. If an attachment fails, the previous settings and
-memberships remain in effect. The schema allows multiple memberships.
-Exact attachment rules, validation errors, tool arguments and outputs,
-indexing delay, ranking, and deleted-member page
-behavior still need paired recordings. Saved-agent defaults and multi-agent Sessions
-depend on support in the underlying Sessions API.
+Migration 0016 also replaces the former request queue table: accepted messages and tool results
+are stored once as pending item rows; turns retain cancellation state and retry keys. The old
+request table is dropped without converting queued requests. Older gateway versions cannot use
+the updated schema. Paired recordings cover attachment, validation, tool results, continuation,
+store switching and deletion during pending client calls. Search ranking and indexing latency
+are not equivalent to OpenAI. Saved-agent defaults and multi-agent Sessions depend on support
+in the underlying Sessions API.
 
 ## Memory store extension plan
 
@@ -242,7 +240,9 @@ instructions belong to the tool configuration. The
 [memory store reference](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve)
 does not currently document a memory store deletion route.
 
-Memory notes are separate from conversation and session items. Note listing
+Memory notes have their own typed content and revisions. The planned storage extension uses
+store records in `agent_sessions` and the shared `items` model through `AgentStore`, without
+duplicating session transcripts. Note listing
 returns metadata, while retrieval includes content. Updates and deletion require
 `expected_revision`; use a transactional compare-and-set so stale edits cannot overwrite
 newer notes. Note pagination uses `after`/`last_id`, unlike store pagination. Path collision,
@@ -254,9 +254,11 @@ retrying such an edit.
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
 records the same scenarios against OpenAI and the gateway. Run the `history-stores`
-group separately in an isolated test project for each provider. The new recorder
-scenarios are probes. They do not establish provider parity until the resulting
-captures are compared. The existing groups cover lifecycle, streaming, tools,
+group separately in an isolated test project for each provider. The live test
+`test_agent_history_live.py` executes fresh requests through a running gateway and compares
+them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
+does not support multi-agent Sessions, and the OpenAI reference did not finish within the
+recording deadline. The existing groups cover lifecycle, streaming, tools,
 validation and pending client actions.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios

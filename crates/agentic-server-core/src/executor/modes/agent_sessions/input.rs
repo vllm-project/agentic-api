@@ -1,7 +1,7 @@
 //! Durable session input admission and conversion to shared conversation input.
 
 use crate::types::event::MessageStatus;
-use crate::types::io::{InOutItem, OutputItem};
+use crate::types::io::{InOutItem, InputItem, OutputItem};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use http::HeaderMap;
 
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::executor::ExecutionContext;
-use crate::storage::types::agent_session::{Admission, PendingSessionRequest};
+use crate::storage::types::agent_session::Admission;
 use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::{
@@ -188,10 +188,8 @@ impl AgentSessionHandler {
     async fn validate_events(&self, session: &SessionResource, input: &CreateSessionEvents) -> SessionResult<()> {
         let mut received = HashSet::new();
         for pending in self.store.pending(&session.id).await? {
-            for event in pending.input.events {
-                if let SessionInputEvent::ToolResult { call_id, .. } = event {
-                    received.insert(call_id);
-                }
+            if let InOutItem::Input(InputItem::FunctionCallOutput(result)) = pending.item.data {
+                received.insert(result.call_id);
             }
         }
         for (event_index, event) in input.events.iter().enumerate() {
@@ -242,78 +240,37 @@ impl AgentSessionHandler {
         turn: &SessionTurn,
         channel: &SessionChannel,
     ) -> SessionResult<AppliedInput> {
-        let mut cancel = false;
-        // Each item is paired with the completed call it answers.
-        let mut items = Vec::new();
+        let cancel = self.store.cancel_requested(&session.id, &turn.id).await?;
+        let mut applied = Vec::new();
         let mut answered = Vec::new();
-        let mut queued = Vec::new();
-        for request in self.store.pending(&session.id).await? {
-            cancel |= request.cancel_turn_id.as_deref() == Some(turn.id.as_str());
-            let mut messages = Vec::new();
-            for (event_index, event) in request.input.events.into_iter().enumerate() {
-                match event {
-                    SessionInputEvent::Cancel => {}
-                    SessionInputEvent::Message { input } => messages.push((event_index, input)),
-                    SessionInputEvent::ToolResult {
-                        call_id,
-                        turn_id,
-                        output,
-                        success,
-                        error,
-                    } => {
-                        let (source, done) = self.complete_call(session, turn, &call_id, success).await?;
-                        if !success {
-                            self.store.mark_failed(&source, None).await?;
-                        }
-                        session.required_actions.retain(|action| !matches!(action, RequiredAction::FunctionCall { call_id: expected, .. } if expected == &call_id));
-                        items.push(SessionItem::from_tool_result(call_id, turn_id, output, success, error)?);
-                        answered.push(Some(done));
+        let mut messages = Vec::new();
+        for pending in self.store.pending(&session.id).await? {
+            match &pending.item.data {
+                InOutItem::Input(InputItem::Message(_)) => messages.push(pending),
+                InOutItem::Input(InputItem::FunctionCallOutput(result)) => {
+                    let success = !pending.item.failed;
+                    let (source, done) = self.complete_call(session, turn, &result.call_id, success).await?;
+                    if !success {
+                        self.store.mark_failed(&source, None).await?;
                     }
+                    session.required_actions.retain(|action| !matches!(action, RequiredAction::FunctionCall { call_id, .. } if call_id == &result.call_id));
+                    applied.push(pending);
+                    answered.push(Some(done));
                 }
+                _ => return Err(SessionRequestError::invalid("Unsupported queued session input.", None).into()),
             }
-            queued.push((request.id, messages));
         }
         let release = session.required_actions.is_empty();
-        if release {
-            // Held messages arrived before every request still queued.
-            let held = self.store.held(&session.id).await?.into_iter().map(|request| {
-                let messages = request
-                    .input
-                    .events
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(index, event)| match event {
-                        SessionInputEvent::Message { input } => Some((index, input)),
-                        SessionInputEvent::ToolResult { .. } | SessionInputEvent::Cancel => None,
-                    });
-                (request.id, messages.collect())
-            });
-            queued.splice(0..0, held);
-        }
-        let mut acknowledged = Vec::new();
-        for (id, messages) in queued {
-            let mut events = Vec::new();
-            for (event_index, input) in messages {
-                if !release {
-                    events.push(SessionInputEvent::Message { input });
-                    continue;
-                }
-                for (index, message) in input.into_iter().enumerate() {
-                    items.push(SessionItem::from_message(
-                        message.into_input(event_index, index)?,
-                        &turn.id,
-                    )?);
-                    answered.push(None);
-                }
-            }
-            acknowledged.push(PendingSessionRequest {
-                id,
-                held: !events.is_empty(),
-                input: CreateSessionEvents { events },
-                cancel_turn_id: None,
-            });
-        }
-        if acknowledged.is_empty() {
+        let held = if release {
+            let mut earlier = self.store.held(&session.id).await?;
+            earlier.append(&mut messages);
+            answered.extend((0..earlier.len()).map(|_| None));
+            applied.extend(earlier);
+            Vec::new()
+        } else {
+            messages.into_iter().map(|pending| pending.id).collect()
+        };
+        if applied.is_empty() && held.is_empty() {
             return Ok(AppliedInput {
                 cancel,
                 received: false,
@@ -323,7 +280,7 @@ impl AgentSessionHandler {
         let required_actions = results.then_some(session.required_actions.as_slice());
         let created = self
             .store
-            .apply_requests(tenant, turn, &items, &acknowledged, required_actions)
+            .apply_requests(tenant, turn, &applied, &held, required_actions)
             .await?;
         let received = !created.is_empty();
         for (done, item) in answered.into_iter().zip(created) {

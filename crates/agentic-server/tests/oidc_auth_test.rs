@@ -1173,20 +1173,26 @@ async fn history_stores_are_scoped_to_the_authenticated_principal() {
         .await
         .unwrap();
     assert_eq!(list["data"], json!([]));
-    for request in [
-        client.get(&path),
-        client.get(format!("{path}/sessions")),
-        client.post(&path).json(&json!({"name": "changed"})),
-        client.delete(&path),
-        client
-            .post(format!("http://{}/v1/agents/sessions", gateway.address))
-            .json(&json!({
-                "agent":{"model":"test-model","tools":[{"type":"history","store_id":created["id"]}]},
-                "input":"Read history."
-            })),
+    for (request, status) in [
+        (client.get(&path), StatusCode::NOT_FOUND),
+        (client.get(format!("{path}/sessions")), StatusCode::NOT_FOUND),
+        (
+            client.post(&path).json(&json!({"name": "changed"})),
+            StatusCode::NOT_FOUND,
+        ),
+        (client.delete(&path), StatusCode::NOT_FOUND),
+        (
+            client
+                .post(format!("http://{}/v1/agents/sessions", gateway.address))
+                .json(&json!({
+                    "agent":{"model":"test-model","tools":[{"type":"history","store_id":created["id"]}]},
+                    "input":"Read history."
+                })),
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         let response = request.bearer_auth(&other).send().await.unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{}", response.url());
+        assert_eq!(response.status(), status, "{}", response.url());
     }
     let after: Value = client
         .get(&path)

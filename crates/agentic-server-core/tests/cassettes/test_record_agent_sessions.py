@@ -2,14 +2,24 @@
 
 import copy
 import json
+from pathlib import Path
 
 import httpx
 
 import pytest
 import yaml
 
-from record_agent_sessions import PATH, STORES, history_pages, history_retrieval, history_stores, save_scenario
+from record_agent_sessions import PATH, STORES, history_pages, history_retrieval, history_stores, history_validation, save_scenario, tools
 from record_cassette import _append_turn
+
+
+def test_recorded_history_parity_and_separate_multi_agent_probe():
+    from validate_agent_history import verify_pair
+
+    directory = Path(__file__).parent / "agent_sessions"
+    verify_pair(directory)
+    with pytest.raises(ValueError, match="history-multi-agent"):
+        verify_pair(directory, include_probes=True)
 
 
 def capture(marker):
@@ -71,6 +81,38 @@ def test_group_mismatch_is_rejected_before_replacement(tmp_path):
     with pytest.raises(ValueError, match="Unexpected or unnamed scenario"):
         save_scenario(output, "history", capture("wrong group"))
     assert output.read_bytes() == before
+
+
+def test_failed_scenario_preserves_traffic_and_is_cleared_only_by_rerecording(tmp_path):
+    output = tmp_path / "sessions-history-stores-openai.yaml"
+    save_scenario(output, "history-stores", capture("management"))
+    save_scenario(output, "history-multi-agent", capture("accepted"), failure="TimeoutError: unfinished turn")
+    turns = yaml.safe_load(output.read_text())["turns"]
+    assert "scenario_failure" not in turns[0]
+    assert turns[1]["scenario_failure"] == "TimeoutError: unfinished turn"
+    assert turns[1]["response"] == capture("accepted")["turns"][0]["response"]
+    save_scenario(output, "history-multi-agent", capture("completed"))
+    assert all("scenario_failure" not in turn for turn in yaml.safe_load(output.read_text())["turns"])
+
+
+def test_validation_cleans_up_unexpectedly_accepted_root_bodies():
+    created = set()
+    deleted = set()
+
+    def respond(request):
+        if request.method == "DELETE":
+            deleted.add(request.url.path.rsplit("/", 1)[-1])
+        if request.method == "POST" and request.url.path == STORES:
+            store = "owned-" + str(len(created))
+            created.add(store)
+            return httpx.Response(200, json={"id": store})
+        return httpx.Response(200, json={})
+
+    with httpx.Client(base_url="https://example.org", transport=httpx.MockTransport(respond)) as client:
+        history_validation(client, client, "model")
+    assert len(created) == 29
+    assert created <= deleted
+    assert deleted - created == {"histstore_missing"}
 
 
 def test_history_pages_follow_empty_candidate_page():
@@ -171,3 +213,73 @@ def test_history_call_output_must_belong_to_the_same_turn():
         list(tool_results([call, result], "history.search"))
     result["turn_id"] = "t1"
     assert list(tool_results([call, result], "history.search")) == [(call, {"hits": []})]
+
+
+def test_history_comparison_checks_full_errors_and_keeps_repeated_steps():
+    from validate_agent_history import compare_outcomes
+
+    turn = {"scenario": "history-validation", "request": {"headers": {"x-run-id": "invalid"}},
+            "response": {"status_code": 400, "body": {"error": {
+                "code": "invalid_type", "type": "invalid_request_error", "message": "Expected string", "param": "name",
+            }}}}
+    changed = copy.deepcopy(turn)
+    changed["response"]["body"]["error"]["param"] = None
+    errors = compare_outcomes([turn, turn], [turn, changed])
+    assert len(errors) == 1
+    assert "invalid#2: error envelope differs" in errors[0]
+    assert compare_outcomes([turn], [turn]) == []
+    assert "step missing from gateway" in compare_outcomes([turn], [])[0]
+
+
+def test_history_stream_comparison_detects_an_extra_hosted_result():
+    from validate_agent_history import stream_profile
+
+    call = {"type": "function_call", "name": "history.search", "call_id": "call_history", "status": "in_progress"}
+    events = [
+        {"type": "agent.session.turn.item.added", "output_index": 0, "item": call},
+        {"type": "agent.session.turn.item.done", "output_index": 0, "item": {**call, "status": "completed"}},
+        {"type": "agent.session.turn.completed"},
+    ]
+
+    def captured(values):
+        return [{"scenario": "history-stream", "response": {"sse": ["data: " + json.dumps(e) for e in values]}}]
+
+    reference = stream_profile(captured(events))
+    events.insert(-1, {"type": "agent.session.turn.item.added", "output_index": None, "item": {
+        "type": "function_call_output", "call_id": "call_history", "status": "completed",
+    }})
+    assert stream_profile(captured(events)) != reference
+    with pytest.raises(ValueError, match="stream did not complete"):
+        stream_profile(captured(events[:-1]))
+
+
+def test_cancel_followup_waits_for_a_new_turn_even_when_session_is_still_idle(monkeypatch):
+    stage = "waiting"
+    polls = 0
+    monkeypatch.setattr("record_agent_sessions.time.sleep", lambda _: None)
+
+    def respond(request):
+        nonlocal stage, polls
+        step = request.headers.get("x-run-id")
+        if step == "create":
+            return httpx.Response(201, json={"id": "session"})
+        if request.url.path.endswith("/events"):
+            event = json.loads(request.content)["events"][0]
+            stage = "cancelled" if event["type"].endswith("cancel") else "followup"
+            return httpx.Response(202, json={})
+        if request.url.path.endswith("/turns"):
+            if stage == "followup" and step is None:
+                polls += 1
+            if step == "completed-turns":
+                assert polls >= 2, "recorder inspected the cancelled turn before the followup existed"
+            current = "followup" if polls >= 2 else "original"
+            return httpx.Response(200, json={"data": [{"id": current, "completed_at": 1,
+                                                       "status": "completed" if polls >= 2 else "cancelled"}]})
+        if request.url.path == PATH + "/session":
+            return httpx.Response(200, json={"status": "requires_action" if stage == "waiting" else "idle",
+                                           "required_actions": [{"call_id": "call_one", "turn_id": "original", "name": "get_weather"}]})
+        return httpx.Response(200, json={"data": []})
+
+    with httpx.Client(base_url="https://example.org", transport=httpx.MockTransport(respond)) as client:
+        tools(client, client, "model", cancel=True)
+    assert polls == 2

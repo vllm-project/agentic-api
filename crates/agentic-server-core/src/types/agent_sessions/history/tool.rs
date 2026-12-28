@@ -1,5 +1,6 @@
 //! Only an admitted Sessions request can bind these functions to a project.
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
@@ -63,14 +64,14 @@ impl HistoryOperation {
                 vec!["query"],
             ),
             Self::List => (
-                "List recent message references and snippets, optionally in one session.",
-                json!({"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}),
-                vec![],
+                "List message references and snippets in a session. Continue using next_cursor.",
+                json!({"session_id":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"string"}}),
+                vec!["session_id"],
             ),
             Self::Read => (
                 "Read the original message using the exact reference from history.search or history.list.",
-                json!({"session_id":{"type":"string"},"item_id":{"type":"string"}}),
-                vec!["session_id", "item_id"],
+                json!({"ref":{"type":"object","properties":{"session_id":{"type":"string"},"turn_id":{"type":"string"},"item_id":{"type":"string"}},"required":["session_id","turn_id","item_id"],"additionalProperties":false},"offset":{"type":"integer","minimum":0},"limit_chars":{"type":"integer","minimum":1}}),
+                vec!["ref"],
             ),
         };
         Ok(FunctionToolParam {
@@ -88,72 +89,158 @@ impl HistoryOperation {
 
     pub(crate) fn parse(self, arguments: &str) -> Result<HistoryQuery, &'static str> {
         const INVALID: &str = "Invalid history arguments.";
-        let mut args: Arguments = deserialize_from_str(arguments).map_err(|_| INVALID)?;
-        let limit = args.limit.unwrap_or_default();
-        if limit.get() == 0 || args.session_id.as_deref().is_some_and(str::is_empty) {
+        let query = match self {
+            Self::Search => deserialize_from_str(arguments).map(HistoryQuery::Search),
+            Self::List => deserialize_from_str(arguments).map(HistoryQuery::List),
+            Self::Read => deserialize_from_str(arguments).map(HistoryQuery::Read),
+        }
+        .map_err(|_| INVALID)?;
+        if query.page().0 == 0 {
             return Err(INVALID);
         }
-        let search = match self {
-            Self::Read
-                if args.session_id.is_some()
-                    && args.item_id.as_deref().is_some_and(|id| !id.is_empty())
-                    && args.query.is_none()
-                    && args.limit.is_none() =>
-            {
-                None
-            }
-            Self::List if args.query.is_none() && args.item_id.is_none() => None,
-            Self::Search if args.item_id.is_none() => {
-                let query = args.query.take().ok_or(INVALID)?;
-                if query.trim().is_empty() {
-                    return Err(INVALID);
-                }
-                Some(query.trim().to_lowercase())
-            }
-            _ => return Err(INVALID),
-        };
-        Ok(HistoryQuery {
-            session_id: args.session_id,
-            item_id: args.item_id,
-            search,
-            limit,
-        })
+        Ok(query)
     }
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Arguments {
-    session_id: Option<String>,
-    item_id: Option<String>,
-    query: Option<String>,
-    limit: Option<ItemLimit>,
-}
-
-pub(crate) struct HistoryQuery {
+pub(crate) struct HistorySearch {
+    pub query: String,
     pub session_id: Option<String>,
-    pub item_id: Option<String>,
-    pub search: Option<String>,
+    #[serde(default)]
     pub limit: ItemLimit,
+    pub cursor: Option<String>,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct HistoryRef {
+#[derive(Deserialize)]
+pub(crate) struct HistoryList {
     pub session_id: String,
-    pub item_id: String,
+    #[serde(default)]
+    pub limit: ItemLimit,
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryRead {
+    pub r#ref: HistoryRef,
+    #[serde(default)]
+    pub offset: usize,
+    pub limit_chars: Option<usize>,
+}
+
+impl HistoryRead {
+    pub(crate) fn answer(&self, reference: HistoryRef, text: &str, created_at: String) -> HistoryAnswer {
+        let total = text.chars().count();
+        let count = self.limit_chars.unwrap_or(total);
+        let end = self.offset.saturating_add(count);
+        HistoryAnswer::Message {
+            r#ref: reference,
+            text: text.chars().skip(self.offset).take(count).collect(),
+            created_at,
+            next_offset: (end < total).then_some(end),
+        }
+    }
+}
+
+pub(crate) enum HistoryQuery {
+    Search(HistorySearch),
+    List(HistoryList),
+    Read(HistoryRead),
+}
+
+impl HistoryQuery {
+    pub(crate) fn empty(&self) -> Option<HistoryAnswer> {
+        match self {
+            Self::Search(_) => Some(HistoryAnswer::Hits {
+                hits: Vec::new(),
+                partial: false,
+                next_cursor: None,
+            }),
+            Self::List(_) => Some(HistoryAnswer::Items {
+                items: Vec::new(),
+                next_cursor: None,
+            }),
+            Self::Read(_) => None,
+        }
+    }
+
+    pub(crate) fn session(&self) -> Option<&str> {
+        match self {
+            Self::Search(query) => query.session_id.as_deref(),
+            Self::List(query) => Some(&query.session_id),
+            Self::Read(query) => Some(&query.r#ref.session),
+        }
+    }
+
+    pub(crate) fn page(&self) -> (usize, Option<&str>) {
+        match self {
+            Self::Search(query) => (query.limit.get(), query.cursor.as_deref()),
+            Self::List(query) => (query.limit.get(), query.cursor.as_deref()),
+            Self::Read(_) => (1, None),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HistoryRef {
+    #[serde(rename = "session_id")]
+    pub session: String,
+    #[serde(rename = "turn_id")]
+    pub turn: String,
+    #[serde(rename = "item_id")]
+    pub item: String,
+}
+
+/// A cursor identifies the last returned canonical row. It carries no authority; each page rechecks access.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct HistoryCursor {
+    pub session_id: String,
+    pub seq: i64,
+}
+
+impl HistoryCursor {
+    pub(crate) fn decode(value: &str) -> Option<Self> {
+        let bytes = URL_SAFE_NO_PAD.decode(value).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub(crate) fn encode(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_vec(self).map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+    }
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct HistoryHit {
     pub r#ref: HistoryRef,
     pub snippet: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct HistoryEntry {
+    #[serde(flatten)]
+    pub hit: HistoryHit,
+    pub r#type: &'static str,
+    pub role: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum HistoryAnswer {
-    Hits { hits: Vec<HistoryHit> },
-    Message { r#ref: HistoryRef, item: Box<SessionItem> },
+    Hits {
+        hits: Vec<HistoryHit>,
+        partial: bool,
+        next_cursor: Option<String>,
+    },
+    Items {
+        items: Vec<HistoryEntry>,
+        next_cursor: Option<String>,
+    },
+    Message {
+        r#ref: HistoryRef,
+        text: String,
+        created_at: String,
+        next_offset: Option<usize>,
+    },
 }
 
 impl SessionItem {

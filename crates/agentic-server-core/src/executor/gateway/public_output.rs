@@ -12,9 +12,15 @@ pub(in crate::executor) trait GatewayPublicOutputSource {
     fn function_output(&self) -> Option<&FunctionToolResultMessage> {
         None
     }
+    fn function_error(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl GatewayPublicOutputSource for GatewayCallResult {
+    fn function_error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
     fn public_output(&self) -> Option<&OutputItem> {
         self.public_output.as_ref()
     }

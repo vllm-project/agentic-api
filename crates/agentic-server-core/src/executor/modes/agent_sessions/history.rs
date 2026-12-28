@@ -66,7 +66,7 @@ impl GatewayExecutor for HistoryHandler {
                 .query_history(&self.access, &query)
                 .await
                 .map_err(|_| ToolError::Execution("History is unavailable.".into()))?
-                .ok_or_else(|| ToolError::Execution("History message not found.".into()))?;
+                .ok_or_else(|| ToolError::Execution("History session is unavailable".into()))?;
             let text = serialize_to_string(&answer)
                 .map_err(|_| ToolError::Execution("History message could not be encoded.".into()))?;
             Ok(ToolOutput::success(call_id, text))

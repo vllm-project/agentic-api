@@ -155,7 +155,11 @@ impl AgentTool {
     }
 
     pub(crate) fn validate_all(tools: &[Self]) -> Result<(), SessionRequestError> {
-        let history = tools.iter().any(|tool| matches!(tool, Self::History(_)));
+        let history_count = tools.iter().filter(|tool| matches!(tool, Self::History(_))).count();
+        if history_count > 1 {
+            return Err(SessionRequestError::invalid("duplicate history tool", None));
+        }
+        let history = history_count == 1;
         for (index, tool) in tools.iter().enumerate() {
             tool.validate(index)?;
             if history
