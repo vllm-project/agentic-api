@@ -31,7 +31,7 @@ GROUPS = {
     "validation": ("validation",),
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
-    "multi-agent": ("multi-agent-validation", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs"),
+    "multi-agent": ("multi-agent-validation", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -302,6 +302,51 @@ def child_history_edges(client, direct, model, path, child, items):
             send(client, "multi-foreign-turn", "GET", other_path + "/subagents/" + child + "/turns/" + items[0]["turn_id"] + "/items")
     finally:
         send(client, "multi-foreign-delete", "DELETE", other_path).raise_for_status()
+
+
+def multi_agent_history_store(client, direct, model):
+    """Record whether history-store search returns a child's transcript."""
+    marker = "14187"
+    with ExitStack() as cleanup:
+        store = send(client, "multi-store-create", "POST", STORES, json={})
+        store.raise_for_status()
+        store_id = store.json()["id"]
+        cleanup.callback(lambda: send(client, "multi-store-delete", "DELETE", f"{STORES}/{store_id}").raise_for_status())
+        body = creation(model, stream=True)
+        body["agent"].update(tools=[{"type": "history", "store_id": store_id}], multi_agent={"enabled": True, "max_concurrent_subagents": 1})
+        body["agent"]["instructions"] = "Follow the requested delegation exactly."
+        # A search hit carries its turn, so a hit on the child's answer stays distinct from a root that repeats it.
+        body["input"] = ("Create exactly one subagent and ask it to compute 4729 * 3 and reply with only the number. "
+                         "Wait for its answer, then reply only DONE. Never write the number yourself.")
+        events = []
+        with client.stream("POST", PATH, json=body, headers=request_headers(client, "multi-store-source")) as response:
+            response.raise_for_status()
+            events.extend(json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: {"))
+        source_id = next(event["session"]["id"] for event in events if event["type"] == "agent.session.created")
+        path = f"{PATH}/{source_id}"
+        cleanup.callback(lambda: send(client, "multi-store-source-delete", "DELETE", path).raise_for_status())
+        wait_idle(direct, source_id)
+        children = [event["subagent"]["id"] for event in events if event["type"] == "agent.session.subagent.created"]
+        if not children:
+            raise RuntimeError("Model did not create a subagent")
+        child = send(client, "multi-store-child-items", "GET", f"{path}/subagents/{children[0]}/items", params={"order": "asc"})
+        child.raise_for_status()
+        if marker not in child.text:
+            raise RuntimeError("Subagent did not answer with the marker")
+        send(client, "multi-store-root-items", "GET", path + "/items", params={"order": "asc", "limit": 100}).raise_for_status()
+        reader = creation(model)
+        reader["agent"]["tools"] = [{"type": "history", "store_id": store_id}]
+        reader["input"] = (f"Call history.search exactly once with query {marker} and session_id {source_id}. "
+                           "Report the hits without calling any other tool.")
+        created = send(client, "multi-store-reader", "POST", json=reader)
+        created.raise_for_status()
+        reader_path = f"{PATH}/{created.json()['id']}"
+        cleanup.callback(lambda: send(client, "multi-store-reader-delete", "DELETE", reader_path).raise_for_status())
+        wait_idle(direct, created.json()["id"])
+        items = send(client, "multi-store-reader-items", "GET", reader_path + "/items", params={"order": "asc", "limit": 100})
+        items.raise_for_status()
+        if not any(item.get("name") == "history.search" for item in items.json()["data"]):
+            raise RuntimeError("Reader did not call history.search")
 
 
 def multi_agent_cancel(client, direct, model, wait=False, tool=False):
@@ -1459,6 +1504,8 @@ def main():
                     multi_agent_validation(client, direct, model)
                 elif name == "multi-agent-inputs":
                     multi_agent_inputs(client, direct, model)
+                elif name == "multi-agent-history-store":
+                    multi_agent_history_store(client, direct, model)
                 elif name in ["multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool"]:
                     multi_agent_cancel(client, direct, model, wait=name == "multi-agent-cancel-wait", tool=name == "multi-agent-cancel-tool")
                 elif name in GROUPS["multi-agent"]:

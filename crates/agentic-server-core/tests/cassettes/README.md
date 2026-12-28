@@ -1630,7 +1630,7 @@ Each group has a separate output path for each provider.
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
-| `multi-agent` | Configuration errors/defaults; JSON/SSE delegation; continuation; mixed web search, MCP and root functions; deferred function inheritance; failed function results; cancellation during creation, coordination waits and client-tool waits; concurrency limits; child pagination and ownership; nested children; interruption and reuse; invalid targets; rejected coordination-item input |
+| `multi-agent` | Configuration errors/defaults; JSON/SSE delegation; continuation; mixed web search, MCP and root functions; deferred function inheritance; failed function results; cancellation during creation, coordination waits and client-tool waits; concurrency limits; child pagination and ownership; nested children; interruption and reuse; invalid targets; rejected coordination-item input; whether history-store search returns a child transcript |
 | `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 
 Use an isolated project and database for the history scenarios. The recorder lists
