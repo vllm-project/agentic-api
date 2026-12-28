@@ -259,6 +259,8 @@ async fn http_rejects_malformed_capability_fields_even_without_a_model_override(
                 json!({"top_logprobs":[]}),
                 json!({"top_logprobs":{}}),
                 json!({"top_logprobs":9_223_372_036_854_775_808_u64}),
+                json!({"presence_penalty":"0.5"}),
+                json!({"frequency_penalty":"0.5"}),
             ] {
                 let mut request = json!({"model":VLLM,"input":"hi","store":store,"stream":stream});
                 request
