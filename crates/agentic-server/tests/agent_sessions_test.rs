@@ -278,19 +278,20 @@ async fn assert_session_storage(directory: &Path, session: &str, item_count: i64
         .await
         .unwrap();
     assert_eq!(sequences, (0..item_count).collect::<Vec<_>>());
-    let metadata: Vec<String> = sqlx::query_scalar(
+    let metadata: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at, id",
     )
     .bind(session)
     .fetch_all(pool.as_ref())
     .await
     .unwrap();
-    assert_eq!(metadata.len(), 2);
-    for turn in metadata {
-        let turn: Value = serde_json::from_str(&turn).unwrap();
-        assert_eq!(turn["model"], "test-model");
-        assert!(turn["previous_response_id"].is_null());
-    }
+    // Continuation reads only the latest checkpoint, so earlier turns do not retain one.
+    let [None, Some(turn)] = metadata.as_slice() else {
+        panic!("only the latest turn keeps its checkpoint: {metadata:?}");
+    };
+    let turn: Value = serde_json::from_str(turn).unwrap();
+    assert_eq!(turn["model"], "test-model");
+    assert!(turn["previous_response_id"].is_null());
     for table in ["responses", "conversations"] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(pool.as_ref())

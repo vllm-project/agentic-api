@@ -228,6 +228,11 @@ pub(crate) async fn checkpoint_in_tx(tx: &mut DbTransaction<'_>, turn: &str, met
         .bind(turn)
         .execute(&mut **tx)
         .await?;
+    // Continuation reads only the latest checkpoint; a multi-agent tree retains every agent's history.
+    sqlx::query("UPDATE agent_session_turns SET execution_metadata = NULL WHERE session_id = (SELECT session_id FROM agent_session_turns WHERE id = $1) AND id <> $1 AND execution_metadata IS NOT NULL")
+        .bind(turn)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

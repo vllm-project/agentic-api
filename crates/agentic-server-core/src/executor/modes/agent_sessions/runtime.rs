@@ -309,7 +309,7 @@ impl AgentSessionHandler {
     ) -> SessionResult<()> {
         let (status, session_status) = status;
         if status != TurnStatus::Completed {
-            self.fail_unanswered_calls(turn).await?;
+            self.fail_unanswered_calls(turn, channel).await?;
         }
         turn.status = status;
         turn.completed_at = Some(utcnow_str());
@@ -354,7 +354,7 @@ impl AgentSessionHandler {
         Ok(())
     }
 
-    async fn fail_unanswered_calls(&self, turn: &SessionTurn) -> SessionResult<()> {
+    async fn fail_unanswered_calls(&self, turn: &SessionTurn, channel: &SessionChannel) -> SessionResult<()> {
         let records: Vec<_> = self
             .store
             .items(&turn.session_id, true)
@@ -365,8 +365,17 @@ impl AgentSessionHandler {
         let answered = SessionItem::answered_calls(records.iter().map(|record| &record.item));
         for record in records {
             if !record.item.failed && record.item.is_unanswered_call(&answered) {
-                // OpenAI records the failed call without inventing a client tool result.
+                // OpenAI records the failed call without inventing a client tool result,
+                // and finishes the streamed call before the terminal turn event.
                 self.store.mark_failed(&record.id, None).await?;
+                let mut item = record.item;
+                item.failed = true;
+                channel.emit(SessionEventData::ItemDone {
+                    session_id: turn.session_id.clone(),
+                    turn_id: turn.id.clone(),
+                    output_index: record.output_index,
+                    item,
+                })?;
             }
         }
         Ok(())
@@ -404,6 +413,7 @@ mod tests {
     use crate::executor::response_events::session::EVENT_CAPACITY;
     use crate::test_support::TestContext;
     use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
+    use crate::types::io::{InOutItem, OutputItem};
     use axum::{Router, routing::post};
     use serde_json::json;
     use std::fmt::Write;
@@ -438,6 +448,64 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_client_tool_wait_finishes_the_streamed_call() {
+        let (url, server) = weather_model(Arc::default()).await;
+        let exec = Arc::new(TestContext::new(url).build().await);
+        let handler = &exec.agent_sessions;
+        let request = serde_json::from_value(json!({
+            "agent":{"model":"test-model", "tools":[
+                {"type":"function", "name":"get_weather", "description":"Get the weather",
+                    "parameters":{"type":"object", "properties":{}}}
+            ]},
+            "environment":{"type":"none"}, "input":"Get the weather", "stream":true
+        }))
+        .unwrap();
+        let (session, subscription) = handler
+            .create("owner".into(), request, Arc::clone(&exec), HeaderMap::new())
+            .await
+            .unwrap();
+        let mut subscription = subscription.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(
+                subscription.next().await.unwrap().data,
+                SessionEventData::RequiresAction { .. }
+            ) {}
+        })
+        .await
+        .unwrap();
+        let cancel = CreateSessionEvents {
+            events: vec![SessionInputEvent::Cancel],
+        };
+        handler
+            .submit(
+                "owner".into(),
+                &session.id,
+                cancel,
+                Arc::clone(&exec),
+                HeaderMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        let finished = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match &subscription.next().await.unwrap().data {
+                    SessionEventData::ItemDone { item, .. } => break Some(item.clone()),
+                    SessionEventData::TurnCancelled { .. } => break None,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap()
+        .expect("OpenAI finishes the cancelled call before the terminal turn event");
+        assert!(finished.failed);
+        assert!(matches!(finished.data, InOutItem::Output(OutputItem::FunctionCall(_))));
+        handler.shutdown().await;
+        server.abort();
     }
 
     #[tokio::test]

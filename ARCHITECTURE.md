@@ -657,7 +657,8 @@ requests. Session deletion removes its turns and items.
 invented session or agent ID. Store records hold only metadata and enrolled session IDs. Attachment
 and session settings change in one transaction; removing or switching tools preserves membership.
 Each turn records whether history was enabled at admission. History search/list/read queries the
-existing published user and assistant items from those turns, with tenant and live-resource checks.
+existing published user and assistant items from those root turns, with tenant and live-resource checks.
+Child transcripts are read through the subagent routes.
 Deleting a store removes access through that store but leaves session items intact.
 The history API uses `AgentSessionHandler` in `executor/modes/agent_sessions/stores`.
 The model-facing `HistoryHandler`, function schemas, and `HistoryProvider` interface live in `tool/history`.
@@ -674,10 +675,10 @@ Multi-agent sessions enter the existing `MultiAgentRun` through canonical `Reque
 `modes/agent_sessions/multi_agent` assigns public subagent/turn IDs and persists child output
 through `AgentStore`; the shared registry remains the owner of scheduling, mailbox delivery,
 limits, and continuation. `ResponseMetadata.multi_agent_tree` retains the existing coordinator
-checkpoint. Migration `0017_agent_subagents.sql` adds nullable `subagent_id` and `checkpoint_seq`
-to `agent_session_turns`. The cursor selects only newly admitted input after that checkpoint;
-session admission already owns those item rows, so persistence appends only new execution output,
-including hosted function answers. Root and child turns use the same public-item conversion.
+checkpoint; only the latest root turn keeps it. Migration `0017_agent_subagents.sql` adds nullable
+`subagent_id` and `checkpoint_seq` to `agent_session_turns`. The cursor selects only newly admitted
+input after that checkpoint; session admission already owns those item rows, so persistence appends
+only new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
 Root history queries filter on the root `agent_id`; child queries use their public subagent ID
 in the same item column. Child completion and its public items commit atomically under the
 root execution lease. The relay presents the Sessions coordination variants and suppresses
@@ -687,10 +688,12 @@ fails that child without leaving a partial root-stream item. Responses still fai
 if an upstream disconnect leaves a publicly presented child item unfinished. Shared per-agent
 compaction checkpoints remain internal Session context and use the existing item codec and tree
 continuation state; they are not emitted or listed as public Session items.
-Cancellation reaches the tree owner, which joins child tasks and preserves completed items
-before the session mode settles the root turn. Cancellation or recovery during a client-tool
-wait also closes parked child turns and publishes their completed items. Rehydration reconciles
-the saved tree with its owning turn's terminal status before accepting new input.
+Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
+it joins child tasks and preserves completed items before the session mode settles the root turn.
+Interrupting a hidden child cancels its round at once; the presented root finishes its round first.
+Cancellation or recovery during a client-tool wait also closes parked child turns and publishes their
+completed items. Rehydration reconciles the saved tree with its owning turn's terminal status before
+accepting new input.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has

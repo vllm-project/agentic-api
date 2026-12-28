@@ -478,11 +478,10 @@ impl AgentSessionHandler {
             return Err(StorageError::not_found("Session", &identity.session_id).into());
         }
         self.store
-            .turns(&identity.session_id)
+            .turn(&identity.session_id, &identity.turn_id)
             .await?
-            .into_iter()
-            .find(|turn| {
-                turn.id == identity.turn_id && turn.agent_id == identity.agent_id && turn.completed_at.is_none()
+            .filter(|turn| {
+                turn.agent_id == identity.agent_id && turn.subagent_id.is_none() && turn.completed_at.is_none()
             })
             .ok_or_else(|| ExecutorError::Conflict("session turn is no longer active".into()))
     }

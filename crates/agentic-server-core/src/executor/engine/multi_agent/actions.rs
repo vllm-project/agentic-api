@@ -28,7 +28,10 @@ impl MultiAgentRun {
     ) -> ExecutorResult<()> {
         let command = AgentCommand::parse(action, &call.arguments);
         if self.session.is_some() {
-            if let Ok(command) = &command {
+            // Like an invalid target, a create rejected by the concurrency limit has no public item.
+            if let Ok(command) = &command
+                && !(matches!(command, AgentCommand::Spawn(_)) && self.check_admission().is_err())
+            {
                 let target = match command {
                     AgentCommand::Send(task) | AgentCommand::Followup(task) => {
                         self.target(&turn.agent, &task.target).ok()
@@ -281,8 +284,8 @@ impl MultiAgentRun {
         };
         if self.tasks.has_turn(&key) {
             // Sessions interrupts child work immediately; its child transcript has no live client stream.
-            // Responses finishes the owned boundary to preserve its emitted calls and tool side effects.
-            if self.session.is_some() {
+            // Responses and the presented Sessions root finish the owned boundary to preserve emitted items.
+            if self.session.is_some() && !target.is_root() {
                 self.tasks.interrupt(&key);
             }
             self.interrupted.insert(key);

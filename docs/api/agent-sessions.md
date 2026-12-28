@@ -48,6 +48,8 @@ turn is running steers that root turn; sending one while idle starts another tur
 Retries with the same idempotency key are acknowledged without applying the input
 again, including retries after the turn finishes. Send
 `{"events":[{"type":"agent.session.input.cancel"}]}` to cancel the active turn.
+Cancelling a client-tool wait finishes each unanswered `function_call` as `failed` with
+`agent.session.turn.item.done` before `agent.session.turn.cancelled`; no tool output is added.
 
 ## Routes and history
 
@@ -140,9 +142,10 @@ including across a gateway restart after a completed turn or a client-tool wait.
 `agent.session.subagent.created` announces a public child ID. Coordination uses
 `create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
 `interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
-as client input. The root item and turn lists contain the root transcript; use the child item
-routes for each child's transcript. A child turn can also be retrieved by its ID through
-`/turns/{turn_id}`, but its items require the matching subagent path.
+as client input. A create rejected by the concurrency limit returns its error to the model and,
+as in the OpenAI recording, adds no public item. The root item and turn lists contain the root
+transcript; use the child item routes for each child's transcript. A child turn can also be
+retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
 
 Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
 records with child ownership and a cursor for the items included in the coordinator checkpoint.

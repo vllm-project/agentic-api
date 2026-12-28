@@ -208,18 +208,15 @@ impl MultiAgentRun {
         // A retained (WebSocket) owner cancels through the pipeline token, and the
         // tasks are still cancelled and joined below. A dropped HTTP stream drops
         // this future instead, and `RunOwner`'s drop aborts the tasks unjoined.
+        // A session keeps the work it completed, so `drive` observes its cancellation between steps.
         let cancellation = pipeline.cancellation_token();
+        let session = self.session.is_some();
         let result = tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(3600), self.drive(pipeline, exec)) => {
                 result.unwrap_or_else(|_| Err(ExecutorError::StreamError("multi-agent response exceeded its one-hour runtime limit".into())))
             }
-            () = cancellation.cancelled() => {
-                if self.session.is_some() {
-                    self.payload.status = "cancelled".into();
-                    Ok(())
-                } else {
-                    Err(ExecutorError::StreamError("multi-agent response cancelled".into()))
-                }
+            () = cancellation.cancelled(), if !session => {
+                Err(ExecutorError::StreamError("multi-agent response cancelled".into()))
             },
         };
         // Explicitly join on both successful and failed execution; no late task
@@ -264,6 +261,7 @@ impl MultiAgentRun {
     }
 
     async fn drive(&mut self, pipeline: &mut AgentPipeline, exec: &ExecutionContext) -> ExecutorResult<()> {
+        let cancellation = pipeline.cancellation_token();
         emit_response_start_events(&self.payload, pipeline.relay_mut()).await?;
         let discovery = self
             .contexts
@@ -290,6 +288,10 @@ impl MultiAgentRun {
                 session
                     .synchronize(&self.registry, &mut self.completed_items, &pipeline.tool_failures)
                     .await?;
+                if cancellation.is_cancelled() {
+                    self.payload.status = "cancelled".into();
+                    return Ok(());
+                }
             }
             self.schedule(exec, pipeline)?;
             if self.tasks.is_empty() {
@@ -355,6 +357,7 @@ impl MultiAgentRun {
                     if let Some(completion) = completion { self.complete(completion, pipeline).await?; }
                 }
                 () = wait_until(deadline), if deadline.is_some() => {}
+                () = cancellation.cancelled(), if self.session.is_some() => {}
             }
         }
         Ok(())
