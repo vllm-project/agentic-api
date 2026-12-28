@@ -178,6 +178,16 @@ async fn openapi_json_returns_valid_spec() {
 }
 
 const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
+    ("get", "/v1/agents/history_stores"),
+    ("post", "/v1/agents/history_stores"),
+    ("get", "/v1/agents/history_stores/{store_id}"),
+    ("post", "/v1/agents/history_stores/{store_id}"),
+    ("delete", "/v1/agents/history_stores/{store_id}"),
+    ("get", "/v1/agents/history_stores/{store_id}/sessions"),
+    ("get", "/v1/agents/memory_stores"),
+    ("post", "/v1/agents/memory_stores"),
+    ("get", "/v1/agents/memory_stores/{store_id}"),
+    ("post", "/v1/agents/memory_stores/{store_id}"),
     ("get", "/v1/agents/sessions"),
     ("post", "/v1/agents/sessions"),
     ("get", "/v1/agents/sessions/{id}"),
@@ -189,10 +199,6 @@ const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}"),
     ("get", "/v1/agents/sessions/{id}/items"),
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}/items"),
-    ("get", "/v1/agents/memory_stores"),
-    ("post", "/v1/agents/memory_stores"),
-    ("get", "/v1/agents/memory_stores/{id}"),
-    ("post", "/v1/agents/memory_stores/{id}"),
     ("get", "/v1/files"),
     ("post", "/v1/files"),
     ("get", "/v1/files/{file_id}"),

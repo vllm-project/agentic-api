@@ -2,13 +2,13 @@
 
 pub mod config;
 pub mod events;
+pub mod history;
 mod initial;
 pub mod items;
 pub mod message;
 #[cfg(feature = "openapi")]
 mod openapi;
 pub mod requests;
-pub mod stores;
 pub mod tools;
 mod validation;
 

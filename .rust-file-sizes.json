@@ -22,6 +22,10 @@
     "crates/agentic-server-core/src/types/io/output.rs": {
       "limit": 1023,
       "reason": "The computer_call output item joins OutputItem and its exhaustive attribution accessors and schema; its event conversion lives in output/computer_call.rs."
+    },
+    "crates/agentic-server-core/src/tool/web_search/mod.rs": {
+      "limit": 502,
+      "reason": "The web_search handler builds every selectable provider in one match, so each provider adds its module declaration and one constructor arm; SearchApi is the eighth."
     }
   },
   "generated": {}

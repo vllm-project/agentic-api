@@ -15,6 +15,7 @@ pub mod executors;
 pub mod file_search;
 pub mod function;
 pub mod handler;
+pub(crate) mod history;
 pub mod mcp;
 pub mod messages;
 pub mod normalize;

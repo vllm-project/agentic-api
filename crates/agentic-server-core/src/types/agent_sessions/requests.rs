@@ -1,7 +1,5 @@
 //! Typed managed-session requests and their provider-established validation rules.
 
-use std::fmt::Display;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
@@ -165,14 +163,8 @@ impl SessionRequestError {
 
     #[must_use]
     pub fn null_object(param: &str) -> Self {
-        Self::invalid_type(param, "an object", "null")
-    }
-
-    /// `param` holds `got` where the API takes `expected`.
-    #[must_use]
-    pub(crate) fn invalid_type(param: &str, expected: &str, got: impl Display) -> Self {
         let mut error = Self::invalid(
-            format!("Invalid type for '{param}': expected {expected}, but got {got} instead."),
+            format!("Invalid type for '{param}': expected an object, but got null instead."),
             Some(param),
         );
         error.code = Some("invalid_type".into());
@@ -270,9 +262,7 @@ impl AgentsRequestPayload {
         if let Some(compaction) = &agent.compaction {
             SessionRequestError::reject_unknown(&compaction.extra, "agent.compaction.")?;
         }
-        for (index, tool) in agent.tools.iter().flatten().enumerate() {
-            tool.validate(index)?;
-        }
+        AgentTool::validate_all(agent.tools.as_deref().unwrap_or_default())?;
         if self.input.is_none() {
             return Err(SessionRequestError::invalid(
                 "conversation-only sessions currently require initial input",
@@ -377,9 +367,7 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
             })?,
             input,
             instructions: agent.instructions,
-            tools: agent
-                .tools
-                .map(|tools| tools.iter().map(AgentTool::responses).collect()),
+            tools: agent.tools.as_deref().map(AgentTool::responses),
             reasoning: Some(Box::new(ReasoningConfig {
                 effort: reasoning.effort,
                 summary: reasoning.summary,

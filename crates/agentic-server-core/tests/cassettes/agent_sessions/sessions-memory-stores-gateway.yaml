@@ -8,7 +8,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/create-empty
       content-type: application/json
@@ -17,8 +17,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+      created_at: 1798453450
       name: null
       metadata: null
 - scenario: store-lifecycle
@@ -34,7 +34,7 @@ turns:
         team: support
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/create
       content-type: application/json
@@ -43,8 +43,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: Style notes
       metadata:
         suite: agentic-api-memory
@@ -53,12 +53,12 @@ turns:
   filename: t3
   request:
     method: GET
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/retrieve
   response:
@@ -66,8 +66,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: Style notes
       metadata:
         suite: agentic-api-memory
@@ -76,13 +76,13 @@ turns:
   filename: t4
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       name: House style
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/rename
       content-type: application/json
@@ -91,8 +91,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: House style
       metadata:
         suite: agentic-api-memory
@@ -101,7 +101,7 @@ turns:
   filename: t5
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       metadata:
@@ -109,7 +109,7 @@ turns:
         region: eu
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/replace-metadata
       content-type: application/json
@@ -118,8 +118,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: House style
       metadata:
         region: eu
@@ -128,12 +128,12 @@ turns:
   filename: t6
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/update-nothing
       content-type: application/json
@@ -142,8 +142,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: House style
       metadata:
         region: eu
@@ -152,13 +152,13 @@ turns:
   filename: t7
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       unexpected: true
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/unknown-field
       content-type: application/json
@@ -176,13 +176,13 @@ turns:
   filename: t8
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       name: null
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/null-name
       content-type: application/json
@@ -200,13 +200,13 @@ turns:
   filename: t9
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       name: ''
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/empty-name
       content-type: application/json
@@ -215,8 +215,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: ''
       metadata:
         region: eu
@@ -225,13 +225,13 @@ turns:
   filename: t10
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       metadata: null
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/null-metadata
       content-type: application/json
@@ -250,13 +250,13 @@ turns:
   filename: t11
   request:
     method: POST
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body:
       metadata: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/empty-metadata
       content-type: application/json
@@ -265,20 +265,20 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: ''
       metadata: {}
 - scenario: store-lifecycle
   filename: t12
   request:
     method: GET
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/retrieve-updated
   response:
@@ -286,20 +286,20 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: ''
       metadata: {}
 - scenario: store-lifecycle
   filename: t13
   request:
     method: DELETE
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/delete
   response:
@@ -311,12 +311,12 @@ turns:
   filename: t14
   request:
     method: GET
-    path: /v1/agents/memory_stores/memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
+    path: /v1/agents/memory_stores/memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
     query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-lifecycle/retrieve-after-delete
   response:
@@ -324,8 +324,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-      created_at: 1798078787
+      id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+      created_at: 1798453450
       name: ''
       metadata: {}
 - scenario: store-pages
@@ -340,7 +340,7 @@ turns:
         suite: agentic-api-memory
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/create-first
       content-type: application/json
@@ -349,8 +349,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f4d4-75c2-bbcc-c4d1a665b533
-      created_at: 1798078788
+      id: memstore_01a2bc2d-dc48-7391-9c9e-e4c489d5e78d
+      created_at: 1798453451
       name: First
       metadata:
         suite: agentic-api-memory
@@ -365,17 +365,72 @@ turns:
         suite: agentic-api-memory
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/create-history-1
       content-type: application/json
   response:
-    status_code: 404
+    status_code: 200
     headers:
       content-type: application/json
-    body: ''
+    body:
+      id: histstore_01a2bc2d-dc4e-7171-a623-9bc699925754
+      created_at: 1798453451
+      name: null
+      metadata:
+        suite: agentic-api-memory
 - scenario: store-pages
   filename: t17
+  request:
+    method: POST
+    path: /v1/agents/history_stores
+    query_params: {}
+    body:
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: store-pages/create-history-2
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: histstore_01a2bc2d-dc55-71b3-8aad-1b084162e9a9
+      created_at: 1798453451
+      name: null
+      metadata:
+        suite: agentic-api-memory
+- scenario: store-pages
+  filename: t18
+  request:
+    method: POST
+    path: /v1/agents/history_stores
+    query_params: {}
+    body:
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: store-pages/create-history-3
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: histstore_01a2bc2d-dc5a-7131-a862-824f8e90e967
+      created_at: 1798453451
+      name: null
+      metadata:
+        suite: agentic-api-memory
+- scenario: store-pages
+  filename: t19
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -386,7 +441,7 @@ turns:
         suite: agentic-api-memory
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/create-second
       content-type: application/json
@@ -395,13 +450,13 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-f4f4-7723-99fc-27b545982cd3
-      created_at: 1798078788
+      id: memstore_01a2bc2d-dc61-72b0-9bac-89a033d2c858
+      created_at: 1798453451
       name: Second
       metadata:
         suite: agentic-api-memory
 - scenario: store-pages
-  filename: t18
+  filename: t20
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -410,7 +465,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/one-by-one-1
   response:
@@ -420,24 +475,24 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
       has_more: true
 - scenario: store-pages
-  filename: t19
+  filename: t21
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/one-by-one-2
   response:
@@ -447,24 +502,24 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+        created_at: 1798453450
         name: ''
         metadata: {}
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA2MC03YzEyLTgxNzUtZWFmNzNkNjE3ZTk5
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4ZDAtN2NmMy04OGVlLTliOTIzYjY4ODk5Mw
       has_more: true
 - scenario: store-pages
-  filename: t20
+  filename: t22
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjA2MC03YzEyLTgxNzUtZWFmNzNkNjE3ZTk5
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4ZDAtN2NmMy04OGVlLTliOTIzYjY4ODk5Mw
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/one-by-one-3
   response:
@@ -474,25 +529,25 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f4d4-75c2-bbcc-c4d1a665b533
-        created_at: 1798078788
+      - id: memstore_01a2bc2d-dc48-7391-9c9e-e4c489d5e78d
+        created_at: 1798453451
         name: First
         metadata:
           suite: agentic-api-memory
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjRkNC03NWMyLWJiY2MtYzRkMWE2NjViNTMz
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWRjNDgtNzM5MS05YzllLWU0YzQ4OWQ1ZTc4ZA
       has_more: true
 - scenario: store-pages
-  filename: t21
+  filename: t23
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjRkNC03NWMyLWJiY2MtYzRkMWE2NjViNTMz
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWRjNDgtNzM5MS05YzllLWU0YzQ4OWQ1ZTc4ZA
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/one-by-one-4
   response:
@@ -502,15 +557,15 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f4f4-7723-99fc-27b545982cd3
-        created_at: 1798078788
+      - id: memstore_01a2bc2d-dc61-72b0-9bac-89a033d2c858
+        created_at: 1798453451
         name: Second
         metadata:
           suite: agentic-api-memory
       next: null
       has_more: false
 - scenario: store-pages
-  filename: t22
+  filename: t24
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -519,7 +574,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/two-by-two
   response:
@@ -529,18 +584,75 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      - id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+        created_at: 1798453450
         name: ''
         metadata: {}
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA2MC03YzEyLTgxNzUtZWFmNzNkNjE3ZTk5
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4ZDAtN2NmMy04OGVlLTliOTIzYjY4ODk5Mw
       has_more: true
 - scenario: store-pages
-  filename: t23
+  filename: t25
+  request:
+    method: DELETE
+    path: /v1/agents/history_stores/histstore_01a2bc2d-dc4e-7171-a623-9bc699925754
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: store-pages/delete-history-1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: histstore_01a2bc2d-dc4e-7171-a623-9bc699925754
+      deleted: true
+- scenario: store-pages
+  filename: t26
+  request:
+    method: DELETE
+    path: /v1/agents/history_stores/histstore_01a2bc2d-dc55-71b3-8aad-1b084162e9a9
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: store-pages/delete-history-2
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: histstore_01a2bc2d-dc55-71b3-8aad-1b084162e9a9
+      deleted: true
+- scenario: store-pages
+  filename: t27
+  request:
+    method: DELETE
+    path: /v1/agents/history_stores/histstore_01a2bc2d-dc5a-7131-a862-824f8e90e967
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      openai-beta: agents=v1
+      x-run-id: store-pages/delete-history-3
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: histstore_01a2bc2d-dc5a-7131-a862-824f8e90e967
+      deleted: true
+- scenario: store-pages
+  filename: t28
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -549,7 +661,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/history-deleted-1
   response:
@@ -559,24 +671,24 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
       has_more: true
 - scenario: store-pages
-  filename: t24
+  filename: t29
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/history-deleted-2
   response:
@@ -586,24 +698,24 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f060-7c12-8175-eaf73d617e99
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8d0-7cf3-88ee-9b923b688993
+        created_at: 1798453450
         name: ''
         metadata: {}
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA2MC03YzEyLTgxNzUtZWFmNzNkNjE3ZTk5
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4ZDAtN2NmMy04OGVlLTliOTIzYjY4ODk5Mw
       has_more: true
 - scenario: store-pages
-  filename: t25
+  filename: t30
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjA2MC03YzEyLTgxNzUtZWFmNzNkNjE3ZTk5
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4ZDAtN2NmMy04OGVlLTliOTIzYjY4ODk5Mw
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/history-deleted-3
   response:
@@ -613,25 +725,25 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f4d4-75c2-bbcc-c4d1a665b533
-        created_at: 1798078788
+      - id: memstore_01a2bc2d-dc48-7391-9c9e-e4c489d5e78d
+        created_at: 1798453451
         name: First
         metadata:
           suite: agentic-api-memory
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjRkNC03NWMyLWJiY2MtYzRkMWE2NjViNTMz
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWRjNDgtNzM5MS05YzllLWU0YzQ4OWQ1ZTc4ZA
       has_more: true
 - scenario: store-pages
-  filename: t26
+  filename: t31
   request:
     method: GET
     path: /v1/agents/memory_stores
     query_params:
       limit: '1'
-      page: bWVtc3RvcmVfMDFhMmE1ZDgtZjRkNC03NWMyLWJiY2MtYzRkMWE2NjViNTMz
+      page: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWRjNDgtNzM5MS05YzllLWU0YzQ4OWQ1ZTc4ZA
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-pages/history-deleted-4
   response:
@@ -641,15 +753,15 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f4f4-7723-99fc-27b545982cd3
-        created_at: 1798078788
+      - id: memstore_01a2bc2d-dc61-72b0-9bac-89a033d2c858
+        created_at: 1798453451
         name: Second
         metadata:
           suite: agentic-api-memory
       next: null
       has_more: false
 - scenario: store-validation
-  filename: t27
+  filename: t32
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -658,7 +770,7 @@ turns:
       unexpected: true
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/unknown-field
       content-type: application/json
@@ -673,7 +785,7 @@ turns:
         message: 'Unknown parameter: ''unexpected''.'
         param: unexpected
 - scenario: store-validation
-  filename: t28
+  filename: t33
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -684,7 +796,7 @@ turns:
         suite: agentic-api-memory
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/number-name
       content-type: application/json
@@ -700,7 +812,7 @@ turns:
           instead.'
         param: name
 - scenario: store-validation
-  filename: t29
+  filename: t34
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -710,7 +822,7 @@ turns:
       - support
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-metadata
       content-type: application/json
@@ -726,7 +838,7 @@ turns:
           and string values, but got an array instead.'
         param: metadata
 - scenario: store-validation
-  filename: t30
+  filename: t35
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -737,7 +849,7 @@ turns:
         count: 3
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/number-metadata-value
       content-type: application/json
@@ -753,7 +865,7 @@ turns:
           an integer instead.'
         param: metadata.count
 - scenario: store-validation
-  filename: t31
+  filename: t36
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -779,7 +891,7 @@ turns:
         key15: value
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/seventeen-metadata-keys
       content-type: application/json
@@ -788,8 +900,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-fa49-7cf2-b2cf-db671f478dc9
-      created_at: 1798078790
+      id: memstore_01a2bc2d-e017-7b01-896b-aafe3e981faa
+      created_at: 1798453452
       name: null
       metadata:
         key0: value
@@ -810,7 +922,7 @@ turns:
         key9: value
         suite: agentic-api-memory
 - scenario: store-validation
-  filename: t32
+  filename: t37
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -821,7 +933,7 @@ turns:
         kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: value
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/long-metadata-key
       content-type: application/json
@@ -830,14 +942,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-fa51-7dc0-84b0-75dee5250fd4
-      created_at: 1798078790
+      id: memstore_01a2bc2d-e01d-7af3-a7a5-b826207ca171
+      created_at: 1798453452
       name: null
       metadata:
         kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: value
         suite: agentic-api-memory
 - scenario: store-validation
-  filename: t33
+  filename: t38
   request:
     method: POST
     path: /v1/agents/memory_stores
@@ -848,7 +960,7 @@ turns:
         key: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/long-metadata-value
       content-type: application/json
@@ -857,14 +969,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: memstore_01a2a5d8-fa59-7c52-bf53-e502cc9b8e37
-      created_at: 1798078790
+      id: memstore_01a2bc2d-e025-7d91-a217-9be60408984e
+      created_at: 1798453452
       name: null
       metadata:
         key: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
         suite: agentic-api-memory
 - scenario: store-validation
-  filename: t34
+  filename: t39
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -873,7 +985,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-limit-zero
   response:
@@ -888,7 +1000,7 @@ turns:
           >= 1, but got 0 instead.'
         param: limit
 - scenario: store-validation
-  filename: t35
+  filename: t40
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -897,7 +1009,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-limit-large
   response:
@@ -912,7 +1024,7 @@ turns:
           <= 100, but got 101 instead.'
         param: limit
 - scenario: store-validation
-  filename: t36
+  filename: t41
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -921,7 +1033,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-unknown-page
   response:
@@ -935,7 +1047,7 @@ turns:
         message: Invalid page cursor.
         param: page
 - scenario: store-validation
-  filename: t37
+  filename: t42
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -945,7 +1057,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-after
   response:
@@ -955,14 +1067,14 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
       has_more: true
 - scenario: store-validation
-  filename: t38
+  filename: t43
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -972,7 +1084,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/list-order
   response:
@@ -982,14 +1094,14 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
       has_more: true
 - scenario: store-validation
-  filename: t39
+  filename: t44
   request:
     method: GET
     path: /v1/agents/memory_stores/memstore_missing
@@ -997,7 +1109,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/missing-retrieve
   response:
@@ -1011,7 +1123,7 @@ turns:
         message: Memory store not found.
         param: null
 - scenario: store-validation
-  filename: t40
+  filename: t45
   request:
     method: POST
     path: /v1/agents/memory_stores/memstore_missing
@@ -1020,7 +1132,7 @@ turns:
       name: Missing
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       openai-beta: agents=v1
       x-run-id: store-validation/missing-update
       content-type: application/json
@@ -1035,7 +1147,7 @@ turns:
         message: Memory store not found.
         param: null
 - scenario: store-validation
-  filename: t41
+  filename: t46
   request:
     method: GET
     path: /v1/agents/memory_stores
@@ -1044,7 +1156,7 @@ turns:
     body: {}
     headers:
       accept: '*/*'
-      user-agent: python-httpx/0.28.1
+      user-agent: python-httpx/0.29.0
       x-run-id: store-validation/no-beta-header
   response:
     status_code: 200
@@ -1053,9 +1165,9 @@ turns:
     body:
       object: page
       data:
-      - id: memstore_01a2a5d8-f050-7ed3-b34f-eacf8aa3cc6c
-        created_at: 1798078787
+      - id: memstore_01a2bc2d-d8c9-7a80-ad58-07315899167b
+        created_at: 1798453450
         name: null
         metadata: null
-      next: bWVtc3RvcmVfMDFhMmE1ZDgtZjA1MC03ZWQzLWIzNGYtZWFjZjhhYTNjYzZj
+      next: bWVtb3J5X3N0b3JlOm1lbXN0b3JlXzAxYTJiYzJkLWQ4YzktN2E4MC1hZDU4LTA3MzE1ODk5MTY3Yg
       has_more: true

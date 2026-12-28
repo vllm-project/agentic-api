@@ -110,6 +110,7 @@ mod tests {
             follow_up_output: None,
             public_output: None,
             omitted: false,
+            error: None,
         }]
     }
 
