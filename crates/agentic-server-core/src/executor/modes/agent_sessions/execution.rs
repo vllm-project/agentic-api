@@ -214,15 +214,6 @@ impl AgentSessionHandler {
             .filter_map(|item| item.output_index)
             .max()
             .map_or(0, |index| index as usize + 1);
-        let execution = async {
-            // Waiting for client tools does not occupy an inference slot. A resumed round reacquires one.
-            let _permit = match permit {
-                Some(permit) => permit,
-                None => self.runtime.acquire().await?,
-            };
-            context.execute(self, offset, execution_cancel.clone()).await
-        };
-        tokio::pin!(execution);
         let cancellation = async {
             let mut interval = INPUT_POLL_INTERVAL;
             loop {
@@ -237,6 +228,21 @@ impl AgentSessionHandler {
             }
         };
         tokio::pin!(cancellation);
+        // Waiting for client tools releases the slot. Cancel a resumed round's permit wait before starting work.
+        let _permit = if let Some(permit) = permit {
+            permit
+        } else {
+            tokio::select! {
+                biased;
+                result = &mut cancellation => {
+                    result?;
+                    return Ok(None);
+                },
+                permit = self.runtime.acquire() => permit?,
+            }
+        };
+        let execution = context.execute(self, offset, execution_cancel.clone());
+        tokio::pin!(execution);
         let result = tokio::select! {
             result = &mut cancellation => {
                 result?;
