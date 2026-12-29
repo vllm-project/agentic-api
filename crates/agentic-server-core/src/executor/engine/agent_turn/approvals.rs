@@ -11,8 +11,8 @@ use crate::utils::uuid7_str;
 
 impl AgentTurn<'_> {
     /// Runs the MCP calls this request approved, before its first inference round, and returns their public items. They
-    /// complete the round that asked for approval: the model reads each call and its result, and `tool_choice` is
-    /// relaxed as after any tool round, also when every request was refused.
+    /// complete the round that asked for approval: the model reads each call and its result. As on `OpenAI`, they do not
+    /// relax `tool_choice`: the first inference round of the turn gets the request's choice.
     pub(in crate::executor::engine) async fn run_approved_calls(
         &mut self,
         output_offset: usize,

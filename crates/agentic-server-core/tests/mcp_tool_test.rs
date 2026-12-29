@@ -717,7 +717,7 @@ async fn mcp_approval_filters_run_ungated_tools_and_streams_reject_gated_ones() 
 }
 
 const APPROVAL_OPENAI: &str = "mcp-approval-openai-gpt-5.6-sol-nonstreaming.yaml";
-const APPROVAL_GATEWAY: &str = "mcp-approval-gateway-gpt-5.6-sol-nonstreaming.yaml";
+const APPROVAL_GATEWAY: &str = "mcp-approval-gateway-Qwen-Qwen3.8-27B-FP8-nonstreaming.yaml";
 
 /// The `require_approval` recordings (`MCP_RECORD_CASE=approval`): one non-streaming turn per form against the
 /// Microsoft Learn MCP server, the same declaration and input on both providers.

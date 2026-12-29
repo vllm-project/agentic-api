@@ -230,7 +230,7 @@ fn pair(name: &str, record: &str, output: &str) -> Vec<(String, String)> {
 
 /// What a provider answered in each turn, in a form both share: the status, the error, and the items with each approval
 /// request named after the turn that made it. IDs are reduced to their prefix; reasoning, message texts and tool results
-/// are left out.
+/// are left out. Models may choose different arguments, but each approved call must use its own stored request.
 fn outline(turns: &[(String, u16, Value)]) -> Vec<Value> {
     let mut requests = HashMap::new();
     let mut outlined = Vec::new();
@@ -239,9 +239,22 @@ fn outline(turns: &[(String, u16, Value)]) -> Vec<Value> {
         for item in items_of(body).filter(|item| item["type"] != "reasoning") {
             if item["type"] == "mcp_approval_request" {
                 let id = item["id"].as_str().unwrap().to_owned();
-                requests.insert(id, format!("the request of {name}"));
+                requests.insert(id, (format!("the request of {name}"), item));
             }
-            let arguments = item["arguments"].as_str();
+            let answers = item["approval_request_id"].as_str().map(|id| {
+                let (name, approved) = requests.get(id).expect("the call answers a stored approval request");
+                if item["type"] == "mcp_call" {
+                    for field in ["server_label", "name"] {
+                        assert_eq!(item[field], approved[field], "{name}: {field}");
+                    }
+                    assert_eq!(
+                        serde_json::from_str::<Value>(item["arguments"].as_str().unwrap()).unwrap(),
+                        serde_json::from_str::<Value>(approved["arguments"].as_str().unwrap()).unwrap(),
+                        "{name}: the approved arguments must be preserved"
+                    );
+                }
+                name
+            });
             // An MCP server may list its tools in another order each time.
             let tools = item["tools"].as_array().map(|tools| {
                 let names = tools.iter().filter_map(|tool| tool["name"].as_str());
@@ -252,11 +265,10 @@ fn outline(turns: &[(String, u16, Value)]) -> Vec<Value> {
                 "id": item["id"].as_str().and_then(|id| id.split_once('_')).map(|(prefix, _)| prefix),
                 "server_label": item["server_label"],
                 "name": item["name"],
-                "arguments": arguments.map(|text| serde_json::from_str::<Value>(text).unwrap()),
                 "tools": tools,
                 "status": item["status"],
                 "error": item["error"],
-                "answers": item["approval_request_id"].as_str().map(|id| requests.get(id)),
+                "answers": answers,
                 "approve": item["approve"],
                 "reason": item["reason"],
             }));
@@ -265,10 +277,14 @@ fn outline(turns: &[(String, u16, Value)]) -> Vec<Value> {
         if let Some(message) = error["message"].as_str() {
             let named = requests
                 .iter()
-                .fold(message.to_owned(), |text, (id, name)| text.replace(id, name));
+                .fold(message.to_owned(), |text, (id, (name, _))| text.replace(id, name));
             error["message"] = json!(named);
         }
-        outlined.push(json!({"status": status, "error": error, "items": items}));
+        outlined.push(json!({
+            "status": status, "error": error, "items": items,
+            "response_status": body["status"], "tool_choice": body["tool_choice"],
+            "incomplete_details": body["incomplete_details"],
+        }));
     }
     outlined
 }
@@ -290,16 +306,24 @@ fn named_ids(body: &Value) -> Vec<String> {
 /// not support.
 const REFUSED: (&str, &str) = ("mcp-approval", "t7");
 
-/// The turn that the recorded gateway answered with a 400, since it was recorded before the gateway ran the stored call
-/// for a request that comes back with other arguments. The next recording replaces it.
-const OUTDATED: (&str, &str) = ("mcp-approval-resume", "t8");
+/// The turn where `OpenAI` does not finish: in `mcp-approval-tool-choice` t6 an approval comes with
+/// `tool_choice: "required"`, and after the approved call `OpenAI`'s model ends `incomplete` (`max_messages`) without
+/// calling again. The gateway keeps the forced choice for the round after the approved call, so the model calls the
+/// gated tool once more and the response ends with a new approval request, as t8 does on both providers.
+const LOOPED: (&str, &str) = ("mcp-approval-tool-choice", "t6");
 
 type Recording = support::Cassette<Value>;
 
-/// The turns of a `MCP_RECORD_CASE=approval` recording.
+/// The turns of a `MCP_RECORD_CASE=approval` recording: `OpenAI` with `gpt-5.6-sol`, the gateway serving
+/// `Qwen/Qwen3.8-27B-FP8` on vLLM.
 fn recording(scenario: &str, provider: &str) -> Recording {
+    let model = if provider == "openai" {
+        "gpt-5.6-sol"
+    } else {
+        "Qwen-Qwen3.8-27B-FP8"
+    };
     let path = format!(
-        "{}/tests/cassettes/mcp/{scenario}-{provider}-gpt-5.6-sol-nonstreaming.yaml",
+        "{}/tests/cassettes/mcp/{scenario}-{provider}-{model}-nonstreaming.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
@@ -318,9 +342,9 @@ fn recorded(recording: &Recording) -> Vec<(String, u16, Value)> {
     turns.collect()
 }
 
-/// Sends the requests of a recording through this code, and returns the answers with the calls the MCP server ran. The
-/// model repeats the calls and messages of the recording, but for the turns that never reach it.
-async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Value)>, Vec<Value>) {
+/// Sends the requests of a recording through this code, returning the answers, executed MCP calls and upstream
+/// requests. The model repeats the calls and messages of the recording, but for the turns that never reach it.
+async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Value)>, Vec<Value>, Vec<Value>) {
     let turns = recording.turns.iter();
     let turns = turns.filter(|turn| REFUSED != (scenario, turn.filename.as_str()));
     let answers = turns.filter_map(|turn| turn.response.body.as_ref());
@@ -380,10 +404,10 @@ async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Val
         }
         turns.push((turn.filename.clone(), status, body));
     }
-    (turns, server.calls().await)
+    (turns, server.calls().await, fixture.request_bodies().await)
 }
 
-/// Asserts that the gateway answers every turn as `OpenAI` does, but for the `refused` ones.
+/// Asserts that the gateway answers every turn as `OpenAI` does, but for the `refused` ones and [`LOOPED`].
 fn assert_answers_as_openai(
     scenario: &str,
     openai: &[(String, u16, Value)],
@@ -392,9 +416,25 @@ fn assert_answers_as_openai(
 ) {
     assert_eq!(gateway.len(), openai.len(), "{scenario}");
     let outlines = outline(openai).into_iter().zip(outline(gateway));
-    for ((name, status, _), (openai, gateway)) in openai.iter().zip(outlines) {
+    for ((name, status, _), (openai, mut gateway)) in openai.iter().zip(outlines) {
         if refused.contains(&(scenario, name)) {
             assert_eq!((status, &gateway["status"]), (&200, &json!(400)), "{scenario} {name}");
+        } else if (scenario, name.as_str()) == LOOPED {
+            assert_eq!(openai["response_status"], "incomplete");
+            assert_eq!(openai["incomplete_details"], json!({"reason": "max_messages"}));
+            assert_eq!(gateway["response_status"], "completed");
+            assert!(gateway["incomplete_details"].is_null());
+            assert_eq!(openai["items"].as_array().unwrap().len(), 1);
+            assert_eq!(openai["items"][0]["type"], "mcp_call");
+            assert_eq!(gateway["items"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                gateway["items"].as_array_mut().unwrap().pop().unwrap()["type"],
+                "mcp_approval_request",
+                "{scenario} {name}"
+            );
+            gateway["response_status"].clone_from(&openai["response_status"]);
+            gateway["incomplete_details"].clone_from(&openai["incomplete_details"]);
+            assert_eq!(gateway, openai, "{scenario} {name}");
         } else {
             assert_eq!(gateway, openai, "{scenario} {name}");
         }
@@ -416,7 +456,7 @@ async fn openais_recorded_requests_get_the_same_answers() {
         ),
     ] {
         let openai = recording(scenario, "openai");
-        let (answers, calls) = replay(scenario, &openai).await;
+        let (answers, calls, _) = replay(scenario, &openai).await;
         assert_answers_as_openai(scenario, &recorded(&openai), &answers, &[REFUSED]);
         assert!(
             ran.is_none_or(|ran| calls == ran),
@@ -425,13 +465,44 @@ async fn openais_recorded_requests_get_the_same_answers() {
     }
 }
 
-/// The gateway's own recording of the same requests, with the real model behind it.
+/// The gateway's own recording of the same requests, with an open model on vLLM behind it. `mcp-approval-tool-choice`
+/// answers with `tool_choice: "none"` (t2, t4), with `"required"` sent again (t6, t8), and with none after `"required"`
+/// (t10).
 #[test]
 fn the_recorded_gateway_answers_as_openai_does() {
-    for scenario in ["mcp-approval", "mcp-approval-resume"] {
+    for scenario in ["mcp-approval", "mcp-approval-resume", "mcp-approval-tool-choice"] {
         let (openai, gateway) = (recording(scenario, "openai"), recording(scenario, "gateway"));
-        assert_answers_as_openai(scenario, &recorded(&openai), &recorded(&gateway), &[REFUSED, OUTDATED]);
+        assert_answers_as_openai(scenario, &recorded(&openai), &recorded(&gateway), &[REFUSED]);
     }
+}
+
+/// Replay all ten tool-choice turns through the current gateway, including approve/deny with `none` and `required`,
+/// and omission after `required`. Check the actual inference requests as well as the public response and MCP calls.
+#[tokio::test]
+async fn the_recorded_tool_choices_reach_inference() {
+    let scenario = "mcp-approval-tool-choice";
+    let gateway = recording(scenario, "gateway");
+    let (answers, calls, upstream) = replay(scenario, &gateway).await;
+    assert_eq!(outline(&answers), outline(&recorded(&gateway)));
+    assert_eq!(upstream.len(), gateway.turns.len(), "each turn has one inference round");
+    for (request, turn) in upstream.iter().zip(&gateway.turns) {
+        let expected = turn.request.body["tool_choice"].as_str().unwrap_or("auto");
+        let actual = request["tool_choice"].as_str().unwrap_or("auto");
+        assert_eq!(actual, expected, "{}", turn.filename);
+    }
+    let approved: Vec<_> = gateway
+        .turns
+        .iter()
+        .filter_map(|turn| turn.response.body.as_ref())
+        .flat_map(items_of)
+        .filter(|item| item["type"] == "mcp_call")
+        .map(|item| {
+            let arguments: Value = serde_json::from_str(item["arguments"].as_str().unwrap()).unwrap();
+            json!([item["name"], arguments])
+        })
+        .collect();
+    assert_eq!(approved.len(), 3, "only t2, t6 and t10 approve a call");
+    assert_eq!(calls, approved);
 }
 
 /// A request blocks its history until it is answered: the turn that leaves one open names it, and runs nothing.
@@ -628,10 +699,11 @@ async fn an_unstored_request_is_resumed_from_the_input() {
     assert_eq!(chat.records.calls().await, [ran("update_record", "A")]);
 }
 
-/// A forced `tool_choice` had its round when the model asked, so the resumed model may answer, whether the call ran or
-/// not. The response still echoes the choice.
+/// Running or refusing the approved calls is not an inference round: as recorded from `OpenAI`
+/// (`mcp-approval-tool-choice` t6 and t8), the first round of the answering turn still gets a forced `tool_choice`,
+/// whether the call ran or not.
 #[tokio::test]
-async fn an_answer_relaxes_a_forced_tool_choice() {
+async fn an_answer_keeps_a_forced_tool_choice() {
     for approve in [true, false] {
         let model = vec![model_calls(&[(UPDATE, "A")]), support::text_response("Done.")];
         let chat = Chat::new(Lookup::PreviousResponse, json!("always"), model).await;
@@ -644,9 +716,8 @@ async fn an_answer_relaxes_a_forced_tool_choice() {
         assert_eq!(serde_json::to_value(&second).unwrap()["tool_choice"], "required");
         let bodies = chat.fixture.request_bodies().await;
         assert_eq!(
-            (&bodies[0]["tool_choice"], bodies[1].get("tool_choice")),
-            (&json!("required"), None),
-            "the default, auto, is not sent"
+            (&bodies[0]["tool_choice"], &bodies[1]["tool_choice"]),
+            (&json!("required"), &json!("required"))
         );
     }
 }

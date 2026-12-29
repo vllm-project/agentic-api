@@ -1830,7 +1830,10 @@ with an `mcp_approval_response`. History is the only approval state: `CallLedger
 like a client-owned call, whether the items come from a stored response, a conversation or the request itself. It
 refuses a turn that does not answer every open request once, and rehydration keeps the approved requests whose call has
 not run on `RequestContext::approved_mcp_calls`. `AgentTurn::run_approved_calls` runs those before the first inference
-round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`.
+round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`. Answering
+approvals preserves that turn's `tool_choice` for its first inference round: `none` forbids new calls while still
+allowing an approved call to run, and `required` still requires a new model call. The selector is relaxed only after
+an inference round continues into another round.
 
 `parallel_tool_calls` is an upstream model-generation preference, not a gateway
 scheduler switch. It is forwarded to vLLM for all supported declaration mixtures and

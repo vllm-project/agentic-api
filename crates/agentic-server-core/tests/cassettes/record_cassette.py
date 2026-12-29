@@ -1110,9 +1110,45 @@ def _record_mcp_approval_resume(client: httpx.Client, proxy_url: str, model: str
                                        "input": [approve(request_d["id"], True)]})
 
 
+# (`tool_choice` of the asking turn, whether the answer approves, `tool_choice` of the answering turn), one pair of
+# turns each; None leaves `tool_choice` out.
+MCP_APPROVAL_TOOL_CHOICE_CASES: list[tuple[str | None, bool, str | None]] = [
+    (None, True, "none"),
+    (None, False, "none"),
+    ("required", True, "required"),
+    ("required", False, "required"),
+    ("required", True, None),
+]
+
+
+def _record_mcp_approval_tool_choice(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
+    """Record how `tool_choice` applies to the turn that answers an MCP approval request.
+
+    Each case is a pair: an asking turn that gets one approval request for a gated microsoft_docs_search call, then an
+    answer with the asking turn as `previous_response_id`. t1/t2 approve and t3/t4 deny with `tool_choice: "none"` on
+    the answer; t5/t6 approve and t7/t8 deny after an asking turn with `"required"`, sending `"required"` again with
+    the answer; t9/t10 approve after `"required"` with no `tool_choice` on the answer. Each answer shows whether the
+    approved call runs, whether the model may call another tool, and which `tool_choice` the response echoes.
+    """
+    base = {"model": model, "store": True, "stream": stream, "tools": [MCP_APPROVAL_GATED], "max_output_tokens": 4096}
+    prompt = MCP_APPROVAL_PROMPTS[MCP_APPROVAL_SEARCH]
+    for asking_choice, approve, answering_choice in MCP_APPROVAL_TOOL_CHOICE_CASES:
+        asking = {**base, "input": prompt}
+        if asking_choice is not None:
+            asking["tool_choice"] = asking_choice
+        asked = _observed_turn(client, proxy_url, asking)
+        request = _mcp_approval_request(asked)
+        answer = {**base, "previous_response_id": asked["id"],
+                  "input": [_mcp_approval_response(request["id"], approve)]}
+        if answering_choice is not None:
+            answer["tool_choice"] = answering_choice
+        _observed_turn(client, proxy_url, answer)
+
+
 MCP_SCENARIOS: dict[str, tuple[Callable[..., None], int]] = {
     "mcp-approval": (_record_mcp_approval, len(MCP_APPROVAL_CASES)),
     "mcp-approval-resume": (_record_mcp_approval_resume, 13),
+    "mcp-approval-tool-choice": (_record_mcp_approval_tool_choice, 2 * len(MCP_APPROVAL_TOOL_CHOICE_CASES)),
 }
 
 

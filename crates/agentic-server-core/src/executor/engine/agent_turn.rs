@@ -294,6 +294,7 @@ impl<'a> AgentTurn<'a> {
 
         let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
         if matches!(decision, RoundDecision::Continue) || multi_agent {
+            self.pipeline.request.relax_tool_choice();
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
         let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
@@ -375,7 +376,6 @@ impl<'a> AgentTurn<'a> {
     }
 
     fn append_round_input(&mut self, output: &[OutputItem], public: &[OutputItem], multi_agent: bool) {
-        self.pipeline.request.relax_tool_choice();
         if multi_agent {
             // Preserve client-call kinds for checkpoint validation and output routing.
             // Reuse the public projection; built-in calls retain their canonical history.

@@ -11,13 +11,15 @@
 #   Blocking happy path:
 #     5. call say_hello successfully
 #
-# MCP_RECORD_CASE=approval records two items scenarios of record_cassette.py
+# MCP_RECORD_CASE=approval records three items scenarios of record_cassette.py
 # instead, against the public Microsoft Learn MCP server, so no counter server
-# is needed: `mcp-approval`, one non-streaming turn per `require_approval` form,
-# and `mcp-approval-resume`, the answers to approval requests through
-# `previous_response_id` and `conversation`. Every turn is kept, including the
-# ones a provider rejects; only the first turn of each must complete. The
-# gateway must allow learn.microsoft.com
+# is needed: `mcp-approval`, one non-streaming turn per `require_approval` form;
+# `mcp-approval-resume`, the answers to approval requests through
+# `previous_response_id` and `conversation`; and `mcp-approval-tool-choice`, the
+# `tool_choice` of a turn that answers one. Every turn is kept, including the
+# ones a provider rejects; only the first turn of each must complete. Set
+# MCP_APPROVAL_SCENARIOS (e.g. "mcp-approval-tool-choice:10") to record only some
+# of them. The gateway must allow learn.microsoft.com
 # (AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com).
 #
 # MCP resources are intentionally not recorded here. Agentic API implements
@@ -343,7 +345,7 @@ if [[ "$MCP_RECORD_CASE" == "approval" ]]; then
     exit 1
   fi
   mkdir -p "$BASE_DIR"
-  for scenario_turns in mcp-approval:8 mcp-approval-resume:13; do
+  for scenario_turns in ${MCP_APPROVAL_SCENARIOS:-mcp-approval:8 mcp-approval-resume:13 mcp-approval-tool-choice:10}; do
     scenario="${scenario_turns%:*}"
     turns="${scenario_turns#*:}"
     if [[ "$MCP_RECORD_SET" == "openai" || "$MCP_RECORD_SET" == "all" ]]; then

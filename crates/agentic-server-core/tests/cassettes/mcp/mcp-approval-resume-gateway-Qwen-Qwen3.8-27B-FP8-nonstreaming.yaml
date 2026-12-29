@@ -5,7 +5,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -28,14 +28,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60b-e649-7390-a99d-39ac09f87c7e
+      id: resp_01a2bfe7-59bf-72a1-b453-53dd239fb735
       object: response
-      created_at: 1798082137
-      model: gpt-5.6-sol
+      created_at: 1798515941
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a2a60b-e7c7-7e80-84b3-610e3722704c
+        id: mcpl_01a2bfe7-5c46-7372-873d-f5dcfb9dccbc
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -63,18 +63,26 @@ turns:
                 default: null
           annotations:
             read_only: true
+      - type: reasoning
+        id: rs_b7f6c01a800823f6
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'', then reply DONE.
+
+            '
+        summary: []
       - type: mcp_approval_request
-        id: mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4
+        id: mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
       usage:
-        input_tokens: 308
-        output_tokens: 31
-        total_tokens: 339
+        input_tokens: 510
+        output_tokens: 62
+        total_tokens: 572
         input_tokens_details:
           cached_tokens: 0
-          cache_write_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
@@ -82,7 +90,7 @@ turns:
       previous_response_id: null
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -91,7 +99,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082137
+      completed_at: 1798515941
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -116,7 +124,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -127,10 +135,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      previous_response_id: resp_01a2a60b-e649-7390-a99d-39ac09f87c7e
+      previous_response_id: resp_01a2bfe7-59bf-72a1-b453-53dd239fb735
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4
+        approval_request_id: mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986
         approve: true
     headers:
       accept: '*/*'
@@ -142,19 +150,19 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60c-0d13-7e73-a7e7-50f51c94b1af
+      id: resp_01a2bfe7-657a-7a52-99fb-b78cba7b3575
       object: response
-      created_at: 1798082140
-      model: gpt-5.6-sol
+      created_at: 1798515947
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_call
-        id: mcp_01a2a60c-0d15-7841-8ef4-6f85a4a5171f
+        id: mcp_01a2bfe7-68be-7ff3-b075-573a2a2a1929
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
         status: completed
-        approval_request_id: mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4
+        approval_request_id: mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986
         output: '{"results":[{"title":"Timer trigger for Azure Functions (programming-language-csharp)","content":"#
           Timer trigger for Azure Functions (programming-language-csharp)\n## Usage\n|
           Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher) | \u0060AzureFunctionsWebHost__hostid\u0060
@@ -452,31 +460,41 @@ turns:
           in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
           in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"}]}'
         error: null
+      - type: reasoning
+        id: rs_86035f9e8ea2eddd
+        content:
+        - type: reasoning_text
+          text: 'The search has been completed successfully. The user asked me to
+            reply DONE after calling the tool.
+
+            '
+        summary: []
       - type: message
-        id: msg_0343e799b3f10354006b2c8e5bc3a887d28655aea928982dae
+        id: msg_a7081681fe60b8b4
         role: assistant
-        phase: final_answer
         status: completed
         content:
         - type: output_text
-          text: DONE
+          text: '
+
+
+            DONE'
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 6026
-        output_tokens: 5
-        total_tokens: 6031
+        input_tokens: 6565
+        output_tokens: 24
+        total_tokens: 6589
         input_tokens_details:
-          cached_tokens: 6023
-          cache_write_tokens: 0
+          cached_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
       error: null
-      previous_response_id: resp_01a2a60b-e649-7390-a99d-39ac09f87c7e
+      previous_response_id: resp_01a2bfe7-59bf-72a1-b453-53dd239fb735
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -485,7 +503,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082140
+      completed_at: 1798515947
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -510,7 +528,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -533,14 +551,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60c-17b6-7321-9e09-a4f606bc9e93
+      id: resp_01a2bfe7-7874-7211-b90f-a39d71dc0536
       object: response
-      created_at: 1798082142
-      model: gpt-5.6-sol
+      created_at: 1798515949
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a2a60c-1938-7182-b157-be30aa05c2be
+        id: mcpl_01a2bfe7-7b28-7963-a360-20b16b7a5009
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -568,18 +586,26 @@ turns:
                 default: null
           annotations:
             read_only: true
+      - type: reasoning
+        id: rs_a9f6fbd19133a4f4
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'' and then reply DONE.
+
+            '
+        summary: []
       - type: mcp_approval_request
-        id: mcpr_01a2a60c-1f65-74e2-9388-a317d5ce2c8f
+        id: mcpr_01a2bfe7-8106-7ed0-bcf8-28849c12aa4f
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
       usage:
-        input_tokens: 308
-        output_tokens: 31
-        total_tokens: 339
+        input_tokens: 510
+        output_tokens: 63
+        total_tokens: 573
         input_tokens_details:
           cached_tokens: 0
-          cache_write_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
@@ -587,7 +613,7 @@ turns:
       previous_response_id: null
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -596,7 +622,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082142
+      completed_at: 1798515949
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -621,7 +647,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -632,10 +658,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      previous_response_id: resp_01a2a60c-17b6-7321-9e09-a4f606bc9e93
+      previous_response_id: resp_01a2bfe7-7874-7211-b90f-a39d71dc0536
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-1f65-74e2-9388-a317d5ce2c8f
+        approval_request_id: mcpr_01a2bfe7-8106-7ed0-bcf8-28849c12aa4f
         approve: false
         reason: Not needed.
     headers:
@@ -648,37 +674,47 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60c-1faf-77c2-80ff-45edace79c7c
+      id: resp_01a2bfe7-8170-7083-81ef-fc091b603717
       object: response
-      created_at: 1798082143
-      model: gpt-5.6-sol
+      created_at: 1798515950
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
+      - type: reasoning
+        id: rs_8231d12de8eb233f
+        content:
+        - type: reasoning_text
+          text: 'The user''s tool call was rejected. I should still reply DONE as
+            instructed.
+
+            '
+        summary: []
       - type: message
-        id: msg_09e0bc330519e95f006b2c8e5e9c8887d2aa817b47374b8768
+        id: msg_a9bea31b4efe58ee
         role: assistant
-        phase: final_answer
         status: completed
         content:
         - type: output_text
-          text: DONE
+          text: '
+
+
+            DONE'
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 374
-        output_tokens: 5
-        total_tokens: 379
+        input_tokens: 602
+        output_tokens: 21
+        total_tokens: 623
         input_tokens_details:
           cached_tokens: 0
-          cache_write_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
       error: null
-      previous_response_id: resp_01a2a60c-17b6-7321-9e09-a4f606bc9e93
+      previous_response_id: resp_01a2bfe7-7874-7211-b90f-a39d71dc0536
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -687,7 +723,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082143
+      completed_at: 1798515950
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -712,7 +748,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -723,10 +759,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      previous_response_id: resp_01a2a60c-0d13-7e73-a7e7-50f51c94b1af
+      previous_response_id: resp_01a2bfe7-657a-7a52-99fb-b78cba7b3575
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4
+        approval_request_id: mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986
         approve: true
     headers:
       accept: '*/*'
@@ -739,7 +775,7 @@ turns:
       content-type: application/json
     body:
       error:
-        message: Duplicate MCP approval response for request ID mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4.
+        message: Duplicate MCP approval response for request ID mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986.
         type: invalid_request_error
         param: null
         code: null
@@ -749,7 +785,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -772,14 +808,14 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60c-23d4-7681-84b8-a57c7b01e28c
+      id: resp_01a2bfe7-8508-7540-9a90-8e3b0ca8ee9d
       object: response
-      created_at: 1798082160
-      model: gpt-5.6-sol
+      created_at: 1798515953
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a2a60c-2662-70a2-b4d2-ef8446afaced
+        id: mcpl_01a2bfe7-880f-7a80-9fb0-b76e417efd07
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -807,18 +843,26 @@ turns:
                 default: null
           annotations:
             read_only: true
+      - type: reasoning
+        id: rs_9a7ffe14f0f6a406
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'' and then reply DONE.
+
+            '
+        summary: []
       - type: mcp_approval_request
-        id: mcpr_01a2a60c-66e8-7c50-a65d-ac41ad117017
+        id: mcpr_01a2bfe7-8dea-7a53-a54b-f738237c53ac
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
       usage:
-        input_tokens: 308
-        output_tokens: 31
-        total_tokens: 339
+        input_tokens: 510
+        output_tokens: 63
+        total_tokens: 573
         input_tokens_details:
           cached_tokens: 0
-          cache_write_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
@@ -826,7 +870,7 @@ turns:
       previous_response_id: null
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -835,7 +879,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082160
+      completed_at: 1798515953
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -860,7 +904,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -871,10 +915,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      previous_response_id: resp_01a2a60b-e649-7390-a99d-39ac09f87c7e
+      previous_response_id: resp_01a2bfe7-59bf-72a1-b453-53dd239fb735
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-66e8-7c50-a65d-ac41ad117017
+        approval_request_id: mcpr_01a2bfe7-8dea-7a53-a54b-f738237c53ac
         approve: true
     headers:
       accept: '*/*'
@@ -887,7 +931,7 @@ turns:
       content-type: application/json
     body:
       error:
-        message: 'The following MCP approval requests do not have an approval: mcpr_01a2a60c-0ce6-7f50-b2a4-bb1b783ff7e4'
+        message: 'The following MCP approval requests do not have an approval: mcpr_01a2bfe7-620e-7c33-b78b-791cfc649986'
         type: invalid_request_error
         param: null
         code: null
@@ -897,7 +941,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -913,12 +957,12 @@ turns:
         content: Call microsoft_docs_search exactly once with the query 'Azure Functions
           timer trigger'. Do not call any other tool. Then reply DONE.
       - type: mcp_approval_request
-        id: mcpr_01a2a60c-66e8-7c50-a65d-ac41ad117017
+        id: mcpr_01a2bfe7-8dea-7a53-a54b-f738237c53ac
         server_label: microsoft_learn
         name: microsoft_docs_search
         arguments: '{"query": "Azure Functions HTTP trigger"}'
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-66e8-7c50-a65d-ac41ad117017
+        approval_request_id: mcpr_01a2bfe7-8dea-7a53-a54b-f738237c53ac
         approve: true
     headers:
       accept: '*/*'
@@ -926,74 +970,18 @@ turns:
       authorization: Bearer ***
       content-type: application/json
   response:
-    status_code: 400
-    headers:
-      content-type: application/json
-    body:
-      error:
-        message: MCP approval request mcpr_01a2a60c-66e8-7c50-a65d-ac41ad117017 does
-          not match the stored request.
-        type: invalid_request_error
-        param: null
-        code: null
-- filename: t9
-  request:
-    method: POST
-    path: /v1/conversations
-    query_params: {}
-    body: {}
-    headers:
-      accept: '*/*'
-      user-agent: python-httpx/0.28.1
-      authorization: Bearer ***
-      content-type: application/json
-  response:
     status_code: 200
     headers:
       content-type: application/json
     body:
-      id: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
-      object: conversation
-      created_at: 1798082160
-      metadata: {}
-- filename: t10
-  request:
-    method: POST
-    path: /v1/responses
-    query_params: {}
-    body:
-      model: gpt-5.6-sol
-      store: true
-      stream: false
-      tools:
-      - type: mcp
-        server_label: microsoft_learn
-        server_url: https://learn.microsoft.com/api/mcp
-        require_approval: always
-        allowed_tools:
-        - microsoft_docs_search
-      max_output_tokens: 4096
-      conversation: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
-      input: Call microsoft_docs_search exactly once with the query 'Azure Functions
-        timer trigger'. Do not call any other tool. Then reply DONE.
-    headers:
-      accept: '*/*'
-      user-agent: python-httpx/0.28.1
-      authorization: Bearer ***
-      content-type: application/json
-  response:
-    status_code: 200
-    headers:
-      content-type: application/json
-    body:
-      id: resp_01a2a60c-680d-7e31-a91f-440333497217
+      id: resp_01a2bfe7-8f03-7b21-9225-b86a3d103d26
       object: response
-      created_at: 1798082161
-      model: gpt-5.6-sol
+      created_at: 1798515958
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_list_tools
-        id: mcpl_01a2a60c-6978-7380-8ea9-33790a91de70
+        id: mcpl_01a2bfe7-91c8-7640-b599-ef2e93a25458
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1021,28 +1009,346 @@ turns:
                 default: null
           annotations:
             read_only: true
-      - type: mcp_approval_request
-        id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+      - type: mcp_call
+        id: mcp_01a2bfe7-91c8-7640-b599-ef35276a6d95
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
+        status: completed
+        approval_request_id: mcpr_01a2bfe7-8dea-7a53-a54b-f738237c53ac
+        output: '{"results":[{"title":"Timer trigger for Azure Functions (programming-language-csharp)","content":"#
+          Timer trigger for Azure Functions (programming-language-csharp)\n## Usage\n|
+          Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher) | \u0060AzureFunctionsWebHost__hostid\u0060
+          environment variable |\n| 1.x | \u0060id\u0060 in *host.json* |\n\nYou can
+          omit the identifying value or manually set each function app\u0027s identifying
+          configuration to a different value.\nThe timer trigger uses a storage lock
+          to ensure that there is only one timer instance when a function app scales
+          out to multiple instances. If two function apps share the same identifying
+          configuration and each uses a timer trigger, only one timer runs.\n### Retry
+          behavior\nUnlike the queue trigger, the timer trigger doesn\u0027t retry
+          after a function fails. When a function fails, it isn\u0027t called again
+          until the next time on the schedule.\n### Manually invoke a timer trigger\nThe
+          timer trigger for Azure Functions provides an HTTP webhook that can be invoked
+          to manually trigger the function. This can be extremely useful in the following
+          scenarios.\n1. Integration testing\n2. Slot swaps as part of a smoke test
+          or warmup activity\n3. Initial deployment of a function to immediately populate
+          a cache or lookup table in a database\nPlease refer to [manually run a non
+          HTTP-triggered function](https://learn.microsoft.com/azure/azure-functions/functions-manually-run-non-http)
+          for details on how to manually invoke a timer triggered function.\n### Troubleshooting\nFor
+          information about what to do when the timer trigger doesn\u0027t work as
+          expected, see [Investigating and reporting issues with timer triggered functions
+          not firing](https://github.com/Azure/azure-functions-host/wiki/Investigating-and-reporting-issues-with-timer-triggered-functions-not-firing).\n##
+          Connections\nTimer triggers have an implicit dependency on blob storage,
+          except when run locally through the Azure Functions Core Tools. The system
+          uses blob storage to coordinate across multiple instances when the app scales
+          out. It accesses blob storage using the host storage (\u0060AzureWebJobsStorage\u0060)
+          connection. If you configure the host storage to use an [identity-based
+          connection](https://learn.microsoft.com/azure/azure-functions/manage-connections?tabs=host,identity#define-connections),
+          the identity should have the [Storage Blob Data Owner](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-owner)
+          role, which is the default requirement for host storage.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage"},{"title":"Timer
+          trigger for Azure Functions (programming-language-powershell)","content":"#
+          Timer trigger for Azure Functions (programming-language-powershell)\n##
+          Usage\n| Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher)
+          | \u0060AzureFunctionsWebHost__hostid\u0060 environment variable |\n| 1.x
+          | \u0060id\u0060 in *host.json* |\n\nYou can omit the identifying value
+          or manually set each function app\u0027s identifying configuration to a
+          different value.\nThe timer trigger uses a storage lock to ensure that there
+          is only one timer instance when a function app scales out to multiple instances.
+          If two function apps share the same identifying configuration and each uses
+          a timer trigger, only one timer runs.\n### Retry behavior\nUnlike the queue
+          trigger, the timer trigger doesn\u0027t retry after a function fails. When
+          a function fails, it isn\u0027t called again until the next time on the
+          schedule.\n### Manually invoke a timer trigger\nThe timer trigger for Azure
+          Functions provides an HTTP webhook that can be invoked to manually trigger
+          the function. This can be extremely useful in the following scenarios.\n1.
+          Integration testing\n2. Slot swaps as part of a smoke test or warmup activity\n3.
+          Initial deployment of a function to immediately populate a cache or lookup
+          table in a database\nPlease refer to [manually run a non HTTP-triggered
+          function](https://learn.microsoft.com/azure/azure-functions/functions-manually-run-non-http)
+          for details on how to manually invoke a timer triggered function.\n### Troubleshooting\nFor
+          information about what to do when the timer trigger doesn\u0027t work as
+          expected, see [Investigating and reporting issues with timer triggered functions
+          not firing](https://github.com/Azure/azure-functions-host/wiki/Investigating-and-reporting-issues-with-timer-triggered-functions-not-firing).\n##
+          Connections\nTimer triggers have an implicit dependency on blob storage,
+          except when run locally through the Azure Functions Core Tools. The system
+          uses blob storage to coordinate across multiple instances when the app scales
+          out. It accesses blob storage using the host storage (\u0060AzureWebJobsStorage\u0060)
+          connection. If you configure the host storage to use an [identity-based
+          connection](https://learn.microsoft.com/azure/azure-functions/manage-connections?tabs=host,identity#define-connections),
+          the identity should have the [Storage Blob Data Owner](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-owner)
+          role, which is the default requirement for host storage.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage"},{"title":"Timer
+          trigger for Azure Functions (programming-language-javascript)","content":"#
+          Timer trigger for Azure Functions (programming-language-javascript)\n##
+          Usage\n| Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher)
+          | \u0060AzureFunctionsWebHost__hostid\u0060 environment variable |\n| 1.x
+          | \u0060id\u0060 in *host.json* |\n\nYou can omit the identifying value
+          or manually set each function app\u0027s identifying configuration to a
+          different value.\nThe timer trigger uses a storage lock to ensure that there
+          is only one timer instance when a function app scales out to multiple instances.
+          If two function apps share the same identifying configuration and each uses
+          a timer trigger, only one timer runs.\n### Retry behavior\nUnlike the queue
+          trigger, the timer trigger doesn\u0027t retry after a function fails. When
+          a function fails, it isn\u0027t called again until the next time on the
+          schedule.\n### Manually invoke a timer trigger\nThe timer trigger for Azure
+          Functions provides an HTTP webhook that can be invoked to manually trigger
+          the function. This can be extremely useful in the following scenarios.\n1.
+          Integration testing\n2. Slot swaps as part of a smoke test or warmup activity\n3.
+          Initial deployment of a function to immediately populate a cache or lookup
+          table in a database\nPlease refer to [manually run a non HTTP-triggered
+          function](https://learn.microsoft.com/azure/azure-functions/functions-manually-run-non-http)
+          for details on how to manually invoke a timer triggered function.\n### Troubleshooting\nFor
+          information about what to do when the timer trigger doesn\u0027t work as
+          expected, see [Investigating and reporting issues with timer triggered functions
+          not firing](https://github.com/Azure/azure-functions-host/wiki/Investigating-and-reporting-issues-with-timer-triggered-functions-not-firing).\n##
+          Connections\nTimer triggers have an implicit dependency on blob storage,
+          except when run locally through the Azure Functions Core Tools. The system
+          uses blob storage to coordinate across multiple instances when the app scales
+          out. It accesses blob storage using the host storage (\u0060AzureWebJobsStorage\u0060)
+          connection. If you configure the host storage to use an [identity-based
+          connection](https://learn.microsoft.com/azure/azure-functions/manage-connections?tabs=host,identity#define-connections),
+          the identity should have the [Storage Blob Data Owner](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-owner)
+          role, which is the default requirement for host storage.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage"},{"title":"Timer
+          trigger for Azure Functions (programming-language-typescript)","content":"#
+          Timer trigger for Azure Functions (programming-language-typescript)\n##
+          Usage\n| Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher)
+          | \u0060AzureFunctionsWebHost__hostid\u0060 environment variable |\n| 1.x
+          | \u0060id\u0060 in *host.json* |\n\nYou can omit the identifying value
+          or manually set each function app\u0027s identifying configuration to a
+          different value.\nThe timer trigger uses a storage lock to ensure that there
+          is only one timer instance when a function app scales out to multiple instances.
+          If two function apps share the same identifying configuration and each uses
+          a timer trigger, only one timer runs.\n### Retry behavior\nUnlike the queue
+          trigger, the timer trigger doesn\u0027t retry after a function fails. When
+          a function fails, it isn\u0027t called again until the next time on the
+          schedule.\n### Manually invoke a timer trigger\nThe timer trigger for Azure
+          Functions provides an HTTP webhook that can be invoked to manually trigger
+          the function. This can be extremely useful in the following scenarios.\n1.
+          Integration testing\n2. Slot swaps as part of a smoke test or warmup activity\n3.
+          Initial deployment of a function to immediately populate a cache or lookup
+          table in a database\nPlease refer to [manually run a non HTTP-triggered
+          function](https://learn.microsoft.com/azure/azure-functions/functions-manually-run-non-http)
+          for details on how to manually invoke a timer triggered function.\n### Troubleshooting\nFor
+          information about what to do when the timer trigger doesn\u0027t work as
+          expected, see [Investigating and reporting issues with timer triggered functions
+          not firing](https://github.com/Azure/azure-functions-host/wiki/Investigating-and-reporting-issues-with-timer-triggered-functions-not-firing).\n##
+          Connections\nTimer triggers have an implicit dependency on blob storage,
+          except when run locally through the Azure Functions Core Tools. The system
+          uses blob storage to coordinate across multiple instances when the app scales
+          out. It accesses blob storage using the host storage (\u0060AzureWebJobsStorage\u0060)
+          connection. If you configure the host storage to use an [identity-based
+          connection](https://learn.microsoft.com/azure/azure-functions/manage-connections?tabs=host,identity#define-connections),
+          the identity should have the [Storage Blob Data Owner](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-owner)
+          role, which is the default requirement for host storage.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage"},{"title":"Timer
+          trigger for Azure Functions (programming-language-python)","content":"#
+          Timer trigger for Azure Functions (programming-language-python)\n## Usage\n|
+          Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher) | \u0060AzureFunctionsWebHost__hostid\u0060
+          environment variable |\n| 1.x | \u0060id\u0060 in *host.json* |\n\nYou can
+          omit the identifying value or manually set each function app\u0027s identifying
+          configuration to a different value.\nThe timer trigger uses a storage lock
+          to ensure that there is only one timer instance when a function app scales
+          out to multiple instances. If two function apps share the same identifying
+          configuration and each uses a timer trigger, only one timer runs.\n### Retry
+          behavior\nUnlike the queue trigger, the timer trigger doesn\u0027t retry
+          after a function fails. When a function fails, it isn\u0027t called again
+          until the next time on the schedule.\n### Manually invoke a timer trigger\nThe
+          timer trigger for Azure Functions provides an HTTP webhook that can be invoked
+          to manually trigger the function. This can be extremely useful in the following
+          scenarios.\n1. Integration testing\n2. Slot swaps as part of a smoke test
+          or warmup activity\n3. Initial deployment of a function to immediately populate
+          a cache or lookup table in a database\nPlease refer to [manually run a non
+          HTTP-triggered function](https://learn.microsoft.com/azure/azure-functions/functions-manually-run-non-http)
+          for details on how to manually invoke a timer triggered function.\n### Troubleshooting\nFor
+          information about what to do when the timer trigger doesn\u0027t work as
+          expected, see [Investigating and reporting issues with timer triggered functions
+          not firing](https://github.com/Azure/azure-functions-host/wiki/Investigating-and-reporting-issues-with-timer-triggered-functions-not-firing).\n##
+          Connections\nTimer triggers have an implicit dependency on blob storage,
+          except when run locally through the Azure Functions Core Tools. The system
+          uses blob storage to coordinate across multiple instances when the app scales
+          out. It accesses blob storage using the host storage (\u0060AzureWebJobsStorage\u0060)
+          connection. If you configure the host storage to use an [identity-based
+          connection](https://learn.microsoft.com/azure/azure-functions/manage-connections?tabs=host,identity#define-connections),
+          the identity should have the [Storage Blob Data Owner](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles#storage-blob-data-owner)
+          role, which is the default requirement for host storage.","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage"},{"title":"Timer
+          trigger for Azure Functions (programming-language-powershell)","content":"#
+          Timer trigger for Azure Functions (programming-language-powershell)\n##
+          Configuration\nThe following table explains the binding configuration properties
+          that you set in the *function.json* file.\n| function.json property | Description|
+          \n|  --- | ---  |\n| **type** | Must be set to \u0022timerTrigger\u0022.
+          This property is set automatically when you create the trigger in the Azure
+          portal. |\n| **direction** | Must be set to \u0022in\u0022. This property
+          is set automatically when you create the trigger in the Azure portal. |\n|
+          **name** | The name of the variable that represents the timer object in
+          function code. |\n| **schedule** | A NCRONTAB expression or a TimeSpan value.
+          A \u0060TimeSpan\u0060 can be used only for a function app that runs on
+          an App Service Plan. You can put the schedule expression in an app setting
+          and set this property to the app setting name wrapped in **%** signs, as
+          in this example: \u0022%ScheduleAppSetting%\u0022. For more information,
+          see [Work with application settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings).
+          |\n| **runOnStartup** | If \u0060true\u0060, the function is invoked when
+          the runtime starts. For example, the runtime starts when the function app
+          wakes up after going idle due to inactivity, when the function app restarts
+          due to function changes, and when the function app scales out. *Use with
+          caution.***runOnStartup** should rarely if ever be set to \u0060true\u0060,
+          especially in production. |\n| **useMonitor** | Set to \u0060true\u0060
+          or \u0060false\u0060 to indicate whether the schedule should be monitored.
+          Schedule monitoring persists schedule occurrences to aid in ensuring the
+          schedule is maintained correctly even when function app instances restart.
+          If not set explicitly, the default is \u0060true\u0060 for schedules that
+          have a recurrence interval greater than or equal to 1 minute. For schedules
+          that trigger more than once per minute, the default is \u0060false\u0060.
+          |\n\nWhen you\u0027re developing locally, add your application settings
+          in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
+          in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"},{"title":"Timer
+          trigger for Azure Functions (programming-language-typescript)","content":"#
+          Timer trigger for Azure Functions (programming-language-typescript)\n##
+          Example\nThe following example shows a timer trigger [TypeScript function](https://learn.microsoft.com/azure/azure-functions/functions-reference-node?tabs=typescript).\n###
+          **Model v4**\n\u0060\u0060\u0060typescript\nimport { app, InvocationContext,
+          Timer } from \u0027@azure/functions\u0027;\n\nexport async function timerTrigger1(myTimer:
+          Timer, context: InvocationContext): Promise\u003Cvoid\u003E {\n    context.log(\u0027Timer
+          function processed request.\u0027);\n}\n\napp.timer(\u0027timerTrigger1\u0027,
+          {\n    schedule: \u00270 */5 * * * *\u0027,\n    handler: timerTrigger1,\n});\n\u0060\u0060\u0060\n###
+          **Model v3**\nTypeScript samples are not documented for model v3.\n## Configuration\n###
+          **Model v4**\nThe following table explains the properties that you can set
+          on the \u0060options\u0060 object passed to the \u0060app.timer()\u0060
+          method.\n| Property | Description| \n|  --- | ---  |\n| **schedule** | A
+          NCRONTAB expression or a TimeSpan value. A \u0060TimeSpan\u0060 can be used
+          only for a function app that runs on an App Service Plan. You can put the
+          schedule expression in an app setting and set this property to the app setting
+          name wrapped in **%** signs, as in this example: \u0022%ScheduleAppSetting%\u0022.
+          For more information, see [Work with application settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings).
+          |\n| **runOnStartup** | If \u0060true\u0060, the function is invoked when
+          the runtime starts. For example, the runtime starts when the function app
+          wakes up after going idle due to inactivity, when the function app restarts
+          due to function changes, and when the function app scales out. *Use with
+          caution.***runOnStartup** should rarely if ever be set to \u0060true\u0060,
+          especially in production. |\n| **useMonitor** | Set to \u0060true\u0060
+          or \u0060false\u0060 to indicate whether the schedule should be monitored.
+          Schedule monitoring persists schedule occurrences to aid in ensuring the
+          schedule is maintained correctly even when function app instances restart.
+          If not set explicitly, the default is \u0060true\u0060 for schedules that
+          have a recurrence interval greater than or equal to 1 minute. For schedules
+          that trigger more than once per minute, the default is \u0060false\u0060.
+          |\n","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#example"},{"title":"Timer
+          trigger for Azure Functions (programming-language-javascript)","content":"#
+          Timer trigger for Azure Functions (programming-language-javascript)\n##
+          Configuration\n### **Model v3**\nThe following table explains the binding
+          configuration properties that you set in the *function.json* file.\n| Property
+          | Description| \n|  --- | ---  |\n| **type** | Must be set to \u0022timerTrigger\u0022.
+          This property is set automatically when you create the trigger in the Azure
+          portal. |\n| **direction** | Must be set to \u0022in\u0022. This property
+          is set automatically when you create the trigger in the Azure portal. |\n|
+          **name** | The name of the variable that represents the timer object in
+          function code. |\n| **schedule** | A NCRONTAB expression or a TimeSpan value.
+          A \u0060TimeSpan\u0060 can be used only for a function app that runs on
+          an App Service Plan. You can put the schedule expression in an app setting
+          and set this property to the app setting name wrapped in **%** signs, as
+          in this example: \u0022%ScheduleAppSetting%\u0022. For more information,
+          see [Work with application settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings).
+          |\n| **runOnStartup** | If \u0060true\u0060, the function is invoked when
+          the runtime starts. For example, the runtime starts when the function app
+          wakes up after going idle due to inactivity, when the function app restarts
+          due to function changes, and when the function app scales out. *Use with
+          caution.***runOnStartup** should rarely if ever be set to \u0060true\u0060,
+          especially in production. |\n| **useMonitor** | Set to \u0060true\u0060
+          or \u0060false\u0060 to indicate whether the schedule should be monitored.
+          Schedule monitoring persists schedule occurrences to aid in ensuring the
+          schedule is maintained correctly even when function app instances restart.
+          If not set explicitly, the default is \u0060true\u0060 for schedules that
+          have a recurrence interval greater than or equal to 1 minute. For schedules
+          that trigger more than once per minute, the default is \u0060false\u0060.
+          |\n\nWhen you\u0027re developing locally, add your application settings
+          in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
+          in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"},{"title":"Timer
+          trigger for Azure Functions (programming-language-javascript)","content":"#
+          Timer trigger for Azure Functions (programming-language-javascript)\n##
+          Configuration\n### **Model v4**\nThe following table explains the properties
+          that you can set on the \u0060options\u0060 object passed to the \u0060app.timer()\u0060
+          method.\n| Property | Description| \n|  --- | ---  |\n| **schedule** | A
+          NCRONTAB expression or a TimeSpan value. A \u0060TimeSpan\u0060 can be used
+          only for a function app that runs on an App Service Plan. You can put the
+          schedule expression in an app setting and set this property to the app setting
+          name wrapped in **%** signs, as in this example: \u0022%ScheduleAppSetting%\u0022.
+          For more information, see [Work with application settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings).
+          |\n| **runOnStartup** | If \u0060true\u0060, the function is invoked when
+          the runtime starts. For example, the runtime starts when the function app
+          wakes up after going idle due to inactivity, when the function app restarts
+          due to function changes, and when the function app scales out. *Use with
+          caution.***runOnStartup** should rarely if ever be set to \u0060true\u0060,
+          especially in production. |\n| **useMonitor** | Set to \u0060true\u0060
+          or \u0060false\u0060 to indicate whether the schedule should be monitored.
+          Schedule monitoring persists schedule occurrences to aid in ensuring the
+          schedule is maintained correctly even when function app instances restart.
+          If not set explicitly, the default is \u0060true\u0060 for schedules that
+          have a recurrence interval greater than or equal to 1 minute. For schedules
+          that trigger more than once per minute, the default is \u0060false\u0060.
+          |\n","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"},{"title":"Timer
+          trigger for Azure Functions (programming-language-typescript)","content":"#
+          Timer trigger for Azure Functions (programming-language-typescript)\n##
+          Configuration\n### **Model v3**\nThe following table explains the binding
+          configuration properties that you set in the *function.json* file.\n| Property
+          | Description| \n|  --- | ---  |\n| **type** | Must be set to \u0022timerTrigger\u0022.
+          This property is set automatically when you create the trigger in the Azure
+          portal. |\n| **direction** | Must be set to \u0022in\u0022. This property
+          is set automatically when you create the trigger in the Azure portal. |\n|
+          **name** | The name of the variable that represents the timer object in
+          function code. |\n| **schedule** | A NCRONTAB expression or a TimeSpan value.
+          A \u0060TimeSpan\u0060 can be used only for a function app that runs on
+          an App Service Plan. You can put the schedule expression in an app setting
+          and set this property to the app setting name wrapped in **%** signs, as
+          in this example: \u0022%ScheduleAppSetting%\u0022. For more information,
+          see [Work with application settings](https://learn.microsoft.com/azure/azure-functions/functions-how-to-use-azure-function-app-settings#settings).
+          |\n| **runOnStartup** | If \u0060true\u0060, the function is invoked when
+          the runtime starts. For example, the runtime starts when the function app
+          wakes up after going idle due to inactivity, when the function app restarts
+          due to function changes, and when the function app scales out. *Use with
+          caution.***runOnStartup** should rarely if ever be set to \u0060true\u0060,
+          especially in production. |\n| **useMonitor** | Set to \u0060true\u0060
+          or \u0060false\u0060 to indicate whether the schedule should be monitored.
+          Schedule monitoring persists schedule occurrences to aid in ensuring the
+          schedule is maintained correctly even when function app instances restart.
+          If not set explicitly, the default is \u0060true\u0060 for schedules that
+          have a recurrence interval greater than or equal to 1 minute. For schedules
+          that trigger more than once per minute, the default is \u0060false\u0060.
+          |\n\nWhen you\u0027re developing locally, add your application settings
+          in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
+          in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"}]}'
+        error: null
+      - type: reasoning
+        id: rs_bf931ed6dd8c9846
+        content:
+        - type: reasoning_text
+          text: 'The user asked me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'', then reply DONE. I''ve done
+            that. Now I just need to reply DONE.
+
+            '
+        summary: []
+      - type: message
+        id: msg_b26c939a63f9129e
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            DONE'
+          annotations: []
+          logprobs: []
       usage:
-        input_tokens: 308
-        output_tokens: 31
-        total_tokens: 339
+        input_tokens: 6540
+        output_tokens: 42
+        total_tokens: 6582
         input_tokens_details:
           cached_tokens: 0
-          cache_write_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
       error: null
       previous_response_id: null
-      conversation:
-        id: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -1051,7 +1357,149 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082161
+      completed_at: 1798515958
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 1.0
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 1.0
+      reasoning: null
+      max_output_tokens: 4096
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t9
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
+      object: conversation
+      created_at: 1798515958
+      metadata: {}
+- filename: t10
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3.8-27B-FP8
+      store: true
+      stream: false
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        require_approval: always
+        allowed_tools:
+        - microsoft_docs_search
+      max_output_tokens: 4096
+      conversation: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
+      input: Call microsoft_docs_search exactly once with the query 'Azure Functions
+        timer trigger'. Do not call any other tool. Then reply DONE.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2bfe7-a3d7-7210-bc47-183895a50b32
+      object: response
+      created_at: 1798515960
+      model: Qwen/Qwen3.8-27B-FP8
+      status: completed
+      output:
+      - type: mcp_list_tools
+        id: mcpl_01a2bfe7-a664-78a2-9420-34fb46c04cf9
+        server_label: microsoft_learn
+        tools:
+        - name: microsoft_docs_search
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          annotations:
+            read_only: true
+      - type: reasoning
+        id: rs_9a758a31ef753725
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'' and then reply DONE.
+
+            '
+        summary: []
+      - type: mcp_approval_request
+        id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
+        server_label: microsoft_learn
+        name: microsoft_docs_search
+        arguments: '{"query": "Azure Functions timer trigger"}'
+      usage:
+        input_tokens: 510
+        output_tokens: 63
+        total_tokens: 573
+        input_tokens_details:
+          cached_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 0
+      incomplete_details: null
+      error: null
+      previous_response_id: null
+      conversation:
+        id: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: mcp
+        server_label: microsoft_learn
+        server_url: https://learn.microsoft.com/api/mcp
+        allowed_tools:
+        - microsoft_docs_search
+        require_approval: always
+      tool_choice: auto
+      completed_at: 1798515960
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1076,7 +1524,7 @@ turns:
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -1087,10 +1535,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      conversation: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
+      conversation: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        approval_request_id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         approve: true
     headers:
       accept: '*/*'
@@ -1102,19 +1550,19 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: resp_01a2a60c-6d16-7820-b251-3b8346b6c3b1
+      id: resp_01a2bfe7-ad26-7e81-8ddc-18df4af8b59d
       object: response
-      created_at: 1798082224
-      model: gpt-5.6-sol
+      created_at: 1798515965
+      model: Qwen/Qwen3.8-27B-FP8
       status: completed
       output:
       - type: mcp_call
-        id: mcp_01a2a60c-6d17-79a3-8357-3fc5e1d0fa6b
+        id: mcp_01a2bfe7-ad27-7c93-b729-ced80ceef8b5
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
         status: completed
-        approval_request_id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        approval_request_id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         output: '{"results":[{"title":"Timer trigger for Azure Functions (programming-language-csharp)","content":"#
           Timer trigger for Azure Functions (programming-language-csharp)\n## Usage\n|
           Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher) | \u0060AzureFunctionsWebHost__hostid\u0060
@@ -1412,33 +1860,43 @@ turns:
           in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
           in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"}]}'
         error: null
+      - type: reasoning
+        id: rs_a6259b70c46b6494
+        content:
+        - type: reasoning_text
+          text: 'The user asked me to call the tool exactly once and then reply DONE.
+            I''ve done that.
+
+            '
+        summary: []
       - type: message
-        id: msg_0310054264a6c509006b2c8e72fd1487d2873fad4b961b88ef
+        id: msg_b556f99b47b06218
         role: assistant
-        phase: final_answer
         status: completed
         content:
         - type: output_text
-          text: DONE
+          text: '
+
+
+            DONE'
           annotations: []
           logprobs: []
       usage:
-        input_tokens: 6026
-        output_tokens: 5
-        total_tokens: 6031
+        input_tokens: 6566
+        output_tokens: 25
+        total_tokens: 6591
         input_tokens_details:
-          cached_tokens: 6023
-          cache_write_tokens: 0
+          cached_tokens: 0
         output_tokens_details:
           reasoning_tokens: 0
       incomplete_details: null
       error: null
       previous_response_id: null
       conversation:
-        id: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
+        id: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
       instructions: null
       max_tool_calls: null
-      service_tier: default
+      service_tier: auto
       tools:
       - type: mcp
         server_label: microsoft_learn
@@ -1447,7 +1905,7 @@ turns:
         - microsoft_docs_search
         require_approval: always
       tool_choice: auto
-      completed_at: 1798082224
+      completed_at: 1798515965
       truncation: disabled
       parallel_tool_calls: false
       text:
@@ -1469,7 +1927,7 @@ turns:
 - filename: t12
   request:
     method: GET
-    path: /v1/conversations/conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4/items
+    path: /v1/conversations/conv_01a2bfe7-a304-7743-8d00-2971299ffe3b/items
     query_params:
       order: asc
     body: {}
@@ -1485,7 +1943,7 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_01a2a60c-6cad-76e3-8142-bef4f2164866
+        id: msg_01a2bfe7-ac43-7610-88cc-849382a1e810
         role: user
         status: completed
         content:
@@ -1493,7 +1951,7 @@ turns:
           text: Call microsoft_docs_search exactly once with the query 'Azure Functions
             timer trigger'. Do not call any other tool. Then reply DONE.
       - type: mcp_list_tools
-        id: mcpl_01a2a60c-6978-7380-8ea9-33790a91de70
+        id: mcpl_01a2bfe7-a664-78a2-9420-34fb46c04cf9
         server_label: microsoft_learn
         tools:
         - name: microsoft_docs_search
@@ -1521,23 +1979,32 @@ turns:
                 default: null
           annotations:
             read_only: true
+      - type: reasoning
+        id: rs_9a758a31ef753725
+        content:
+        - type: reasoning_text
+          text: 'The user wants me to call microsoft_docs_search exactly once with
+            the query ''Azure Functions timer trigger'' and then reply DONE.
+
+            '
+        summary: []
       - type: mcp_approval_request
-        id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
       - type: mcp_approval_response
-        id: mcpa_01a2a60d-6304-79a2-99c1-90ab12b59578
-        approval_request_id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        id: mcpa_01a2bfe7-bd49-7d63-a121-3025414b66af
+        approval_request_id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         approve: true
         reason: null
       - type: mcp_call
-        id: mcp_01a2a60c-6d17-79a3-8357-3fc5e1d0fa6b
+        id: mcp_01a2bfe7-ad27-7c93-b729-ced80ceef8b5
         server_label: microsoft_learn
         name: microsoft_docs_search
-        arguments: '{"query":"Azure Functions timer trigger"}'
+        arguments: '{"query": "Azure Functions timer trigger"}'
         status: completed
-        approval_request_id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        approval_request_id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         output: '{"results":[{"title":"Timer trigger for Azure Functions (programming-language-csharp)","content":"#
           Timer trigger for Azure Functions (programming-language-csharp)\n## Usage\n|
           Functions version | Setting| \n|  --- | ---  |\n| 2.x (and higher) | \u0060AzureFunctionsWebHost__hostid\u0060
@@ -1835,26 +2302,37 @@ turns:
           in the [local.settings.json file](https://learn.microsoft.com/azure/azure-functions/functions-develop-local#local-settings-file)
           in the \u0060Values\u0060 collection.\nCaution","contentUrl":"https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#configuration"}]}'
         error: null
+      - type: reasoning
+        id: rs_a6259b70c46b6494
+        content:
+        - type: reasoning_text
+          text: 'The user asked me to call the tool exactly once and then reply DONE.
+            I''ve done that.
+
+            '
+        summary: []
       - type: message
-        id: msg_0310054264a6c509006b2c8e72fd1487d2873fad4b961b88ef
+        id: msg_b556f99b47b06218
         role: assistant
-        phase: final_answer
         status: completed
         content:
         - type: output_text
-          text: DONE
+          text: '
+
+
+            DONE'
           annotations: []
           logprobs: []
       has_more: false
-      first_id: msg_01a2a60c-6cad-76e3-8142-bef4f2164866
-      last_id: msg_0310054264a6c509006b2c8e72fd1487d2873fad4b961b88ef
+      first_id: msg_01a2bfe7-ac43-7610-88cc-849382a1e810
+      last_id: msg_b556f99b47b06218
 - filename: t13
   request:
     method: POST
     path: /v1/responses
     query_params: {}
     body:
-      model: gpt-5.6-sol
+      model: Qwen/Qwen3.8-27B-FP8
       store: true
       stream: false
       tools:
@@ -1865,10 +2343,10 @@ turns:
         allowed_tools:
         - microsoft_docs_search
       max_output_tokens: 4096
-      conversation: conv_01a2a60c-67c3-7f42-b14c-f8f4986ed2a4
+      conversation: conv_01a2bfe7-a304-7743-8d00-2971299ffe3b
       input:
       - type: mcp_approval_response
-        approval_request_id: mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699
+        approval_request_id: mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2
         approve: true
     headers:
       accept: '*/*'
@@ -1881,7 +2359,7 @@ turns:
       content-type: application/json
     body:
       error:
-        message: Duplicate MCP approval response for request ID mcpr_01a2a60c-6cac-77d1-b7e6-b9991ccf6699.
+        message: Duplicate MCP approval response for request ID mcpr_01a2bfe7-ac43-7610-88cc-8483aaaa88f2.
         type: invalid_request_error
         param: null
         code: null
