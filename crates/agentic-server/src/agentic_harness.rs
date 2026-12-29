@@ -38,6 +38,9 @@ pub(crate) fn prepare_codex_home(
     let gateway_url = format!("{}/v1", gateway_url.trim_end_matches('/'));
     let catalog_path = root.join("model_catalog.json");
     let config_path = root.join("config.toml");
+    // A single advertised limit applies to both windows. Keep the launcher defaults for older catalogs.
+    let window = capabilities.context_window.filter(|&tokens| tokens > 0);
+    let maximum = capabilities.max_context_window.filter(|&tokens| tokens > 0);
     let catalog = serde_json::json!({
         "models": [{
             "slug": model,
@@ -55,8 +58,8 @@ pub(crate) fn prepare_codex_home(
             // constrained decoding. Codex falls back to editing via the shell tool.
             "web_search_tool_type": "text",
             "shell_type": "local",
-            "context_window": 32768,
-            "max_context_window": 262_144,
+            "context_window": window.or(maximum).unwrap_or(32_768),
+            "max_context_window": maximum.or(window).unwrap_or(262_144),
             "base_instructions": "",
             "support_verbosity": false,
             "supports_image_detail_original": false,
@@ -230,6 +233,8 @@ mod tests {
         CodexModelCapabilities {
             slug: slug.to_owned(),
             input_modalities,
+            context_window: None,
+            max_context_window: None,
             supports_reasoning_summaries: false,
             supported_reasoning_levels: Vec::new(),
         }
@@ -503,6 +508,34 @@ mod tests {
     }
 
     #[test]
+    fn codex_catalog_preserves_gateway_context_windows() {
+        for (window, maximum, expected) in [
+            (Some(8192), Some(8192), [8192, 8192]),
+            (Some(65_536), Some(131_072), [65_536, 131_072]),
+            (Some(49_152), None, [49_152, 49_152]),
+            (None, Some(16_384), [16_384, 16_384]),
+            (None, None, [32_768, 262_144]),
+            (Some(0), Some(-1), [32_768, 262_144]),
+        ] {
+            let mut entry = serde_json::json!({"slug": "model", "input_modalities": ["text"]});
+            if let Some(tokens) = window {
+                entry["context_window"] = tokens.into();
+            }
+            if let Some(tokens) = maximum {
+                entry["max_context_window"] = tokens.into();
+            }
+            let capabilities = serde_json::from_value(entry).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            prepare_codex_home(root.path(), "http://localhost:9000", "model", &capabilities, None).unwrap();
+            let catalog: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.path().join("model_catalog.json")).unwrap()).unwrap();
+            let model = &catalog["models"][0];
+            assert_eq!(model["context_window"], expected[0]);
+            assert_eq!(model["max_context_window"], expected[1]);
+        }
+    }
+
+    #[test]
     fn codex_catalog_preserves_summary_support_from_gateway_discovery() {
         for advertised in [Some(false), Some(true), None] {
             let mut entry = serde_json::json!({"slug":"model", "input_modalities":["text"]});
@@ -528,6 +561,8 @@ mod tests {
         let configured = CodexModelCapabilities {
             slug: "Qwen/test".to_owned(),
             input_modalities: InputModalities::Text,
+            context_window: None,
+            max_context_window: None,
             supports_reasoning_summaries: true,
             supported_reasoning_levels: vec![
                 CodexReasoningLevel {

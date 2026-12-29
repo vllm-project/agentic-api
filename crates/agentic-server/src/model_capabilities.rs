@@ -79,6 +79,10 @@ pub struct CodexModelCapabilities {
     pub slug: String,
     /// The modalities the gateway resolved for this model.
     pub input_modalities: InputModalities,
+    /// Default context window in tokens, when advertised by the gateway.
+    pub context_window: Option<i64>,
+    /// Largest context window in tokens, when advertised by the gateway.
+    pub max_context_window: Option<i64>,
     /// Whether Codex may request reasoning summaries and encrypted reasoning.
     #[serde(default)]
     pub supports_reasoning_summaries: bool,
