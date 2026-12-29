@@ -109,6 +109,7 @@ impl FunctionHandler {
                     | ToolDeclaration::WebSearch(_)
                     | ToolDeclaration::WebFetch(_)
                     | ToolDeclaration::FileSearch(_)
+                    | ToolDeclaration::History(_)
                     | ToolDeclaration::CodeInterpreter(_)
                     | ToolDeclaration::Shell(_)
                     | ToolDeclaration::Computer(_)

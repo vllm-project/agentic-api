@@ -58,6 +58,8 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
                 turn_id: None,
                 agent_id: None,
                 session_visibility: None,
+                session_input_state: None,
+                session_input_id: None,
                 tenant_id: None,
             }],
             Some(&conversation_id),
@@ -116,12 +118,11 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
                 return Err(sqlx::Error::Configuration("SQLite persistence is read-only".into()));
             }
             for statement in [
-                "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at FROM agent_sessions LIMIT 0",
-                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata FROM agent_session_turns LIMIT 0",
-                "SELECT id, session_id, request_key, payload, held, cancel_turn_id FROM agent_session_requests LIMIT 0",
+                "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at, record_type, store_name, store_members, active_history_store FROM agent_sessions LIMIT 0",
+                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata, history_enabled, request_keys, cancel_requested FROM agent_session_turns LIMIT 0",
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
-                "SELECT id, session_id, turn_id, agent_id, session_visibility FROM items LIMIT 0",
+                "SELECT id, session_id, turn_id, agent_id, session_visibility, session_input_state, session_input_id FROM items LIMIT 0",
                 "SELECT id, background_status, background_owner, background_lease_expires_at FROM responses LIMIT 0",
                 "SELECT id, created_at, data, content_type, content_base64, purpose FROM file_search_files LIMIT 0",
                 "SELECT file_id, owner_token, intent, lease_expires_at FROM file_search_blob_cleanup LIMIT 0",
@@ -150,10 +151,6 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('agent_session_turns', 'INSERT'), \
                          ('agent_session_turns', 'UPDATE'), \
                          ('agent_session_turns', 'DELETE'), \
-                         ('agent_session_requests', 'SELECT'), \
-                         ('agent_session_requests', 'INSERT'), \
-                         ('agent_session_requests', 'UPDATE'), \
-                         ('agent_session_requests', 'DELETE'), \
                          ('message_threads', 'SELECT'), \
                          ('message_threads', 'INSERT'), \
                          ('message_threads', 'UPDATE'), \
@@ -189,7 +186,7 @@ const REQUIRED_PRIVILEGES_QUERY: &str = "WITH required(table_name, privilege) AS
                          ('file_search_vec_map', 'DELETE') \
                  ) \
                  SELECT current_setting('transaction_read_only') = 'off' \
-                    AND COUNT(table_relation.oid) = 45 \
+                    AND COUNT(table_relation.oid) = 41 \
                     AND COALESCE(BOOL_AND( \
                         has_table_privilege(current_user, table_relation.oid, required.privilege) \
                     ), false) \

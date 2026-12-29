@@ -14,6 +14,7 @@ use crate::executor::ExecuteRequest;
 use crate::executor::ExecutionContext;
 use crate::executor::engine::MAX_GATEWAY_TOOL_ROUNDS;
 use crate::executor::relay::{RelayLimits, StreamRelay};
+use crate::types::agent_sessions::history::HistoryAccess;
 use crate::types::agent_sessions::{
     AgentsRequestPayload, SessionEventData, SessionItem, SessionResource, SessionStatus, SessionTurn,
     SessionTurnIdentity, TurnStatus,
@@ -62,7 +63,13 @@ impl AgentSessionHandler {
             let pending = self.apply_pending(tenant, &mut session, turn, channel).await?;
             if pending.cancel {
                 return self
-                    .finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
+                    .finish_turn(
+                        tenant,
+                        turn,
+                        channel,
+                        (TurnStatus::Cancelled, SessionStatus::Idle),
+                        None,
+                    )
                     .await;
             }
             turn.status = TurnStatus::InProgress;
@@ -84,15 +91,27 @@ impl AgentSessionHandler {
             let Some(response) = response else {
                 self.apply_pending(tenant, &mut session, turn, channel).await?;
                 return self
-                    .finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
+                    .finish_turn(
+                        tenant,
+                        turn,
+                        channel,
+                        (TurnStatus::Cancelled, SessionStatus::Idle),
+                        None,
+                    )
                     .await;
             };
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            // Scheduling uses published history: hosted function calls already have answers and need no client action.
+            let items = self.store.items(id, true).await?;
+            let answered = SessionItem::answered_calls(items.iter().map(|record| &record.item));
             let mut failed_calls = false;
             for output in response.output {
                 if let Some(item) = SessionItem::from_output(output, &turn.id)? {
+                    if !item.is_unanswered_call(&answered) {
+                        continue;
+                    }
                     match item.required_action() {
                         Some(action) => session.required_actions.push(action),
                         None => failed_calls |= item.failed,
@@ -143,8 +162,14 @@ impl AgentSessionHandler {
         loop {
             let pending = self.apply_pending(tenant, session, turn, channel).await?;
             if pending.cancel || cancel.is_cancelled() {
-                self.finish_turn(tenant, turn, channel, TurnStatus::Cancelled, None)
-                    .await?;
+                self.finish_turn(
+                    tenant,
+                    turn,
+                    channel,
+                    (TurnStatus::Cancelled, SessionStatus::Idle),
+                    None,
+                )
+                .await?;
                 return Ok(true);
             }
             if session.required_actions.is_empty() {
@@ -256,7 +281,10 @@ impl AgentSessionHandler {
 impl AgentRequestContext {
     async fn execute(&self, handler: &AgentSessionHandler, offset: usize) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
-        let request = RequestPayload::try_from(self.request.clone())?;
+        let mut request = RequestPayload::try_from(self.request.clone())?;
+        if let Some(tools) = self.request.agent.as_ref().and_then(|agent| agent.tools.as_deref()) {
+            request.history_access = HistoryAccess::for_turn(&self.identity, tools).map(Arc::new);
+        }
         let relay = StreamRelay::session(
             self.identity.clone(),
             Arc::clone(&self.channel),

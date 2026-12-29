@@ -20,6 +20,7 @@ use crate::types::io::InputMessage;
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
 use futures::{Stream, StreamExt};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -44,6 +45,8 @@ pub(super) struct AgentPipeline {
     pub(super) control: Option<RunControlReceiver>,
     pub(super) steering: Option<ResponseEventSink>,
     pub(super) request: RequestContext,
+    /// Hosted tool failures carried to session persistence without altering model-facing items.
+    pub(super) tool_failures: HashMap<String, String>,
     tool_search_state: Option<ToolSearchState>,
     relay: StreamRelay,
     round: Option<RoundIngestion>,
@@ -111,6 +114,7 @@ impl AgentPipeline {
     ) -> Self {
         Self {
             request,
+            tool_failures: HashMap::new(),
             tool_search_state,
             relay,
             round: None,

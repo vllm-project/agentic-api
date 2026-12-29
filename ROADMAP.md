@@ -204,10 +204,6 @@ The gateway passes the 17 published Open Responses acceptance cases when run
 sequentially against a vLLM-backed deployment. The following work remains before
 claiming broader compatibility:
 
-- Report effective response parameters from the actual upstream execution. A
-  schema-complete response must not silently substitute gateway defaults for
-  model or backend defaults
-  ([#434](https://github.com/vllm-project/agentic-api/issues/434)).
 - Run the acceptance suite under concurrent HTTP and WebSocket traffic with
   representative vLLM capacity, and make timeouts and resource limits explicit
   ([#435](https://github.com/vllm-project/agentic-api/issues/435)).

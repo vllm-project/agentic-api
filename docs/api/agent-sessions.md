@@ -103,14 +103,17 @@ and uses the configured [search provider](../guides/web-search.md). HTTP MCP use
 the shared MCP discovery/execution path, preserves the structured MCP result, and
 supports `connection_origin: "service"` with an unauthenticated transport.
 `tool_search` uses the shared registry to discover deferred functions. Mixed requests
-can use web search, MCP, and client functions through the same execution loop.
+can use web search, MCP, client functions and history through the same execution loop.
+The `history` declaration is accepted only in `agent.tools` on Agents requests. It is rejected
+by Responses and Conversations. Admitted history tools become function definitions at the shared
+inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
 saved agents, multi-agent configuration, budgets, and execution environments are not
 enabled by this first implementation. Requests that enable these capabilities receive validation errors.
 
 ## Execution and deployment
 
-Sessions reuse Responses rehydration, inference, tools, and canonical item storage.
+Sessions reuse Responses rehydration, inference, tools, and shared item storage.
 The shared `items` table carries session, turn, and agent identifiers. Session and turn
 tables hold typed lifecycle fields; checkpoints are reconstructed in memory from items
 and typed execution metadata. Completed turn state and public-history visibility commit together.
@@ -131,42 +134,122 @@ buffer fills, after an `error` event identifies the interrupted delivery; client
 retrieve saved items and turns afterward. Waiting for client tool results releases
 the inference slot until execution resumes.
 
-## Memory and history extension plan
+A required MCP setup failure leaves the session itself `failed`. New input events then
+return HTTP 409 with code `session_failed`, including after updating the session's tools.
+Create a new session to resume work after correcting the tool configuration.
 
-Memory and history APIs are tracked in [#689](https://github.com/vllm-project/agentic-api/issues/689)
-and [#690](https://github.com/vllm-project/agentic-api/issues/690), including their tool integration.
-The current session schema keeps
-their future ownership independent of session history. The contracts below come from the
-[OpenAI memory and history guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history)
-and API references; table names and indexes are implementation proposals, not OpenAI requirements.
+## History stores
 
-| Resource | Proposed persistence | Existing data reused |
+A history store groups sessions in one project. The sessions own their messages and
+turns. Use the same authenticated identity for each request. As with Sessions,
+verified OIDC principals have separate scopes. Deployments using the default tenant
+share a scope, so distinct bearer tokens alone do not create separate projects.
+
+| Method | Path | Result |
 | --- | --- | --- |
-| Memory store | `agent_memory_stores`: tenant, ID, creation time, nullable name and typed metadata | Common store management types and pagination infrastructure |
-| History store | `agent_history_stores`: the same management fields | Common store management types and pagination infrastructure |
-| Memory note | `agent_memory_notes`: store, ID, path, content, revision, creation/update times | Existing storage transaction and typed codec conventions |
-| History membership | `agent_history_store_sessions`: tenant, store and session identifiers | Session resources and the canonical `items` rows |
+| POST | `/v1/agents/history_stores` | Create a store. Both `name` and the string map `metadata` are optional. |
+| GET | `/v1/agents/history_stores` | List stores in this scope. |
+| GET | `/v1/agents/history_stores/{store_id}` | Return the store, including its creation time. |
+| POST | `/v1/agents/history_stores/{store_id}` | Rename the store or replace its entire metadata map. Omitted fields keep their values. An empty map clears metadata. |
+| GET | `/v1/agents/history_stores/{store_id}/sessions` | Return a page of full session objects. |
+| DELETE | `/v1/agents/history_stores/{store_id}` | Remove the store and its memberships. Source sessions, turns and items remain accessible. |
 
-Store management will support creation, listing, retrieval, and name/metadata updates
-for both resource types. History also has a documented store deletion operation.
-The reference currently does not document memory-store deletion; do not infer that route
-from symmetry. Store metadata updates replace the supplied map. Omitted fields remain
-unchanged. Store lists and history-store session lists use `page`/`next` with `has_more`,
-including possibly empty intermediate pages; they must not reuse the session list's
-`after` cursor contract. Both resource types can share their typed management fields
-while retaining distinct resource identities and endpoint contracts.
+Both list routes take `limit` (1–100, default 20) and an opaque `page` cursor.
+Follow `next` while `has_more` is true, even if `data` is empty. A page of deleted
+sessions, for example, can precede another page of live sessions. Use each cursor
+on the same collection that returned it. Session item lists still use `after`.
 
-History membership groups existing sessions without copying their messages. Removing
-a store removes membership and derived search data, never the source sessions. Session
-deletion must prevent subsequent history retrieval of its removed items. Search references
-use the stable public pair `{session_id, item_id}`, independently of database occurrence
-IDs, output indexes, or inference response IDs. A future index must read canonical public
-history and preserve those references; it must not become a second rehydration source.
-Store membership and source reads must enforce the same tenant boundary. Membership
-cardinality, attachment changes, indexing visibility, and deletion edge cases require
-provider recordings before implementation.
+For example, this loop prints each enrolled session ID. It requires `jq`,
+`GATEWAY_API_KEY` and the `STORE_ID` returned by the gateway.
 
-Memory notes are separate from conversation and session items. Note listing
+```bash
+url="http://localhost:8000/v1/agents/history_stores/$STORE_ID/sessions"
+args=(--data-urlencode "limit=20")
+while true; do
+  batch=$(curl -fsSG "$url" -H "Authorization: Bearer $GATEWAY_API_KEY" \
+    "${args[@]}") || break
+  jq -r '.data[].id' <<< "$batch"
+  jq -e '.has_more' <<< "$batch" >/dev/null || break
+  cursor=$(jq -er '.next' <<< "$batch") || break
+  args=(--data-urlencode "limit=20" --data-urlencode "page=$cursor")
+done
+```
+
+### Share a fact between sessions
+
+Create the first session with this body at `POST /v1/agents/sessions`.
+
+```json
+{
+  "agent": {"model": "YOUR_SERVED_MODEL", "tools": [{"type": "history"}]},
+  "input": "My suitcase tag is ZX721. Remember it and reply OK."
+}
+```
+
+Save the new `agent.tools[0].store_id` and wait for the session to become idle.
+Create another session with the same model and that store ID.
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "tools": [{"type": "history", "store_id": "histstore_REPLACE_ME"}]
+  },
+  "input": "Search history for suitcase, read the original message and tell me my tag."
+}
+```
+
+The gateway executes the following functions through the shared Responses tool
+loop. Each call and its output have the same `call_id`. Only client-executed
+functions require a reply from your application.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `history.search` | `query`, optional `session_id`, `limit`, and `cursor` | `hits`, `partial`, `next_cursor`; each hit has `ref`, `snippet`, `created_at` |
+| `history.list` | `session_id`, optional `limit` and `cursor` | `items` with references, roles and snippets, plus `next_cursor` |
+| `history.read` | `ref: {session_id, turn_id, item_id}`, optional `offset` and `limit_chars` | `ref`, `text`, `created_at`, `next_offset` |
+
+Pass references and cursors back exactly as returned; OpenAI history references need not equal
+IDs listed by the source session's `/items` endpoint. Each read rechecks project ownership and
+store access. Missing, deleted, or inaccessible sources produce a failed tool call and output
+with `error: "History session is unavailable"`. Store management returns HTTP 404 for a missing
+store; attaching one to a session returns HTTP 400. Only one history tool declaration is accepted.
+
+### Storage, deletion and parity limits
+
+The two Agents-specific tables are `agent_sessions` and `agent_session_turns`. Store metadata
+and membership extend agent records; history content remains in the existing `items` table.
+Standalone stores do not need a session. Removing a history tool retains membership, switching
+stores retains both memberships, and an update that omits the active store ID reuses it.
+Only turns admitted with history enabled are available through the history tool. Deleting a
+store leaves its sessions, turns, and items intact. Deleting a session makes its source history
+unavailable; text already delivered to another session remains in that session's own items.
+
+Search currently scans published user and assistant text using case-insensitive substring
+matching. This preserves storage ownership but does not reproduce OpenAI's search ranking.
+There is no second transcript table or search index. Pagination uses opaque cursors and reads
+support character offsets. History calls use the shared tool loop and require no client reply.
+
+Migration 0016 also replaces the former request queue table: accepted messages and tool results
+are stored once as pending item rows; turns retain cancellation state and retry keys. The old
+request table is dropped without converting queued requests. Older gateway versions cannot use
+the updated schema. Paired recordings cover attachment, validation, tool results, continuation,
+store switching and deletion during pending client calls. Search ranking and indexing latency
+are not equivalent to OpenAI. Saved-agent defaults and multi-agent Sessions depend on support
+in the underlying Sessions API.
+
+## Memory store extension plan
+
+[Memory stores and notes](https://github.com/vllm-project/agentic-api/issues/689)
+remain separate work. A memory store would hold tenant-scoped management fields
+and notes with their own ID, path, content, revision and timestamps. Memory
+instructions belong to the tool configuration. The
+[memory store reference](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve)
+does not currently document a memory store deletion route.
+
+Memory notes have their own typed content and revisions. The planned storage extension uses
+store records in `agent_sessions` and the shared `items` model through `AgentStore`, without
+duplicating session transcripts. Note listing
 returns metadata, while retrieval includes content. Updates and deletion require
 `expected_revision`; use a transactional compare-and-set so stale edits cannot overwrite
 newer notes. Note pagination uses `after`/`last_id`, unlike store pagination. Path collision,
@@ -174,30 +257,16 @@ revision conflict, and retry behavior need paired provider/gateway recordings. I
 the guide warns that an edit can take effect before a `503` response; read the note before
 retrying such an edit.
 
-The future `memory` and `history` tool declarations resolve `store_id` within the same
-tenant. Omitting the ID requests a new store; omitting the tool enables no store. Each
-tool can be configured independently. Saved-agent inheritance and per-session replacement
-of `agent.tools` must resolve the effective store attachments at session creation, using
-the existing typed agent settings. Memory instructions belong to the tool configuration,
-not to the store resource. Do not add guessed store fields to current session rows.
-
-Execution will register the hosted memory/history functions through the existing tool
-registry and engine. Their public calls and results use the same canonical function-call
-items, persistence, streaming, and multi-agent attribution as other tools. The follow-up
-PR must record store management, cross-session retrieval, note revision conflicts, tenant
-isolation, empty-page continuation, deletion independence, and stable search references
-against both OpenAI and the gateway before claiming parity.
-
-Reference contracts: [memory stores](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve),
-[history stores](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/history_stores/methods/retrieve),
-[note updates](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/subresources/notes/methods/update),
-and [history-store deletion](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/history_stores/methods/delete).
-
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
-records the same scenarios against OpenAI and the gateway. Eight YAML files group the
-twenty scenarios into lifecycle, streaming, tools, and validation for each provider.
+records the same scenarios against OpenAI and the gateway. Run the `history-stores`
+group separately in an isolated test project for each provider. The live test
+`test_agent_history_live.py` executes fresh requests through a running gateway and compares
+them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
+does not support multi-agent Sessions, and the OpenAI reference did not finish within the
+recording deadline. The existing groups cover lifecycle, streaming, tools,
+validation and pending client actions.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
 reused from Responses fixtures. Fixtures cover lifecycle,

@@ -44,6 +44,18 @@ api_route_group!(documented_public_routes {
 });
 
 api_route_group!(documented_retrieval_routes {
+    "/v1/agents/history_stores" => [
+        post(crate::handler::http::agent_sessions::stores::create_history_store),
+        get(crate::handler::http::agent_sessions::stores::list_history_stores),
+    ],
+    "/v1/agents/history_stores/{store_id}" => [
+        get(crate::handler::http::agent_sessions::stores::retrieve_history_store),
+        post(crate::handler::http::agent_sessions::stores::update_history_store),
+        delete(crate::handler::http::agent_sessions::stores::delete_history_store),
+    ],
+    "/v1/agents/history_stores/{store_id}/sessions" => [
+        get(crate::handler::http::agent_sessions::stores::list_history_members),
+    ],
     "/v1/agents/sessions" => [
         post(crate::handler::http::agent_sessions::create),
         get(crate::handler::http::agent_sessions::pages::sessions),

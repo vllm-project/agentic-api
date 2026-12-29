@@ -4,13 +4,14 @@
 //! mapping to public `web_search_call` output items. [`provider`] defines the
 //! private provider contract, normalized result types, and the response helpers every provider shares. [`args`]
 //! parses the model's arguments; provider modules ([`you`], [`brave`], [`tavily`], [`searxng`],
-//! [`serply`], [`keenable`], [`sofya`]) shape requests and map responses.
+//! [`serply`], [`keenable`], [`sofya`], [`searchapi`]) shape requests and map responses.
 
 pub(crate) mod args;
 pub(crate) mod brave;
 pub(crate) mod keenable;
 pub(crate) mod provider;
 mod query_timeout;
+pub(crate) mod searchapi;
 pub(crate) mod searxng;
 pub(crate) mod serply;
 pub(crate) mod sofya;
@@ -38,6 +39,7 @@ use self::provider::{
     read_response_limited,
 };
 use self::query_timeout::WEB_SEARCH_QUERY_TIMEOUT;
+use self::searchapi::SearchApiSearchProvider;
 use self::searxng::SearxngSearchProvider;
 use self::serply::SerplySearchProvider;
 use self::sofya::SofyaSearchProvider;
@@ -266,6 +268,12 @@ impl WebSearchHandler {
                 provider_ceiling,
             )),
             WebSearchProviderKind::Sofya => Arc::new(SofyaSearchProvider::from_values(
+                client,
+                config.api_key.clone(),
+                config.base_url.clone(),
+                provider_ceiling,
+            )),
+            WebSearchProviderKind::SearchApi => Arc::new(SearchApiSearchProvider::from_values(
                 client,
                 config.api_key.clone(),
                 config.base_url.clone(),

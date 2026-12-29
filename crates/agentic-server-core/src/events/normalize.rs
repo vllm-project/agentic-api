@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use super::types::{EventFrame, EventPayload, SSEEventType, SSEItemType, ShellCommandUpdate, WireEvent};
 use super::{ClassifiedSseLine, SseLine};
 use crate::types::io::{AgentMessageContent, OutputItem};
+use crate::types::request_response::ResponseSampling;
 use crate::utils::common::{deserialize_from_str_opt, deserialize_from_value_opt, serialize_to_value};
 
 impl TryFrom<WireEvent> for EventFrame {
@@ -199,6 +200,18 @@ fn extract_response_payload(json: &Value) -> EventPayload {
             .filter(|v| !v.is_null())
             .and_then(|v| deserialize_from_value_opt(v.clone())),
         service_tier: json_str_opt(response, "service_tier"),
+        sampling: response_sampling(response),
+    }
+}
+
+/// The sampling values an upstream response object reports. A malformed value reads as not reported.
+pub(crate) fn response_sampling(response: &Value) -> ResponseSampling {
+    ResponseSampling {
+        top_p: response["top_p"].as_f64(),
+        presence_penalty: response["presence_penalty"].as_f64(),
+        frequency_penalty: response["frequency_penalty"].as_f64(),
+        top_logprobs: response["top_logprobs"].as_i64(),
+        temperature: response["temperature"].as_f64(),
     }
 }
 

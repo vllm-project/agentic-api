@@ -63,6 +63,8 @@ pub(crate) fn chat_request(
         sampling_params: SamplingParams {
             temperature: sampling_float(request.temperature, "temperature")?,
             top_p: sampling_float(request.top_p, "top_p")?,
+            presence_penalty: sampling_float(request.presence_penalty, "presence_penalty")?,
+            frequency_penalty: sampling_float(request.frequency_penalty, "frequency_penalty")?,
             max_tokens: request.max_output_tokens,
             ignore_eos: request.ignore_eos.unwrap_or(false),
             stop_token_ids: stops.token_ids,

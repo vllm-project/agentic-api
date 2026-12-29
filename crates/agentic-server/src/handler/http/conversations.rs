@@ -19,6 +19,9 @@ struct CreateConversationPayload {
     /// Detection only: Sessions history cannot be selected through conversation creation.
     #[serde(default)]
     session_id: RequestField<RejectedValue>,
+    /// Conversations contain items; tool declarations belong to execution requests.
+    #[serde(default)]
+    tools: RequestField<RejectedValue>,
     #[serde(default)]
     store: Option<serde_json::Value>,
     #[serde(default)]
@@ -57,6 +60,9 @@ pub async fn create_conversation(State(state): State<AppState>, req: Request) ->
 
     if !payload.session_id.is_missing() {
         return executor_error_response(UnsupportedParameterError::UnknownParameter("session_id").into());
+    }
+    if !payload.tools.is_missing() {
+        return executor_error_response(UnsupportedParameterError::UnknownParameter("tools").into());
     }
     if payload.store.as_ref().and_then(serde_json::Value::as_bool) == Some(false) {
         return executor_error_response(ExecutorError::InvalidRequest("conversations require store=true".into()));

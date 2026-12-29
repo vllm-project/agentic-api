@@ -23,6 +23,16 @@ fn usage() -> ChatTokenUsage {
     }
 }
 
+fn sampling() -> EffectiveSampling {
+    EffectiveSampling {
+        temperature: 0.6,
+        top_p: 0.95,
+        max_tokens: 64,
+        presence_penalty: 0.0,
+        frequency_penalty: 0.1,
+    }
+}
+
 fn done(finish_reason: FinishReason) -> ChatEvent {
     ChatEvent::Done {
         message: AssistantMessage::default(),
@@ -106,7 +116,7 @@ impl DirectInferenceBackend for ConvertedBackend {
         control: GenerationControl,
     ) -> BoxFuture<'a, ExecutorResult<EventStream>> {
         Box::pin(async move {
-            let mut adapter = EventAdapter::new(&control.response_id, &control.request_id, "test");
+            let mut adapter = EventAdapter::new(&control.response_id, &control.request_id, "test", sampling());
             let frames = self
                 .0
                 .iter()
@@ -159,6 +169,16 @@ async fn native_blocks_and_calls_share_core_assembly_without_index_collisions_or
         assert_eq!(usage.input_tokens_details.cached_tokens, 7);
         assert_eq!(usage.input_tokens_details.cache_write_tokens, Some(3));
         assert_eq!(usage.output_tokens_details.reasoning_tokens, 2);
+        let fields = serde_json::to_value(&response.standard_fields).unwrap();
+        for (field, value) in [
+            ("temperature", json!(0.6)),
+            ("top_p", json!(0.95)),
+            ("presence_penalty", json!(0.0)),
+            ("frequency_penalty", json!(0.1)),
+            ("top_logprobs", json!(0)),
+        ] {
+            assert_eq!(fields[field], value, "{field}");
+        }
         if status == "incomplete" {
             assert_eq!(
                 response.incomplete_details.unwrap().reason.as_deref(),
@@ -181,7 +201,7 @@ fn invalid_native_usage_and_engine_failures_cannot_become_successful_responses()
     assert!(response_usage(invalid).is_err());
     for finish in [FinishReason::Abort, FinishReason::Error(None)] {
         assert!(
-            EventAdapter::new("resp", "attempt", "test")
+            EventAdapter::new("resp", "attempt", "test", sampling())
                 .convert(done(finish))
                 .is_err()
         );
@@ -189,8 +209,19 @@ fn invalid_native_usage_and_engine_failures_cannot_become_successful_responses()
 }
 
 #[test]
+fn reported_sampling_is_what_vllm_resolved_without_later_engine_adjustments() {
+    for (temperature, expected) in [(0.0, 0.0), (0.001, 0.001)] {
+        let reported = response_sampling(EffectiveSampling {
+            temperature,
+            ..sampling()
+        });
+        assert_eq!((reported.temperature, reported.top_p), (Some(expected), Some(0.95)));
+    }
+}
+
+#[test]
 fn native_event_stream_contains_complete_part_and_call_lifecycles() {
-    let mut adapter = EventAdapter::new("resp", "attempt", "test");
+    let mut adapter = EventAdapter::new("resp", "attempt", "test", sampling());
     let frames: Vec<_> = sample_events(FinishReason::Stop(None))
         .into_iter()
         .flat_map(|event| adapter.convert(event).unwrap())

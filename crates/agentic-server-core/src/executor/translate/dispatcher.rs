@@ -76,6 +76,9 @@ impl TranslationDispatcher {
             SSEEventType::ResponseFailed | SSEEventType::ResponseIncomplete => StreamTerminalState::Aborted,
             _ => self.terminal,
         };
+        if let EventPayload::Response { sampling, .. } = &frame.payload {
+            self.context.report_sampling(*sampling);
+        }
         let mut translated = match &frame.payload {
             EventPayload::OutputItemAdded {
                 item_id,
@@ -224,6 +227,7 @@ impl TranslationDispatcher {
             | ToolType::WebSearch
             | ToolType::WebFetch
             | ToolType::FileSearch
+            | ToolType::History
             | ToolType::CodeInterpreter => return Ok(self.start_gateway_call(name, output_index)),
         };
         let frames = Self::translate_tool_event(

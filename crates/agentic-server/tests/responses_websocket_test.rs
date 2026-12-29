@@ -493,8 +493,10 @@ mod steering {
             events.push(json!({"type":"response.output_item.added", "output_index":index, "item":opening}));
             events.push(json!({"type":"response.output_item.done", "output_index":index, "item":item}));
         }
-        events.push(json!({"type":"response.completed",
-            "response":{"id":"upstream_search", "status":"completed"}}));
+        events.push(
+            json!({"type":"response.completed", "response":{"id":"upstream_search", "status":"completed",
+            "service_tier":"priority", "temperature":0.6}}),
+        );
         let mut body = String::new();
         for event in &events {
             write!(body, "data: {event}\n\n").unwrap();
@@ -547,6 +549,11 @@ mod steering {
         assert_eq!(completed_calls, 2);
         assert_eq!(terminal["response"]["id"], parent);
         assert_eq!(terminal["response"]["incomplete_details"]["reason"], "steered");
+        assert_eq!(
+            terminal["response"]["service_tier"], "priority",
+            "the inference had ended"
+        );
+        assert_eq!(terminal["response"]["temperature"], 0.6);
         let output = terminal["response"]["output"].as_array().unwrap();
         assert_eq!(output.len(), 2);
         assert!(
@@ -1685,6 +1692,33 @@ async fn websocket_preserves_actual_service_tier_without_inheriting_request_tier
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0]["service_tier"], "priority");
     assert!(requests[1].get("service_tier").is_none());
+}
+
+#[tokio::test]
+async fn websocket_reports_the_upstream_sampling_values_before_the_requested_ones() {
+    let upstream = sse_response("resp_upstream", "msg_upstream", "OK")
+        .replace("\"status\":", "\"temperature\":0.6,\"top_p\":null,\"status\":");
+    let mock = MockResponsesServer::start(vec![upstream]).await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    send_json(
+        &mut ws,
+        json!({"type":"response.create", "model":"test-model", "input":"hello", "temperature":0.3, "top_p":0.5}),
+    )
+    .await;
+    let events = recv_until_completed(&mut ws).await;
+    let mut responses: Vec<Value> = events
+        .iter()
+        .filter_map(|event| event.get("response").cloned())
+        .collect();
+    assert_eq!(responses.len(), 2, "{events:?}");
+    let stored = format!("{gateway_url}/v1/responses/{}", responses[0]["id"].as_str().unwrap());
+    responses.push(reqwest::get(stored).await.unwrap().json().await.unwrap());
+    for response in responses {
+        assert_eq!(response["temperature"], 0.6, "{response}");
+        assert_eq!(response["top_p"], 0.5, "{response}");
+    }
 }
 
 #[tokio::test]

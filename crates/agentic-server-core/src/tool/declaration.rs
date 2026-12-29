@@ -9,12 +9,15 @@
 //! concrete type. What MCP discovery records on a declaration travels back to
 //! a Responses request through [`record_discovered_mcp_tools`], so no wire
 //! type carries tool-layer behaviour and no API-specific variant leaks into
-//! the other API's wire enum. The Messages-only `web_fetch` declaration lives
-//! here, in [`ToolDeclaration::WebFetch`].
+//! the other API's wire enum. Messages-only `web_fetch` and admitted Agents-only
+//! history live here, in [`ToolDeclaration::WebFetch`] and [`ToolDeclaration::History`].
+
+use std::sync::Arc;
 
 use super::ToolError;
 use super::mcp::messages::validate_connector;
 use crate::tool::messages::{GatewayToolMap, UpstreamServerTools, is_native_web_fetch_type};
+use crate::types::agent_sessions::history::HistoryAccess;
 use crate::types::messages::mcp::MessagesMcpToolset;
 use crate::types::messages::parameters::McpServer;
 use crate::types::messages::request::ToolParam;
@@ -46,6 +49,8 @@ pub enum ToolDeclaration {
     /// Gateway-executed page fetch, declared only through the Messages seam.
     WebFetch(WebFetchToolParam),
     FileSearch(FileSearchToolParam),
+    /// Agents-only history access, granted by session admission; never a Responses wire tool.
+    History(Arc<HistoryAccess>),
     CodeInterpreter(CodeInterpreterToolParam),
     Shell(ShellToolParam),
     Computer(ComputerToolParam),
@@ -72,6 +77,7 @@ impl ToolDeclaration {
             | Self::Computer(_)
             | Self::Namespace(_)
             | Self::Custom(_)
+            | Self::History(_)
             | Self::Unsupported => None,
         }
     }
@@ -91,6 +97,7 @@ impl ToolDeclaration {
             | Self::Computer(_)
             | Self::Namespace(_)
             | Self::Custom(_)
+            | Self::History(_)
             | Self::Unsupported => None,
         }
     }
@@ -169,10 +176,13 @@ pub fn responses_declarations(tools: &[ResponsesTool]) -> Vec<ToolDeclaration> {
 /// Record what MCP discovery found back into a Responses request's wire
 /// declarations, so the discovered tools go upstream and are stored with the
 /// request. `declarations` are the request's tools as [`responses_declarations`]
-/// converted them, in the same order, after the registry was built from them;
+/// converted them, in the same order, after the registry was built from them.
+/// Admitted Agents history has no wire counterpart and is excluded;
 /// each `mcp` pair carries its discovered tools across and every other kind is
 /// left as the client declared it.
-pub fn record_discovered_mcp_tools(declarations: Vec<ToolDeclaration>, tools: &mut [ResponsesTool]) {
+pub fn record_discovered_mcp_tools(mut declarations: Vec<ToolDeclaration>, tools: &mut [ResponsesTool]) {
+    // Internal Agents declarations have no corresponding Responses wire entry.
+    declarations.retain(|declaration| !matches!(declaration, ToolDeclaration::History(_)));
     debug_assert_eq!(
         declarations.len(),
         tools.len(),
@@ -587,7 +597,7 @@ mod tests {
             {"type": "computer"},
             {"type": "namespace", "name": "tools"},
             {"type": "custom", "name": "raw"},
-            {"type": "something_new"}
+            {"type": "unknown"}
         ]));
         let converted = responses_declarations(&tools);
         let kinds: Vec<Option<ToolType>> = converted.iter().map(ToolDeclaration::tool_type).collect();

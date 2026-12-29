@@ -55,7 +55,7 @@ flowchart LR
 ## ✨ Key Features
 
 - 🔄 **Stateful conversations**: the server manages history through `previous_response_id` or the Conversations API, so clients stop replaying full transcripts.
-- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
+- 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, SearchApi, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
 - 🤝 **Multi-agent orchestration**: one Responses request can spawn and coordinate subagents server-side ([details](#-multi-agent-responses)).
 - 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
 - 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
@@ -74,6 +74,7 @@ flowchart LR
 | `POST /v1/responses/{id}/cancel` | Cancel a background response |
 | `POST /v1/responses/compact` | Compact direct input or a stored response chain |
 | `/v1/conversations` · `/v1/conversations/{id}/items` | Conversations API |
+| `/v1/agents/sessions` · `/v1/agents/history_stores` | [Search and read messages across enrolled sessions](docs/api/agent-sessions.md#history-stores) |
 | `POST /v1/messages` · `POST /v1/messages/count_tokens` | Anthropic Messages API with a server-side loop for gateway-owned tools |
 | `/v1/files` · `/v1/vector_stores` | Files and vector stores for the `file_search` tool ([guide](docs/api/file-search.md)) |
 | `GET /v1/models` · `GET /v1/models/{model}` | Model listing from the upstream |

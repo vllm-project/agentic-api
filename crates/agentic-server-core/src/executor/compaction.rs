@@ -32,7 +32,7 @@ use crate::types::io::{
     CompactionItem, InOutItem, InputContent, InputItem, InputMessage, InputMessageContent, OutputItem, ResponseUsage,
     ResponsesInput,
 };
-use crate::types::request_response::{CompactRequest, CompactedResponse, RequestPayload};
+use crate::types::request_response::{CompactRequest, CompactedResponse, RequestPayload, ResponseSampling};
 use crate::utils::common::{utcnow_str, uuid7_str};
 
 const COMPACTION_PROMPT: &str = "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a concise handoff summary that preserves current progress, decisions, constraints, unresolved work, and critical references for the next model. Return only the summary.";
@@ -81,22 +81,29 @@ impl ResponseCheckpoint {
     }
 }
 
+/// What the upstream reported for a summary request. A response that only compacts shows these as its own.
+#[derive(Default)]
+pub(crate) struct SummaryInference {
+    pub(crate) usage: ResponseUsage,
+    pub(crate) service_tier: Option<String>,
+    pub(crate) sampling: ResponseSampling,
+}
+
 /// A summarized history: the user messages its window keeps, the compaction item that stands in for the rest, and
-/// the summary request's usage and service tier.
+/// the inference that wrote it.
 pub(crate) struct CompactedWindow {
     pub(crate) retained: Vec<InputItem>,
     pub(crate) compaction: CompactionItem,
-    pub(crate) usage: ResponseUsage,
-    pub(crate) service_tier: Option<String>,
+    pub(crate) inference: SummaryInference,
 }
 
 impl CompactedWindow {
     /// The compaction item that carries this window, as `OpenAI`'s opaque item carries its state, with the summary
-    /// request's usage and service tier.
-    pub(crate) fn into_carrying_item(self) -> serde_json::Result<(CompactionItem, ResponseUsage, Option<String>)> {
+    /// inference.
+    pub(crate) fn into_carrying_item(self) -> serde_json::Result<(CompactionItem, SummaryInference)> {
         let compaction =
             CompactionItem::carrying(self.compaction.id, self.compaction.encrypted_content, self.retained)?;
-        Ok((compaction, self.usage, self.service_tier))
+        Ok((compaction, self.inference))
     }
 }
 
@@ -177,8 +184,11 @@ pub(crate) async fn summarize_items(
                 id: Some(uuid7_str("cmp_")),
                 encrypted_content: summary,
             },
-            usage: response.usage.unwrap_or_default(),
-            service_tier: response.service_tier,
+            inference: SummaryInference {
+                usage: response.usage.unwrap_or_default(),
+                service_tier: response.service_tier,
+                sampling: response.standard_fields.sampling,
+            },
         })
     }
     .await;
@@ -229,11 +239,11 @@ pub(super) async fn maybe_compact_context(
     )
     .await?;
     // The model and every later turn see the kept user messages through the item.
-    let (compaction, usage, _) = window.into_carrying_item()?;
+    let (compaction, inference) = window.into_carrying_item()?;
     let mut model_input = vec![InputItem::Compaction(compaction.clone())];
     model_input.extend(open_calls);
     ctx.enriched_request.input = ResponsesInput::from(model_input);
-    Ok(Some((compaction, usage)))
+    Ok(Some((compaction, inference.usage)))
 }
 
 /// Compact direct input or a stored previous-response chain into a reusable item window.
@@ -311,12 +321,12 @@ pub async fn compact_response(
     Box::pin(persist(ctx, TurnOutput::Compaction, tool_search_metadata, exec_ctx)).await?;
 
     Ok(CompactedResponse {
-        service_tier: window.service_tier,
+        service_tier: window.inference.service_tier,
         id: response_id,
         object: "response.compaction".to_owned(),
         created_at: utcnow_str(),
         output,
-        usage: window.usage,
+        usage: window.inference.usage,
     })
 }
 

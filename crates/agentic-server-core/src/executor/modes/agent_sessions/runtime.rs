@@ -15,6 +15,7 @@ use http::HeaderMap;
 use super::execution::AgentRequestContext;
 use super::{AgentSessionHandler, SessionError, SessionResult};
 use crate::executor::ExecutionContext;
+use crate::executor::error::ExecutorError;
 pub(super) use crate::executor::response_events::session::SessionChannel;
 pub use crate::executor::response_events::session::SessionSubscription;
 use crate::types::agent_sessions::{
@@ -217,15 +218,33 @@ impl AgentSessionHandler {
             }
             Some(Err(error)) => {
                 tracing::warn!(session_id = %context.identity.session_id, %error, "managed session turn failed");
+                let setup_failed = matches!(&error, SessionError::Executor(source) if matches!(source.as_ref(), ExecutorError::McpListToolsFailed(_)));
+                if setup_failed {
+                    turn.started_at = None;
+                }
                 let failure = self
                     .finish_turn(
                         &context.identity.tenant_id,
                         turn,
                         &context.channel,
-                        TurnStatus::Failed,
-                        Some(TurnError {
-                            code: "server_error".into(),
-                            message: "Session execution failed.".into(),
+                        (
+                            TurnStatus::Failed,
+                            if setup_failed {
+                                SessionStatus::Failed
+                            } else {
+                                SessionStatus::Idle
+                            },
+                        ),
+                        Some(if setup_failed {
+                            TurnError {
+                                code: "internal_error".into(),
+                                message: "An internal error occurred.".into(),
+                            }
+                        } else {
+                            TurnError {
+                                code: "server_error".into(),
+                                message: "Session execution failed.".into(),
+                            }
                         }),
                     )
                     .await;
@@ -285,9 +304,10 @@ impl AgentSessionHandler {
         tenant: &str,
         turn: &mut SessionTurn,
         channel: &SessionChannel,
-        status: TurnStatus,
+        status: (TurnStatus, SessionStatus),
         error: Option<TurnError>,
     ) -> SessionResult<()> {
+        let (status, session_status) = status;
         if status != TurnStatus::Completed {
             self.fail_unanswered_calls(turn).await?;
         }
@@ -314,7 +334,10 @@ impl AgentSessionHandler {
         };
         let session = loop {
             let (mut session, revision) = self.current(tenant, &turn.session_id).await?;
-            session.status = SessionStatus::Idle;
+            session.status = session_status;
+            session.error = (session_status == SessionStatus::Failed)
+                .then(|| turn.error.as_ref().map(|error| error.message.clone()))
+                .flatten();
             session.required_actions.clear();
             session.last_active_at = utcnow_str();
             if let Some(usage) = turn.usage {
@@ -325,7 +348,10 @@ impl AgentSessionHandler {
             }
         };
         channel.emit(event)?;
-        Ok(channel.emit(SessionEventData::Idle { session })?)
+        if session_status == SessionStatus::Idle {
+            channel.emit(SessionEventData::Idle { session })?;
+        }
+        Ok(())
     }
 
     async fn fail_unanswered_calls(&self, turn: &SessionTurn) -> SessionResult<()> {

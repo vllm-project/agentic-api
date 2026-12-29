@@ -9,6 +9,7 @@ use super::*;
 fn request_projection_preserves_reasoning_tools_and_sampling() {
     let request: RequestPayload = serde_json::from_value(json!({
         "model":"test", "instructions":"be helpful", "temperature":0.0, "top_p":0.9,
+        "presence_penalty":0.5, "frequency_penalty":-0.25,
         "max_output_tokens":42, "parallel_tool_calls":true, "cache_salt":"tenant",
         "reasoning":{"effort":"high"},
         "tools":[{"type":"custom","name":"echo"}], "tool_choice":{"type":"custom","name":"echo"},
@@ -43,6 +44,8 @@ fn request_projection_preserves_reasoning_tools_and_sampling() {
     assert_eq!(chat.tool_context.effective_tools[0].name, "echo");
     assert!(matches!(&chat.tool_context.tool_choice, ChatToolChoice::Function { name } if name == "echo"));
     assert_eq!(chat.sampling_params.temperature, Some(0.0));
+    assert_eq!(chat.sampling_params.presence_penalty, Some(0.5));
+    assert_eq!(chat.sampling_params.frequency_penalty, Some(-0.25));
     assert_eq!(chat.sampling_params.max_tokens, Some(42));
     assert!(chat.sampling_params.structured_outputs.is_none());
     assert_eq!(chat.cache_salt.as_deref(), Some("tenant"));

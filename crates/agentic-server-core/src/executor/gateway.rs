@@ -73,6 +73,8 @@ pub(super) struct GatewayCallResult {
     pub(super) follow_up_output: Option<OutputItem>,
     /// A call refused by `max_tool_calls` that the public response does not show.
     pub(super) omitted: bool,
+    /// Failure text retained for APIs that expose hosted function results.
+    pub(super) error: Option<String>,
 }
 
 impl GatewayCallResult {
@@ -83,6 +85,7 @@ impl GatewayCallResult {
             public_output,
             follow_up_output: None,
             omitted,
+            error: None,
         }
     }
 }
@@ -397,23 +400,29 @@ impl GatewayScheduler {
                 call.name, self.timeout
             )))
         });
-        let (output, status) = match dispatched {
-            Ok(output) => (output, GatewayCallStatus::Completed),
-            Err(error) => (
-                execution_error_output(&call, &error.into_call_failure_message()?)?,
-                GatewayCallStatus::Failed,
-            ),
+        let (output, status, error) = match dispatched {
+            Ok(output) => (output, GatewayCallStatus::Completed, None),
+            Err(error) => {
+                let message = error.into_call_failure_message()?;
+                (
+                    execution_error_output(&call, &message)?,
+                    GatewayCallStatus::Failed,
+                    Some(message),
+                )
+            }
         };
         enforce_gateway_tool_output_size(output.output.len())?;
+        response_budget.consume(error.as_ref().map_or(0, String::len))?;
         // The turn keeps both the model's text and the public result.
         response_budget.consume(output.output.len() + output.public_output.as_ref().map_or(0, String::len))?;
         let public_output = binding.public_output(&call, &output, status);
-        let result = GatewayCallResult::new(
+        let mut result = GatewayCallResult::new(
             item_index,
             vec![InputItem::FunctionCallOutput(output.into())],
             public_output,
             false,
         );
+        result.error = error;
         Ok((result, status))
     }
 }
@@ -438,6 +447,7 @@ fn planned_call_result(
         public_output: Some(result.completed_output()),
         follow_up_output,
         omitted: false,
+        error: None,
     })
 }
 
@@ -2006,6 +2016,7 @@ mod tests {
             follow_up_output: None,
             public_output: Some(final_item),
             omitted: false,
+            error: None,
         }];
         super::emit_gateway_completed_events(&results, &plans, &mut relay)
             .await
@@ -2067,6 +2078,7 @@ mod tests {
                 Some(crate::types::io::McpCallError::tool_execution("boom")),
             ))),
             omitted: false,
+            error: None,
         }];
         let (sender, mut receiver) = mpsc::channel(32);
         let mut relay = StreamRelay::client(sender, RelayLimits::default());

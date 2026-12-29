@@ -75,8 +75,12 @@ async fn explicit_compaction_initializes_a_tree_without_running_agents() {
             {"type":"compaction_trigger"}
         ]))
         .unwrap();
+        (request.temperature, request.top_p) = (Some(0.3), Some(0.5));
         let compacted = response(request, exec.clone()).await;
         assert_eq!(compacted.usage.unwrap().total_tokens, 3);
+        let fields = serde_json::to_value(&compacted.standard_fields).unwrap();
+        assert_eq!(fields["temperature"], 0.6);
+        assert_eq!(fields["top_p"], 1.0, "the summary ran without the request's value");
         assert!(matches!(compacted.output.as_slice(), [OutputItem::Compaction(item)]
             if item.agent.as_ref().unwrap().agent_name == "/root"));
         let tree = stored_tree(&compacted.id, &exec).await;
@@ -119,11 +123,14 @@ async fn automatic_compaction_is_attributed_and_usage_is_counted_once() {
                 type_: "compaction".into(),
                 compact_threshold: Some(1),
             }]),
+            temperature: Some(0.3),
             ..Default::default()
         };
         let result = tokio::time::timeout(Duration::from_secs(10), response(request.clone(), exec.clone())).await;
         let result = result.unwrap();
         assert_eq!(result.usage.unwrap().total_tokens, 6);
+        let temperature = result.standard_fields.sampling.temperature;
+        assert_eq!(temperature, Some(0.7), "the answer's, not its summary's");
         assert!(matches!(result.output.first(), Some(OutputItem::Compaction(item))
         if item.agent.as_ref().is_some_and(|agent| agent.agent_name == "/root")));
         assert_eq!(result.output.len(), 2);

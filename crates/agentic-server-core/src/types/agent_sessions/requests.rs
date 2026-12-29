@@ -274,9 +274,7 @@ impl AgentsRequestPayload {
         if let Some(compaction) = &agent.compaction {
             SessionRequestError::reject_unknown(&compaction.extra, "agent.compaction.")?;
         }
-        for (index, tool) in agent.tools.iter().flatten().enumerate() {
-            tool.validate(index)?;
-        }
+        AgentTool::validate_all(agent.tools.as_deref().unwrap_or_default())?;
         if self.input.is_none() {
             return Err(SessionRequestError::invalid(
                 "conversation-only sessions currently require initial input",
@@ -381,9 +379,7 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
             })?,
             input,
             instructions: agent.instructions,
-            tools: agent
-                .tools
-                .map(|tools| tools.iter().map(AgentTool::responses).collect()),
+            tools: agent.tools.as_deref().map(AgentTool::responses),
             reasoning: Some(Box::new(ReasoningConfig {
                 effort: reasoning.effort,
                 summary: reasoning.summary,

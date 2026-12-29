@@ -103,6 +103,8 @@ pub enum Turn {
     Search,
     /// Hold the request open until [`Model::release`], then answer.
     Hold(&'static str),
+    /// Report a failed response.
+    Fail,
 }
 
 /// Counts a held request that ends without being released: the gateway dropped it.
@@ -149,6 +151,14 @@ fn search_call() -> Value {
     })
 }
 
+fn failure() -> Value {
+    json!({
+        "id": "resp_upstream", "object": "response", "created_at": 1, "model": "test-model",
+        "status": "failed", "temperature": 0.6, "service_tier": "priority", "output": [],
+        "error": {"code": "server_error", "message": "engine stopped"}
+    })
+}
+
 impl Model {
     pub async fn start(script: Vec<Turn>) -> Self {
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
@@ -184,6 +194,7 @@ impl Model {
                         axum::Json(match turn {
                             Turn::Answer(text) => answer(text),
                             Turn::Search => search_call(),
+                            Turn::Fail => failure(),
                             Turn::Hold(text) => {
                                 let mut probe = DropProbe { dropped, armed: true };
                                 release.acquire().await.expect("release semaphore open").forget();
