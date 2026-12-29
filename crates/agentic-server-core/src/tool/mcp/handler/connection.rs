@@ -1,23 +1,17 @@
-//! A handler's connection lifecycle: schemas alone, a ready client, or connection on first use.
+//! What a handler can execute with: schemas alone, a ready client, or a server connected on first use.
 
-use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
-use tokio::sync::OnceCell;
-
-use super::McpHandler;
+use super::{McpHandler, operation_error};
 use crate::tool::ToolError;
-use crate::tool::mcp::{McpClient, McpClientPool, McpServerEntry};
+use crate::tool::mcp::{McpClient, McpError, McpOperation, McpServerConnection};
 use crate::types::tools::McpResultFormat;
 
 pub(super) enum McpConnection {
     SpecOnly,
     Ready(Arc<McpClient>),
-    Deferred {
-        entry: Box<McpServerEntry>,
-        propagate_trace_context: bool,
-        client: OnceCell<Arc<McpClient>>,
-    },
+    Deferred(Arc<McpServerConnection>),
 }
 
 impl McpHandler {
@@ -37,49 +31,33 @@ impl McpHandler {
         }
     }
 
-    /// A retained listing needs schemas now, but a connection only if a tool is called.
-    pub(crate) fn deferred(entry: McpServerEntry, propagate_trace_context: bool) -> Self {
+    pub(crate) fn deferred(server: Arc<McpServerConnection>) -> Self {
         Self {
             result_format: McpResultFormat::Text,
-            connection: McpConnection::Deferred {
-                entry: Box::new(entry),
-                propagate_trace_context,
-                client: OnceCell::new(),
-            },
+            connection: McpConnection::Deferred(server),
         }
     }
 }
 
 impl McpConnection {
-    pub(super) async fn client(&self, server_label: &str) -> Result<&Arc<McpClient>, ToolError> {
-        match self {
-            Self::SpecOnly => Err(ToolError::Config(
-                "MCP tool spec-only handler cannot execute tools".to_owned(),
-            )),
-            Self::Ready(client) => Ok(client),
-            Self::Deferred {
-                entry,
-                propagate_trace_context,
-                client,
-            } => {
-                client
-                    .get_or_try_init(|| async {
-                        let servers = HashMap::from([(server_label.to_owned(), entry.as_ref().clone())]);
-                        let pool = if *propagate_trace_context {
-                            McpClientPool::from_config(servers).await
-                        } else {
-                            McpClientPool::from_request_entries(servers).await
-                        };
-                        pool.get(server_label).cloned().ok_or_else(|| {
-                            ToolError::Execution(format!(
-                                "MCP server '{server_label}' failed to connect: {}",
-                                pool.connection_error(server_label)
-                                    .unwrap_or("unknown connection error")
-                            ))
-                        })
-                    })
-                    .await
+    pub(super) async fn run<T, F>(
+        &self,
+        server_label: &str,
+        operation: McpOperation,
+        request: impl Fn(Arc<McpClient>) -> F,
+    ) -> Result<T, ToolError>
+    where
+        F: Future<Output = Result<T, McpError>>,
+    {
+        let result = match self {
+            Self::SpecOnly => {
+                return Err(ToolError::Config(
+                    "MCP tool spec-only handler cannot execute tools".to_owned(),
+                ));
             }
-        }
+            Self::Ready(client) => request(Arc::clone(client)).await.map_err(Arc::new),
+            Self::Deferred(server) => server.run(request).await,
+        };
+        result.map_err(|error| operation_error(server_label, operation, &error))
     }
 }

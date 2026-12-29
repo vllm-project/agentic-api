@@ -109,11 +109,11 @@ impl McpClient {
 }
 ```
 
-### `McpClientPool`
+### `McpServerEntry`
 
-`McpClientPool` owns clients keyed by `server_label`. Request-scoped HTTP clients are constructed from
-`McpToolParam`. Gateway configuration can construct HTTP or stdio clients through an `McpServerEntry` under
-`~/.agentic-api/config.toml`; a request selects one by declaring the configured `server_label` without a `server_url`.
+`McpServerEntry` describes how to connect to one server. A request's `McpToolParam` yields an HTTP entry. Gateway
+configuration under `~/.agentic-api/config.toml` can hold HTTP or stdio entries; a request selects one by declaring the
+configured `server_label` without a `server_url`.
 Connection details from gateway configuration take precedence and cannot be overridden by a request. Configured
 `allowed_tools` form a policy ceiling that a request may narrow but cannot expand, and configured
 `require_approval = "never"` lets a request omit its approval setting. A request's own `require_approval` is a typed
@@ -150,11 +150,26 @@ continues. An empty listing from an operator-configured server is not cached, so
 `McpHandler` has one responsibility: normalize and execute discovered MCP tools, and lower `mcp` `tool_choice`
 selectors to the functions those tools are offered as.
 
-`McpHandler` owns a `McpConnection`: spec-only, a ready `Arc<McpClient>`, or a deferred connection shared through
-an initialization cell. A spec-only handler exists for `ToolDeclaration::to_function_tools()` normalization.
+`McpHandler` owns a `McpConnection`: spec-only, a ready `Arc<McpClient>`, or a deferred `McpServerConnection` shared by
+the server's tools. A spec-only handler exists for `ToolDeclaration::to_function_tools()` normalization.
 Deferred handlers restore schemas from successful listing history and connect only on execution. Configured
 connections propagate trace context; request-declared connections do not. Each executable handler invokes the
 discovered tool through `tools/call`.
+
+`McpServerConnection` replaces a lost connection, and each new one resolves the host again and pins the addresses it
+finds. Concurrent callers share one connection attempt and its outcome, and a failed attempt is followed by a new one on
+the next call.
+
+| Loss | Effect |
+| --- | --- |
+| The stdio process exited, closing its stdout | Calls fail until the client has closed the old process, then the next one starts a new process |
+| The pinned addresses accept no connection within 10 seconds | The call is sent on a new connection |
+| The connection fails after the call was sent | The call fails, because it may have run; later calls run normally |
+
+A server that moved while something else still answers at its old address is not detected.
+
+Reconnecting does not list the tools again: a configured server's discovered tools stay cached until the gateway
+restarts.
 
 During execution, the registry entry supplies `McpDiscoveredToolParam`, which contains:
 

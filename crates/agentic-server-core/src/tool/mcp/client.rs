@@ -3,6 +3,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use http::header::{HeaderName, HeaderValue};
@@ -21,7 +22,7 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use super::bounded_http::BoundedMcpHttpClient;
+use super::bounded_http::{BoundedMcpHttpClient, is_unsent};
 use super::propagation::W3cPropagation;
 
 #[cfg(feature = "mcp-test-support")]
@@ -29,6 +30,8 @@ use super::propagation::W3cPropagation;
 pub mod test_support;
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
+/// Below [`TOOL_TIMEOUT`], so that a call to a silent address still has time to run on a new connection.
+const SOCKET_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_LIST_TOOLS_PAGES: usize = 32;
 
@@ -92,6 +95,20 @@ pub enum McpError {
     UnexpectedResponse { operation: McpOperation },
 }
 
+impl McpError {
+    /// Whether the request never left the gateway because no connection to the server could be opened.
+    pub(super) fn is_undelivered(&self) -> bool {
+        let Self::Operation {
+            source: ServiceError::TransportSend(transport),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        transport.error.downcast_ref().is_some_and(is_unsent)
+    }
+}
+
 #[derive(Clone)]
 struct AgenticMcpClientHandler;
 
@@ -110,6 +127,7 @@ pub struct McpClient {
     tool_timeout: Duration,
     /// Whether `tools/call` carries the caller's trace context and baggage.
     propagate_trace_context: bool,
+    retired: Arc<AtomicBool>,
 }
 
 impl McpClient {
@@ -145,7 +163,11 @@ impl McpClient {
             }
             config = config.custom_headers(custom_headers);
         }
-        let transport = StreamableHttpClientTransport::with_client(BoundedMcpHttpClient::new(http_client), config);
+        let retired = Arc::<AtomicBool>::default();
+        let transport = StreamableHttpClientTransport::with_client(
+            BoundedMcpHttpClient::new(http_client, Arc::clone(&retired)),
+            config,
+        );
         let service = AgenticMcpClientHandler
             .serve(transport)
             .await
@@ -155,6 +177,7 @@ impl McpClient {
             inner: Arc::new(service),
             tool_timeout: TOOL_TIMEOUT,
             propagate_trace_context: false,
+            retired,
         })
     }
 
@@ -224,6 +247,7 @@ impl McpClient {
             inner: Arc::new(service),
             tool_timeout: TOOL_TIMEOUT,
             propagate_trace_context: false,
+            retired: Arc::default(),
         })
     }
 
@@ -236,6 +260,15 @@ impl McpClient {
     pub fn with_trace_context_propagation(mut self) -> Self {
         self.propagate_trace_context = true;
         self
+    }
+
+    /// Fails requests still queued. The transport sends one at a time, so each would wait out a connect timeout.
+    pub(super) fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    pub(super) fn is_lost(&self) -> bool {
+        self.retired.load(Ordering::Acquire) || self.inner.peer().is_transport_closed()
     }
 
     /// Lists all tools exposed by the connected MCP server, following cursor-based pagination.
@@ -376,6 +409,7 @@ fn http_client_for_literal_address() -> Result<http_client::Client, McpError> {
 fn http_client_builder() -> http_client::ClientBuilder {
     let builder = http_client::Client::builder()
         .no_proxy()
+        .connect_timeout(SOCKET_CONNECT_TIMEOUT)
         .redirect(http_client::redirect::Policy::none());
     #[cfg(feature = "mcp-test-support")]
     let builder = test_support::apply_root_certificate(builder);

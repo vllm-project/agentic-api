@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::{StreamExt, stream::BoxStream};
 use http::header::{HeaderName, HeaderValue, WWW_AUTHENTICATE};
@@ -28,11 +30,20 @@ const MAX_MCP_HTTP_MESSAGE_BYTES: usize = MAX_GATEWAY_TOOL_OUTPUT_BYTES;
 #[derive(Clone)]
 pub(super) struct BoundedMcpHttpClient {
     inner: http_client::Client,
+    retired: Arc<AtomicBool>,
 }
 
 impl BoundedMcpHttpClient {
-    pub(super) const fn new(inner: http_client::Client) -> Self {
-        Self { inner }
+    pub(super) const fn new(inner: http_client::Client, retired: Arc<AtomicBool>) -> Self {
+        Self { inner, retired }
+    }
+}
+
+pub(super) fn is_unsent(error: &StreamableHttpError<http_client::Error>) -> bool {
+    match error {
+        StreamableHttpError::Client(error) => error.is_connect(),
+        StreamableHttpError::Io(error) => error.kind() == ErrorKind::NotConnected,
+        _ => false,
     }
 }
 
@@ -87,6 +98,9 @@ impl StreamableHttpClient for BoundedMcpHttpClient {
         auth_token: Option<String>,
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
+        if matches!(message, ClientJsonRpcMessage::Request(_)) && self.retired.load(Ordering::Acquire) {
+            return Err(StreamableHttpError::Io(ErrorKind::NotConnected.into()));
+        }
         let mut request = self
             .inner
             .post(uri.as_ref())

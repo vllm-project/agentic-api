@@ -2602,8 +2602,8 @@ the operator enables it, and Eryx runtime readiness succeeds.
   - **Gateway-owned / built-in** tools implement both traits: see `web_search/mod.rs`
     (`WebSearchHandler`, backed by the configured `WebSearchProvider` in `web_search/you.rs`,
     `web_search/brave.rs`, `web_search/tavily.rs`, `web_search/searxng.rs`, `web_search/serply.rs`,
-    `web_search/keenable.rs`, `web_search/sofya.rs`, or `web_search/searchapi.rs`) and `mcp/handler.rs` (`McpHandler`, backed by `mcp/client.rs`'s MCP protocol client and `mcp/pool.rs`'s connection
-    pool).
+    `web_search/keenable.rs`, `web_search/sofya.rs`, or `web_search/searchapi.rs`) and `mcp/handler.rs` (`McpHandler`,
+    backed by `mcp/client.rs`'s MCP protocol client and `mcp/server_connection.rs`'s reconnecting server connection).
     `web_fetch/mod.rs` (`WebFetchHandler`, Messages-only, backed by a `WebFetchBackend` —
     the built-in `web_fetch/http.rs` fetcher — with `web_fetch/policy.rs` for URL and
     address admission, `web_fetch/extract.rs` for HTML-to-text extraction, and the shared
@@ -2680,15 +2680,18 @@ the operator enables it, and Eryx runtime readiness succeeds.
   identifies the reconstructed pair without changing client-owned call IDs.
 - **`executors.rs`** — `GatewayExecutors`, a shared registry built once at startup and
   reused across requests. Configured MCP servers are the only lazily connected slot:
-  clients and discovered handlers are created on demand and cached by `server_label`
-  across requests; request-declared handlers are reused only within a request.
+  each has one `McpServerConnection`, opened on demand and shared across requests, and
+  its discovered handlers are cached by `server_label`; request-declared connections
+  and handlers are reused only within a request.
   With a retained successful listing, their connection is established only when
   a tool is invoked, so a passive continuation neither reconnects nor lists tools.
   `McpHandler` distinguishes spec-only, connected, and lazy connection states;
-  members of a restored server share its initialization cell. Lazy connection and
-  fresh discovery select the same trace-propagation policy: request-declared
-  entries use `McpClientPool::from_request_entries` without propagated trace
-  context or baggage; operator-configured entries use `from_config` with propagation.
+  a server's tools share its `McpServerConnection` (`mcp/server_connection.rs`), which
+  replaces a client whose stdio process exited or whose pinned addresses accept no
+  connection. It repeats a request only when no connection could be opened, never one
+  that may have run. Lazy connection and fresh discovery select the same
+  trace-propagation policy: operator-configured servers receive trace context and
+  baggage; request-declared servers do not.
   Fresh discovery remains eager. Client-returned schemas stay request-scoped; only actual remote
   discovery populates the configured-server discovery cache. The shared
   `WebSearchHandler` and the opt-in `CodeInterpreterExecutor` are built once at

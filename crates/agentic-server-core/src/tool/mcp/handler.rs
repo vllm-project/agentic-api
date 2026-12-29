@@ -26,7 +26,7 @@ use crate::types::tools::{McpDiscoveredToolParam, McpToolParam, ToolInputError, 
 use crate::utils::common::{deserialize_from_str_opt, stable_name_hash};
 use crate::utils::uuid7_str;
 
-use super::{McpClient, McpError};
+use super::{McpClient, McpError, McpOperation};
 use connection::McpConnection;
 
 #[must_use]
@@ -141,12 +141,22 @@ impl McpHandler {
         client: Arc<McpClient>,
         allowed_tools: Option<&[String]>,
     ) -> Result<Vec<McpDiscoveredHandler>, ToolError> {
-        let tools = client
-            .list_tools()
-            .await
-            .map_err(|error| mcp_discovery_error(server_label, &error))?;
         let handler = Arc::new(Self::tool_call(client));
-        Ok(Self::handlers_from_tools(server_label, &handler, tools, allowed_tools))
+        Self::list_tool_handlers(server_label, &handler, allowed_tools).await
+    }
+
+    async fn list_tool_handlers(
+        server_label: &str,
+        handler: &Arc<Self>,
+        allowed_tools: Option<&[String]>,
+    ) -> Result<Vec<McpDiscoveredHandler>, ToolError> {
+        let tools = handler
+            .connection
+            .run(server_label, McpOperation::ListTools, |client| async move {
+                client.list_tools().await
+            })
+            .await?;
+        Ok(Self::handlers_from_tools(server_label, handler, tools, allowed_tools))
     }
 
     fn handlers_from_tools(
@@ -204,11 +214,7 @@ impl McpHandler {
             });
         }
         let Some(listing) = listing else {
-            let client = Arc::clone(handler.connection.client(server_label).await?);
-            let mut handlers = Self::discovered_tool_handlers(server_label, client, allowed_tools).await?;
-            for discovered in &mut handlers {
-                discovered.handler = Arc::clone(handler);
-            }
+            let handlers = Self::list_tool_handlers(server_label, handler, allowed_tools).await?;
             return Ok(Self::server_tool_set_from_handlers(server_label, handlers));
         };
         let tools = listing
@@ -267,8 +273,8 @@ impl McpHandler {
     }
 }
 
-fn mcp_discovery_error(server_label: &str, error: &McpError) -> ToolError {
-    ToolError::Execution(format!("tools/list failed for MCP server '{server_label}': {error}"))
+fn operation_error(server_label: &str, operation: McpOperation, error: &McpError) -> ToolError {
+    ToolError::Execution(format!("{operation} failed for MCP server '{server_label}': {error}"))
 }
 
 fn mcp_list_tool(param: &McpDiscoveredToolParam) -> McpListTool {
@@ -338,8 +344,7 @@ impl GatewayExecutor for McpHandler {
         let result_format = self.result_format;
 
         Box::pin(async move {
-            let client = self.connection.client(&server_label).await?;
-            let result = execute_tool_call(client, &server_label, &tool_name, &arguments).await?;
+            let result = execute_tool_call(&self.connection, &server_label, &tool_name, &arguments).await?;
             format_result(call_id, &result, result_format)
         })
     }
@@ -370,17 +375,18 @@ impl GatewayExecutor for McpHandler {
 }
 
 async fn execute_tool_call(
-    client: &McpClient,
+    connection: &McpConnection,
     server_label: &str,
     mcp_tool_name: &str,
     arguments: &str,
 ) -> Result<CallToolResult, ToolError> {
-    let args = parse_tool_arguments(arguments)?;
+    let args = &parse_tool_arguments(arguments)?;
 
-    client
-        .call_tool(mcp_tool_name, Some(args))
+    connection
+        .run(server_label, McpOperation::CallTool, |client| async move {
+            client.call_tool(mcp_tool_name, Some(args.clone())).await
+        })
         .await
-        .map_err(|error| ToolError::Execution(format!("tools/call failed for MCP server '{server_label}': {error}")))
 }
 
 fn parse_tool_arguments(arguments: &str) -> Result<Map<String, Value>, ToolError> {
@@ -613,11 +619,11 @@ mod tests {
 
     #[test]
     fn tools_list_failure_preserves_upstream_cause_as_execution_error() {
-        let upstream_error = super::super::McpError::Timeout {
-            operation: super::super::McpOperation::ListTools,
+        let upstream_error = McpError::Timeout {
+            operation: McpOperation::ListTools,
         };
 
-        let error = mcp_discovery_error("counter", &upstream_error);
+        let error = operation_error("counter", McpOperation::ListTools, &upstream_error);
 
         assert!(matches!(error, ToolError::Execution(_)));
         assert!(error.to_string().contains("tools/list failed for MCP server 'counter'"));

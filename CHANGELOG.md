@@ -100,6 +100,10 @@ All notable changes to Agentic API are documented here.
 - A call to a namespaced client function whose bare name matches a built-in or custom tool on the same request, such as
   `inventory.web_search` beside `web_search`, is returned to the client as its `function_call`. The gateway no longer
   runs it as the built-in tool or rewrites it as a `shell_call` or `custom_tool_call` (#676).
+- The gateway reconnects to a configured MCP server whose stdio process exits, or whose hostname moves to another
+  address once the old one stops accepting connections. Later calls used to fail until the gateway restarted. A call
+  that may already have reached the server is not repeated. The network connection to an HTTP MCP server now times out
+  after 10 seconds.
 
 ## [0.11.0] - 2026-12-04
 

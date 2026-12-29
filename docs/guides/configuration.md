@@ -344,6 +344,11 @@ Configured `allowed_tools` form the maximum tool set; request-provided `allowed_
 `require_approval = "never"` lets requests omit that field. If a label exists in `config.toml`, a request cannot
 override it with `server_url`; otherwise the existing request-declared HTTP MCP flow remains available.
 
+The gateway reconnects to a configured server whose process exits, or whose hostname moves to another address once the
+old one stops accepting connections. A tool call that was under way when the connection was lost fails instead of being
+repeated, and calls in the few seconds after a process exits can fail too. Restart the gateway to pick up tools a
+server adds later.
+
 A request's `require_approval` is `"always"`, `"never"` or a filter object such as
 `{"never": {"tool_names": ["read"]}}`. As in the Responses API, a tool needs approval unless `never.tool_names` lists it
 and `always.tool_names` does not. A call to such a tool does not run: the response completes with an

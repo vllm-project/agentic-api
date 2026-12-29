@@ -4,7 +4,7 @@ use std::sync::Arc;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-use super::client::McpClient;
+use super::client::{McpClient, McpError};
 use crate::types::tools::McpToolParam;
 use crate::utils::{parse_comma_list, trim_non_empty};
 
@@ -78,6 +78,24 @@ impl McpServerEntry {
             Self::Http { defer_loading, .. } | Self::Stdio { defer_loading, .. } => *defer_loading,
         }
     }
+
+    pub(super) async fn connect(&self, propagate_trace_context: bool) -> Result<McpClient, McpError> {
+        let client = match self {
+            Self::Http { url, headers, .. } => McpClient::connect(url, headers.clone()).await?,
+            Self::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+                ..
+            } => McpClient::connect_stdio(command, args, env.as_ref(), cwd.as_deref()).await?,
+        };
+        Ok(if propagate_trace_context {
+            client.with_trace_context_propagation()
+        } else {
+            client
+        })
+    }
 }
 
 #[derive(Default)]
@@ -87,16 +105,12 @@ pub struct McpClientPool {
 }
 
 impl McpClientPool {
+    /// Connect validated request-declared servers without trace context or baggage.
     pub async fn from_params_with_allowed_hosts(params: &[McpToolParam], allowed_hosts: &[String]) -> Self {
         let servers: HashMap<String, McpServerEntry> = params
             .iter()
             .filter_map(|param| server_entry_from_param(param, allowed_hosts))
             .collect();
-        Self::from_request_entries(servers).await
-    }
-
-    /// Connect validated request-declared servers without trace context or baggage.
-    pub(crate) async fn from_request_entries(servers: HashMap<String, McpServerEntry>) -> Self {
         Self::connect_all(servers, false).await
     }
 
@@ -111,25 +125,7 @@ impl McpClientPool {
         let mut connection_errors = HashMap::new();
 
         for (server_label, entry) in servers {
-            let result = match entry {
-                McpServerEntry::Http { url, headers, .. } => McpClient::connect(&url, headers).await,
-                McpServerEntry::Stdio {
-                    command,
-                    args,
-                    env,
-                    cwd,
-                    ..
-                } => McpClient::connect_stdio(&command, &args, env.as_ref(), cwd.as_deref()).await,
-            };
-
-            let result = result.map(|client| {
-                if propagate_trace_context {
-                    client.with_trace_context_propagation()
-                } else {
-                    client
-                }
-            });
-            match result {
+            match entry.connect(propagate_trace_context).await {
                 Ok(client) => {
                     clients.insert(server_label, Arc::new(client));
                 }
