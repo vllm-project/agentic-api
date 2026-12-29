@@ -189,12 +189,19 @@ fn url_ends_before(rest: &str) -> bool {
     }
 }
 
-/// Characters that cannot continue a URL in prose or JSON.
+/// Characters that cannot continue a URL in prose or JSON. Chinese and Japanese
+/// prose follows a URL with full-width punctuation and no space, so each mark
+/// ends the URL whatever comes next. Letters do not: an unescaped path may
+/// contain them.
 fn is_url_boundary(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
             ch,
             '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | '`' | '|' | '\\'
+        )
+        || matches!(
+            ch,
+            '，' | '。' | '、' | '；' | '：' | '！' | '？' | '（' | '）' | '〈'..='】' | '“' | '”' | '‘' | '’'
         )
 }
 
@@ -695,6 +702,28 @@ mod tests {
         ] {
             assert!(!ctx.url_in_prior_context(unseen), "{unseen}");
         }
+    }
+
+    #[test]
+    fn url_in_prior_context_ends_a_url_at_full_width_punctuation() {
+        for mark in "，。、；：！？（）「」『』【】《》〈〉“”‘’".chars() {
+            let ctx = messages_context(json!({
+                "model": "m", "max_tokens": 8,
+                "messages": [{"role": "user", "content": format!("请阅读https://a.example/docs/page{mark}然后总结")}]
+            }))
+            .unwrap();
+            assert!(ctx.url_in_prior_context("https://a.example/docs/page"), "{mark}");
+            assert!(!ctx.url_in_prior_context("https://a.example/docs"), "{mark}");
+            assert!(!ctx.url_in_prior_context("https://a.example/docs/pag"), "{mark}");
+        }
+
+        // A letter may belong to an unescaped path, so it never ends the URL.
+        let ctx = messages_context(json!({
+            "model": "m", "max_tokens": 8,
+            "messages": [{"role": "user", "content": "https://a.example/wiki/東京を読んで"}]
+        }))
+        .unwrap();
+        assert!(!ctx.url_in_prior_context("https://a.example/wiki/"));
     }
 
     #[test]
