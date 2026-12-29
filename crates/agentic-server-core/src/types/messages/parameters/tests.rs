@@ -88,3 +88,28 @@ fn cache_control_preserves_unknown_types_and_their_extension_fields() {
         assert!(serde_json::from_value::<CacheControl>(value).is_err());
     }
 }
+
+#[test]
+fn thinking_keep_preserves_every_documented_form() {
+    for keep in [
+        json!("all"),
+        json!({"type":"all"}),
+        json!({"type":"thinking_turns","value":2}),
+    ] {
+        let edit = json!({"type":"clear_thinking_20251015","keep":keep});
+        let typed: ContextEdit = serde_json::from_value(edit.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&typed).unwrap(), edit);
+    }
+    for keep in [
+        json!("none"),
+        json!({}),
+        json!({"type":"none"}),
+        json!({"type":"all","value":3}),
+        json!({"type":"all","extra":1}),
+        json!({"type":"thinking_turns"}),
+        json!({"type":"thinking_turns","value":"all"}),
+    ] {
+        let edit = json!({"type":"clear_thinking_20251015","keep":keep});
+        assert!(serde_json::from_value::<ContextEdit>(edit.clone()).is_err(), "{edit}");
+    }
+}

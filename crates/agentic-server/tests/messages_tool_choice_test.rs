@@ -554,3 +554,25 @@ async fn gateway_tools_preserve_future_thinking_and_cache_control_types() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn gateway_tools_accept_every_documented_thinking_keep_form() {
+    for keep in [
+        json!("all"),
+        json!({"type":"all"}),
+        json!({"type":"thinking_turns", "value":2}),
+    ] {
+        for stream in [false, true] {
+            check_choice_with_stop(
+                None,
+                stream,
+                false,
+                1,
+                false,
+                "tool_use",
+                Some(json!({"context_management":{"edits":[{"type":"clear_thinking_20251015", "keep":keep}]}})),
+            )
+            .await;
+        }
+    }
+}

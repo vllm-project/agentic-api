@@ -253,8 +253,41 @@ async fn unsupported_context_editing_and_missing_beta_fail_without_inference() {
             "thread_unsupported_request"
         );
     }
-    create["context_management"] = json!({"edits":[{"type":"clear_thinking_20251015","keep":"all"}]});
-    assert!(prepare(&store, &create).await.is_ok());
+    for keep in [json!("all"), json!({"type":"all"})] {
+        create["context_management"] = json!({"edits":[{"type":"clear_thinking_20251015","keep":keep}]});
+        assert!(prepare(&store, &create).await.is_ok(), "{keep}");
+    }
+}
+
+#[tokio::test]
+async fn thinking_keep_object_continues_unchanged_and_rejects_other_spellings() {
+    let (store, _pool) = new_store().await;
+    let management = |keep: &Value| json!({"edits":[{"type":"clear_thinking_20251015","keep":keep}]});
+    let object = management(&json!({"type":"all"}));
+    let mut create = request(&json!({"type":"create"}));
+
+    create["context_management"] = object.clone();
+    let id = finish(&store, &create, "end_turn", &json!([])).await;
+    let mut next = continuation(&id);
+    next["context_management"] = object.clone();
+    let latest = finish(&store, &next, "end_turn", &json!([])).await;
+    let mut next = continuation(&latest);
+    next["context_management"] = object.clone();
+    assert!(prepare(&store, &next).await.is_ok());
+
+    create["context_management"] = management(&json!("all"));
+    let id = finish(&store, &create, "end_turn", &json!([])).await;
+    let mut next = continuation(&id);
+    next["context_management"] = object;
+    assert_eq!(
+        code(prepare(&store, &next).await.unwrap_err()),
+        "thread_fingerprint_mismatch"
+    );
+
+    for keep in [json!({"type":"all","value":3}), json!({"type":"all","extra":1})] {
+        create["context_management"] = management(&keep);
+        assert!(prepare(&store, &create).await.is_err(), "{keep}");
+    }
 }
 
 #[tokio::test]
