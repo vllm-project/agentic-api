@@ -15749,8 +15749,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_6b31e88a2edc8191ac2322de698db229
-      created_at: 1798432906
+      id: histstore_6b34f92c1d548191a051f4cde3ff19a9
+      created_at: 1798633772
       name: null
       metadata: null
 - scenario: history-multi-agent
@@ -15766,7 +15766,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e88a2edc8191ac2322de698db229
+          store_id: histstore_6b34f92c1d548191a051f4cde3ff19a9
         multi_agent:
           enabled: true
       environment:
@@ -15792,16 +15792,16 @@ turns:
         consumed: null
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
+      id: sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
       object: agent.session
-      created_at: 1798432907
-      last_active_at: 1798432907
+      created_at: 1798633772
+      last_active_at: 1798633772
       expires_after: null
       status: in_progress
       required_actions: []
       error: null
       agent:
-        id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         name: null
         model: gpt-6-astra
         reasoning:
@@ -15815,7 +15815,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e88a2edc8191ac2322de698db229
+          store_id: histstore_6b34f92c1d548191a051f4cde3ff19a9
         multi_agent:
           enabled: true
           max_concurrent_subagents: 6
@@ -15833,7 +15833,7 @@ turns:
   filename: t331
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
     query_params: {}
     body: {}
     headers:
@@ -15849,19 +15849,19 @@ turns:
     body:
       spend_control:
         limit: null
-        consumed: 23
+        consumed: 24
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
+      id: sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
       object: agent.session
-      created_at: 1798432907
-      last_active_at: 1798432907
+      created_at: 1798633772
+      last_active_at: 1798633772
       expires_after: null
       status: in_progress
       required_actions: []
       error: null
       agent:
-        id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         name: null
         model: gpt-6-astra
         reasoning:
@@ -15875,7 +15875,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_6b31e88a2edc8191ac2322de698db229
+          store_id: histstore_6b34f92c1d548191a051f4cde3ff19a9
         multi_agent:
           enabled: true
           max_concurrent_subagents: 6
@@ -15893,7 +15893,7 @@ turns:
   filename: t332
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/turns
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/turns
     query_params: {}
     body: {}
     headers:
@@ -15910,26 +15910,26 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         object: agent.session.turn
-        session_id: sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
-        agent_id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        session_id: sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
+        agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         subagent_id: null
         status: in_progress
-        created_at: 1798432907
-        started_at: 1798432908
+        created_at: 1798633772
+        started_at: 1798633773
         completed_at: null
         error: null
         usage: null
-      first_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
-      last_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+      first_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+      last_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
   filename: t333
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e/items
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/items
     query_params: {}
     body: {}
     headers:
@@ -15946,28 +15946,49 @@ turns:
       object: list
       data:
       - type: wait_for_subagents_call
-        id: call_dwRF7MsTRFKFNQAgqgx8nZ2P
-        turn_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: call_IfykzF2V10AFf1jOYuXVhkLe
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         status: completed
-        sender_agent_id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0361919a605f6401016b34f9a2a27087d2a6d063c6b4fa9c1a
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        role: assistant
+        content:
+        - type: output_text
+          text: The subagent’s history search is still pending; no results or errors
+            have returned yet.
+        status: completed
+        phase: commentary
+      - type: reasoning
+        id: rs_0361919a605f6401016b34f9a28d3887d28989899b5b123196
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        summary: []
+        status: completed
+      - type: wait_for_subagents_call
+        id: call_We4bxxcq88LZlGxB6hWF5VdP
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        status: completed
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         recipient_agent_ids: []
       - type: wait_for_subagents_call
-        id: call_xoF7UZnOFVgGnUAg3uOXwhh7
-        turn_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: call_Ez4G5Fl41QfooqNAb0VZBCX2
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         status: completed
-        sender_agent_id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         recipient_agent_ids: []
       - type: create_subagent_call
-        id: call_h6uvcFdgE6er1vxf9vGeD2hP
-        turn_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: call_ebCrIBI2wwAaGSIUZXjr13sH
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         status: completed
-        agent_id: agent_4e05a124fc9a42d1987c97023bc6adfbd68a55da9745470a9b
+        agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
         reasoning_effort: medium
         model: gpt-6-astra
         content: []
       - type: message
-        id: msg_059a9e1007e8f6de016b31e88df3d887d2afe581e3b820fed8
-        turn_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: msg_0361919a605f6401016b34f92efed087d2803b7115776f83f0
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         role: assistant
         content:
         - type: output_text
@@ -15976,23 +15997,189 @@ turns:
         status: completed
         phase: commentary
       - type: message
-        id: msg_fb3404492f5ed1d7c1627a47563fa37621fd4b79d967fdc4a2
-        turn_id: turn_0557d6ffade02c44806b31e88b5704819c841eabf1c075bc87
+        id: msg_66277204c7aa87b4c0e1bd84fcf6ffa3c9fe5e6893e17d36b3
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
         role: user
         content:
         - type: input_text
           text: Ask a subagent to use history search for cobalt and return its result.
         status: completed
         phase: null
-      first_id: call_dwRF7MsTRFKFNQAgqgx8nZ2P
-      last_id: msg_fb3404492f5ed1d7c1627a47563fa37621fd4b79d967fdc4a2
+      first_id: call_IfykzF2V10AFf1jOYuXVhkLe
+      last_id: msg_66277204c7aa87b4c0e1bd84fcf6ffa3c9fe5e6893e17d36b3
       has_more: false
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
   filename: t334
   request:
+    method: GET
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: wait_for_subagents_call
+        id: call_IfykzF2V10AFf1jOYuXVhkLe
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        status: completed
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0361919a605f6401016b34f9a2a27087d2a6d063c6b4fa9c1a
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        role: assistant
+        content:
+        - type: output_text
+          text: The subagent’s history search is still pending; no results or errors
+            have returned yet.
+        status: completed
+        phase: commentary
+      - type: reasoning
+        id: rs_0361919a605f6401016b34f9a28d3887d28989899b5b123196
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        summary: []
+        status: completed
+      - type: wait_for_subagents_call
+        id: call_We4bxxcq88LZlGxB6hWF5VdP
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        status: completed
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        recipient_agent_ids: []
+      - type: wait_for_subagents_call
+        id: call_Ez4G5Fl41QfooqNAb0VZBCX2
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        status: completed
+        sender_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        recipient_agent_ids: []
+      - type: create_subagent_call
+        id: call_ebCrIBI2wwAaGSIUZXjr13sH
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        status: completed
+        agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: message
+        id: msg_0361919a605f6401016b34f92efed087d2803b7115776f83f0
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        role: assistant
+        content:
+        - type: output_text
+          text: I’ll ask a subagent to search the history for “cobalt” and return
+            what it finds.
+        status: completed
+        phase: commentary
+      - type: message
+        id: msg_66277204c7aa87b4c0e1bd84fcf6ffa3c9fe5e6893e17d36b3
+        turn_id: turn_0dcbe42ecbb6c01b806b34f92c82a881a39956d5d82cb5c007
+        role: user
+        content:
+        - type: input_text
+          text: Ask a subagent to use history search for cobalt and return its result.
+        status: completed
+        phase: null
+      first_id: call_IfykzF2V10AFf1jOYuXVhkLe
+      last_id: msg_66277204c7aa87b4c0e1bd84fcf6ffa3c9fe5e6893e17d36b3
+      has_more: false
+- scenario: history-multi-agent
+  scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
+  filename: t335
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/subagents
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-children
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - usage: null
+        id: subagent_8da5c80e300da9329b8c3cc67307d4c6
+        object: agent.session.subagent
+        session_id: sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
+        name: Epicurus
+        instructions: null
+        parent_agent_id: agent_fed64df54feb4650af2b97b6a3fd7b34f815c4c28a3a4a2e88
+        status: active
+        opened_at: 1798633776
+        closed_at: null
+      first_id: subagent_8da5c80e300da9329b8c3cc67307d4c6
+      last_id: subagent_8da5c80e300da9329b8c3cc67307d4c6
+      has_more: false
+- scenario: history-multi-agent
+  scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
+  filename: t336
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/subagents/subagent_8da5c80e300da9329b8c3cc67307d4c6/items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data: []
+      first_id: null
+      last_id: null
+      has_more: false
+- scenario: history-multi-agent
+  scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
+  filename: t337
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.cancel
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-cancel
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: history-multi-agent
+  scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
+  filename: t338
+  request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
+    path: /v1/agents/sessions/sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
     query_params: {}
     body: {}
     headers:
@@ -16006,15 +16193,15 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0557d6ffade02c44806b31e88b56f8819c9fc7fa780a54750e
+      id: sess_0dcbe42ecbb6c01b806b34f92c829c81a3bd400380ca978cb9
       object: agent.session.deleted
       deleted: true
 - scenario: history-multi-agent
   scenario_failure: 'TimeoutError: Session did not become idle within 180 seconds'
-  filename: t335
+  filename: t339
   request:
     method: DELETE
-    path: /v1/agents/history_stores/histstore_6b31e88a2edc8191ac2322de698db229
+    path: /v1/agents/history_stores/histstore_6b34f92c1d548191a051f4cde3ff19a9
     query_params: {}
     body: {}
     headers:
@@ -16028,5 +16215,5 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_6b31e88a2edc8191ac2322de698db229
+      id: histstore_6b34f92c1d548191a051f4cde3ff19a9
       deleted: true

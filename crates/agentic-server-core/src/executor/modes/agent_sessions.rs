@@ -3,8 +3,10 @@
 mod execution;
 mod input;
 pub(crate) mod multi_agent;
+mod notes;
 mod runtime;
 mod stores;
+pub use crate::storage::types::agent_session::AgentRecordType;
 use crate::types::agent_sessions::history::Enrollment;
 #[cfg(test)]
 mod tests;
@@ -19,7 +21,6 @@ use crate::executor::ExecutorResult;
 use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
 use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
-use crate::types::agent_sessions::SessionSubagent;
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
@@ -50,6 +51,8 @@ pub enum SessionError {
     SubagentTurnNotFound,
     #[error("Session changed while the request was being processed")]
     Conflict,
+    #[error("Memory revision changed.")]
+    NoteChanged,
     #[error("This session has failed and cannot accept new events.")]
     Failed,
     #[error(transparent)]
@@ -236,12 +239,18 @@ impl AgentSessionHandler {
                             AgentTool::History(history) => history.store_id.clone(),
                             _ => None,
                         });
+                        let memory = AgentTool::memory(&session.agent.tools).and_then(|tool| tool.store_id.clone());
                         session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
                         for tool in &mut session.agent.tools {
                             if let AgentTool::History(history) = tool
                                 && history.store_id.is_none()
                             {
                                 history.store_id.clone_from(&previous);
+                            } else if let AgentTool::Memory(tool) = tool
+                                && tool.store_id.is_none()
+                                && tool.memory_store_id.is_none()
+                            {
+                                tool.store_id.clone_from(&memory);
                             }
                         }
                     }
@@ -300,40 +309,6 @@ impl AgentSessionHandler {
                 kind: "turn",
                 id: turn_id.into(),
             })
-    }
-
-    /// Lists the session's subagents and their accumulated usage.
-    /// # Errors
-    /// Returns not-found for a foreign or unknown session.
-    pub async fn subagents(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionSubagent>> {
-        self.retrieve(tenant, id).await?;
-        Ok(self.store.subagents(id).await?)
-    }
-
-    /// Retrieve the items owned by a subagent.
-    /// # Errors
-    /// Returns not-found for a foreign or unknown session, subagent, or turn.
-    pub async fn subagent_items(
-        &self,
-        tenant: &str,
-        id: &str,
-        subagent: &str,
-        turn: Option<&str>,
-    ) -> SessionResult<Vec<SessionItem>> {
-        self.retrieve(tenant, id).await?;
-        if !self.store.has_subagent(id, subagent).await? {
-            return Err(SessionError::SubagentNotFound);
-        }
-        if let Some(turn) = turn
-            && self
-                .store
-                .turn(id, turn)
-                .await?
-                .is_none_or(|turn| turn.subagent_id.as_deref() != Some(subagent))
-        {
-            return Err(SessionError::SubagentTurnNotFound);
-        }
-        Ok(self.store.subagent_items(id, subagent, turn).await?)
     }
 
     /// # Errors

@@ -460,7 +460,7 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
                 SessionRequestError::invalid("agent.model is required when agent_id is omitted", None)
             })?,
             input,
-            instructions: agent.instructions,
+            instructions: AgentTool::instructions(agent.instructions, agent.tools.as_deref().unwrap_or_default()),
             tools: agent.tools.as_deref().map(AgentTool::responses),
             reasoning: Some(Box::new(ReasoningConfig {
                 effort: reasoning.effort,

@@ -5,6 +5,7 @@ pub mod events;
 pub mod history;
 mod initial;
 pub mod items;
+pub mod memory;
 pub mod message;
 #[cfg(feature = "openapi")]
 mod openapi;

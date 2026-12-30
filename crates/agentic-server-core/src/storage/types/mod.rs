@@ -7,6 +7,7 @@ pub mod conversation;
 pub mod errors;
 pub(crate) mod history_store;
 pub mod item;
+pub(crate) mod memory_note;
 pub mod message_thread;
 pub mod response;
 

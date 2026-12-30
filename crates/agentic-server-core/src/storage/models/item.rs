@@ -17,9 +17,9 @@ const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COU
 ///
 /// Maps to the `items` table and represents a single message/event
 /// in response history, a conversation, or an agent session.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct Item {
-    /// Optional session owner, mutually exclusive with `conversation_id`.
+    /// Optional session owner, mutually exclusive with `conversation_id`. A memory note is owned by its store.
     /// History-store membership must not change this ownership or the public item ID.
     #[sqlx(default)]
     pub session_id: Option<String>,
@@ -42,6 +42,12 @@ pub struct Item {
     /// Groups items accepted in one submission for queue limits; cleared when applied.
     #[sqlx(default)]
     pub session_input_id: Option<String>,
+    /// Path of a memory note in its store; absent on other items and on deleted notes.
+    #[sqlx(default)]
+    pub note_path: Option<String>,
+    /// Revision of a memory note, compared and raised by each write; absent on other items.
+    #[sqlx(default)]
+    pub note_revision: Option<i64>,
     /// Unique database identity of this history entry.
     pub id: String,
 
@@ -496,6 +502,8 @@ mod tests {
             session_visibility: None,
             session_input_state: None,
             session_input_id: None,
+            note_path: None,
+            note_revision: None,
             tenant_id: None,
         }
     }

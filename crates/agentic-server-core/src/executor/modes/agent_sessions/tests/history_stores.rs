@@ -13,7 +13,7 @@ async fn history_search_follows_its_cursor() {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     let handler = AgentSessionHandler::new(AgentStore::new(pool));
     let store = handler
-        .create_store("owner", HistoryStoreParams::default())
+        .create_store(AgentRecordType::HistoryStore, "owner", HistoryStoreParams::default())
         .await
         .unwrap();
     let (session, turn) = waiting_session(&handler, Some(&store.id)).await;
@@ -62,7 +62,7 @@ async fn history_search_excludes_child_transcripts() {
     let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
     let handler = AgentSessionHandler::new(AgentStore::new(pool));
     let store = handler
-        .create_store("owner", HistoryStoreParams::default())
+        .create_store(AgentRecordType::HistoryStore, "owner", HistoryStoreParams::default())
         .await
         .unwrap();
     let (session, turn) = waiting_session(&handler, Some(&store.id)).await;
@@ -125,10 +125,20 @@ async fn postgres_history_store_contract() {
 }
 
 async fn assert_store_is_private(handler: &AgentSessionHandler, id: &str, page: &HistoryPageRequest) {
-    assert!(handler.retrieve_store("other", id).await.is_err());
     assert!(
         handler
-            .update_store("other", id, HistoryStoreParams::default())
+            .retrieve_store(AgentRecordType::HistoryStore, "other", id)
+            .await
+            .is_err()
+    );
+    assert!(
+        handler
+            .update_store(
+                AgentRecordType::HistoryStore,
+                "other",
+                id,
+                HistoryStoreParams::default()
+            )
             .await
             .is_err()
     );
@@ -139,7 +149,7 @@ async fn assert_store_is_private(handler: &AgentSessionHandler, id: &str, page: 
 async fn history_store_contract(pool: Arc<DbPool>) {
     let handler = AgentSessionHandler::new(AgentStore::new(pool));
     let store = handler
-        .create_store("owner", HistoryStoreParams::default())
+        .create_store(AgentRecordType::HistoryStore, "owner", HistoryStoreParams::default())
         .await
         .unwrap();
     let id = store.id.as_str();
@@ -206,7 +216,7 @@ async fn history_store_contract(pool: Arc<DbPool>) {
     assert!(handler.store.query_history(&access, &search).await.unwrap().is_none());
     access.tenant = "owner".into();
     let foreign = handler
-        .create_store("other", HistoryStoreParams::default())
+        .create_store(AgentRecordType::HistoryStore, "other", HistoryStoreParams::default())
         .await
         .unwrap();
     let swap = serde_json::from_value(json!({"agent":{"tools":[{"type":"history","store_id":foreign.id}]}})).unwrap();

@@ -99,6 +99,9 @@ pub(super) async fn build_tool_registry(
     if let Some(access) = &agent.request.original_request.history_access {
         exec_ctx.agent_sessions.bind_history(&mut registry, access)?;
     }
+    if let Some(access) = &agent.request.original_request.memory_access {
+        exec_ctx.agent_sessions.bind_memory(&mut registry, access)?;
+    }
     registry.cache_listed_mcp_tools(history);
     hosted_search::attach_tool_search(agent, &mut registry)?;
     Ok(registry)

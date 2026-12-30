@@ -17,6 +17,45 @@ use crate::utils::common::{deserialize_from_str, serialize_to_string};
 pub enum AgentRecordType {
     Session,
     HistoryStore,
+    MemoryStore,
+}
+
+impl AgentRecordType {
+    /// The stored kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::HistoryStore => "history_store",
+            Self::MemoryStore => "memory_store",
+        }
+    }
+
+    /// Store pagination scope. History retains the namespace issued before memory stores were added.
+    #[must_use]
+    pub const fn cursor_scope(self) -> &'static str {
+        match self {
+            Self::HistoryStore => "stores",
+            Self::Session | Self::MemoryStore => self.as_str(),
+        }
+    }
+
+    /// The kind as errors name it.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::HistoryStore => "history store",
+            Self::MemoryStore => "memory store",
+        }
+    }
+
+    pub(crate) const fn id_prefix(self) -> &'static str {
+        match self {
+            Self::Session => "sess_",
+            Self::HistoryStore => "histstore_",
+            Self::MemoryStore => "memstore_",
+        }
+    }
 }
 
 impl TryFrom<String> for AgentRecordType {
@@ -26,6 +65,7 @@ impl TryFrom<String> for AgentRecordType {
         match value.as_str() {
             "session" => Ok(Self::Session),
             "history_store" => Ok(Self::HistoryStore),
+            "memory_store" => Ok(Self::MemoryStore),
             _ => Err(StorageError::Validation("invalid stored agent record type".into())),
         }
     }

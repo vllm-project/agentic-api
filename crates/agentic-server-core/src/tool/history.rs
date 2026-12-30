@@ -94,9 +94,7 @@ impl GatewayExecutor for HistoryHandler {
     }
 
     fn started_output(&self, call: &FunctionToolCall, _: &Self::ExecutionParams) -> Option<OutputItem> {
-        let mut call = call.clone();
-        call.status = MessageStatus::InProgress;
-        Some(OutputItem::FunctionCall(call))
+        Some(function_item(call, MessageStatus::InProgress))
     }
 
     fn public_output(
@@ -106,10 +104,13 @@ impl GatewayExecutor for HistoryHandler {
         _: GatewayCallStatus,
         _: &Self::ExecutionParams,
     ) -> Option<OutputItem> {
-        let mut call = call.clone();
-        call.status = MessageStatus::Completed;
-        Some(OutputItem::FunctionCall(call))
+        Some(function_item(call, MessageStatus::Completed))
     }
+}
+
+/// A function call that the gateway runs stays a public function call.
+pub(super) fn function_item(call: &FunctionToolCall, status: MessageStatus) -> OutputItem {
+    OutputItem::FunctionCall(FunctionToolCall { status, ..call.clone() })
 }
 
 impl HistoryOperation {

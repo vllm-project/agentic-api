@@ -25,10 +25,12 @@ pub(crate) fn encode_members(members: &BTreeSet<String>) -> StoreResult<String> 
     Ok(serialize_to_string(members)?)
 }
 
-impl TryFrom<(&HistoryStore, &str)> for AgentSession {
+impl TryFrom<(AgentRecordType, &HistoryStore, &str)> for AgentSession {
     type Error = StorageError;
 
-    fn try_from((store, tenant): (&HistoryStore, &str)) -> StoreResult<Self> {
+    fn try_from((kind, store, tenant): (AgentRecordType, &HistoryStore, &str)) -> StoreResult<Self> {
+        // Only sessions enrolled in a history store are members of a store.
+        let members = (kind == AgentRecordType::HistoryStore).then(BTreeSet::new);
         Ok(Self {
             id: store.id.clone(),
             tenant_id: tenant.into(),
@@ -43,9 +45,9 @@ impl TryFrom<(&HistoryStore, &str)> for AgentSession {
             error: None,
             usage: None,
             metadata: serialize_to_string(&store.metadata)?,
-            record_type: AgentRecordType::HistoryStore,
+            record_type: kind,
             store_name: store.name.clone(),
-            store_members: Some(encode_members(&BTreeSet::new())?),
+            store_members: members.as_ref().map(encode_members).transpose()?,
             active_history_store: None,
         })
     }
@@ -55,8 +57,8 @@ impl TryFrom<AgentSession> for HistoryStore {
     type Error = StorageError;
 
     fn try_from(row: AgentSession) -> StoreResult<Self> {
-        if row.record_type != AgentRecordType::HistoryStore {
-            return Err(StorageError::Validation("expected a history store record".into()));
+        if row.record_type == AgentRecordType::Session {
+            return Err(StorageError::Validation("expected a store record".into()));
         }
         Ok(Self {
             id: row.id,

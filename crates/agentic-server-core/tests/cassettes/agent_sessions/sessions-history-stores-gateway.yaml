@@ -19559,8 +19559,8 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_01a2bb2a-dff8-7853-b8a8-c31284a2ebaa
-      created_at: 1798436478
+      id: histstore_01a2c6e3-f188-74b0-ae0d-f6e763983a55
+      created_at: 1798633157
       name: null
       metadata: null
 - scenario: history-multi-agent
@@ -19575,7 +19575,7 @@ turns:
         instructions: Answer briefly.
         tools:
         - type: history
-          store_id: histstore_01a2bb2a-dff8-7853-b8a8-c31284a2ebaa
+          store_id: histstore_01a2c6e3-f188-74b0-ae0d-f6e763983a55
         multi_agent:
           enabled: true
       environment:
@@ -19592,20 +19592,297 @@ turns:
       x-run-id: history-multi-agent
       content-type: application/json
   response:
-    status_code: 400
+    status_code: 201
     headers:
       content-type: application/json
     body:
-      error:
-        type: invalid_request_error
-        code: unknown_parameter
-        message: 'Unknown parameter: ''agent.multi_agent''.'
-        param: agent.multi_agent
+      id: sess_01a2c6e3-f18f-7730-93da-bdea210836a7
+      object: agent.session
+      created_at: 1798633157
+      last_active_at: 1798633157
+      expires_after: null
+      status: in_progress
+      required_actions: []
+      error: null
+      agent:
+        id: agent_01a2c6e3-f18f-7730-93da-bdd813eb9d85
+        name: null
+        model: Qwen/Qwen3.8-27B-FP8
+        instructions: Answer briefly.
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        tools:
+        - type: history
+          store_id: histstore_01a2c6e3-f188-74b0-ae0d-f6e763983a55
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 6
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      metadata:
+        suite: agentic-api-sessions-parity
+      vault_ids: []
+      usage: null
+      spend_control:
+        limit: null
+        consumed: null
+      review: none
 - scenario: history-multi-agent
   filename: t332
   request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a2c6e3-f18f-7730-93da-bdea210836a7/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_a70fe960a6e4b69a
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The sub-agent returned the search results. Let me provide a concise
+            summary as the final answer.
+
+
+
+            The subagent searched history for "cobalt" and found **1 match**:
+
+
+            - **Session:** `sess_01a2c6e3-f18f-7730-93da-bdea210836a7`
+
+            - **Turn:** `turn_01a2c6e3-f18f-7730-93da-bdf512248c29`
+
+            - **Item:** `msg_01a2c6e3-f18f-7730-93da-be1efbad33b2`
+
+            - **Snippet:** "Ask a subagent to use history search for cobalt and return
+            its result."
+
+            - **Created:** 2026-12-30T12:19:17Z
+
+
+            The search was complete (not partial, no next cursor), so that''s the
+            only match — it''s this very conversation''s task message.'
+        status: completed
+        phase: final_answer
+      - id: call_a413245554f6faa1
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: wait_for_subagents_call
+        status: completed
+        sender_agent_id: agent_01a2c6e3-f18f-7730-93da-bdd813eb9d85
+        recipient_agent_ids: []
+      - id: msg_995cdda72f2a9435
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The sub-agent has been created. We should wait for its result.
+
+
+
+            Spawned `/root/cobalt_search` to run the history search. Waiting for its
+            result:
+
+
+            '
+        status: completed
+        phase: commentary
+      - id: call_8a0519eee51cd90f
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: create_subagent_call
+        status: completed
+        agent_id: agent_01a2c6e3-f18f-7730-93da-bdd813eb9d85
+        model: Qwen/Qwen3.8-27B-FP8
+        reasoning_effort: medium
+        content: []
+      - id: msg_9e233cd4a70a9313
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: 'The user is asking me to create a subagent that uses history search
+            for "cobalt" and returns its results. Let''s do that.
+
+
+
+            '
+        status: completed
+        phase: commentary
+      - id: msg_01a2c6e3-f18f-7730-93da-be1efbad33b2
+        turn_id: turn_01a2c6e3-f18f-7730-93da-bdf512248c29
+        type: message
+        role: user
+        content:
+        - type: input_text
+          text: Ask a subagent to use history search for cobalt and return its result.
+        status: completed
+        phase: null
+      first_id: msg_a70fe960a6e4b69a
+      last_id: msg_01a2c6e3-f18f-7730-93da-be1efbad33b2
+      has_more: false
+- scenario: history-multi-agent
+  filename: t333
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a2c6e3-f18f-7730-93da-bdea210836a7/subagents
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-children
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: subagent_01a2c6e4-010f-7ea3-8bc4-83ba789a579a
+        object: agent.session.subagent
+        session_id: sess_01a2c6e3-f18f-7730-93da-bdea210836a7
+        name: cobalt_search
+        instructions: null
+        parent_agent_id: agent_01a2c6e3-f18f-7730-93da-bdd813eb9d85
+        status: active
+        opened_at: 1798633160
+        closed_at: null
+        usage:
+          input_tokens: 5466
+          output_tokens: 284
+          total_tokens: 5750
+          input_tokens_details:
+            cached_tokens: 0
+          output_tokens_details:
+            reasoning_tokens: 0
+      first_id: subagent_01a2c6e4-010f-7ea3-8bc4-83ba789a579a
+      last_id: subagent_01a2c6e4-010f-7ea3-8bc4-83ba789a579a
+      has_more: false
+- scenario: history-multi-agent
+  filename: t334
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_01a2c6e3-f18f-7730-93da-bdea210836a7/subagents/subagent_01a2c6e4-010f-7ea3-8bc4-83ba789a579a/items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-agent-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: msg_984daedfe07d8c88
+        turn_id: turn_01a2c6e4-010f-7ea3-8bc4-83c29a1138b3
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I''ll try searching the history for "cobalt".
+
+
+
+            '
+        status: completed
+        phase: commentary
+      - id: exec_call_9b5f96188f211d48
+        turn_id: turn_01a2c6e4-010f-7ea3-8bc4-83c29a1138b3
+        type: function_call
+        call_id: exec_call_9b5f96188f211d48
+        name: history.search
+        arguments:
+          query: cobalt
+          limit: 10
+        status: completed
+      - id: fc_01a2c6e4-0cf0-7313-8ada-a7d599d00e32
+        turn_id: turn_01a2c6e4-010f-7ea3-8bc4-83c29a1138b3
+        type: function_call_output
+        call_id: exec_call_9b5f96188f211d48
+        status: completed
+        output:
+        - type: input_text
+          text: '{"hits":[{"ref":{"session_id":"sess_01a2c6e3-f18f-7730-93da-bdea210836a7","turn_id":"turn_01a2c6e3-f18f-7730-93da-bdf512248c29","item_id":"msg_01a2c6e3-f18f-7730-93da-be1efbad33b2"},"snippet":"Ask
+            a subagent to use history search for cobalt and return its result.","created_at":"2026-12-30T12:19:17Z"}],"partial":false,"next_cursor":null}'
+        error: null
+      - id: msg_adec9d7b4a21bf84
+        turn_id: turn_01a2c6e4-010f-7ea3-8bc4-83c29a1138b3
+        type: message
+        role: assistant
+        content:
+        - type: output_text
+          text: "I found 1 match. I'll report it.\n\n\nHistory search for \"cobalt\"\
+            \ (limit 10) returned **1 match**:\n\n1. **Session ID:** `sess_01a2c6e3-f18f-7730-93da-bdea210836a7`\n\
+            \   **Turn ID:** `turn_01a2c6e3-f18f-7730-93da-bdf512248c29`\n   **Item\
+            \ ID:** `msg_01a2c6e3-f18f-7730-93da-be1efbad33b2`\n   **Snippet:** \"\
+            Ask a subagent to use history search for cobalt and return its result.\"\
+            \n   **Created:** 2026-12-30T12:19:17Z\n\nThe result is complete (`partial:\
+            \ false`, no `next_cursor`), so there are no additional matches beyond\
+            \ this one."
+        status: completed
+        phase: final_answer
+      first_id: msg_984daedfe07d8c88
+      last_id: msg_adec9d7b4a21bf84
+      has_more: false
+- scenario: history-multi-agent
+  filename: t335
+  request:
     method: DELETE
-    path: /v1/agents/history_stores/histstore_01a2bb2a-dff8-7853-b8a8-c31284a2ebaa
+    path: /v1/agents/sessions/sess_01a2c6e3-f18f-7730-93da-bdea210836a7
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: delete-multi-agent
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_01a2c6e3-f18f-7730-93da-bdea210836a7
+      object: agent.session.deleted
+      deleted: true
+- scenario: history-multi-agent
+  filename: t336
+  request:
+    method: DELETE
+    path: /v1/agents/history_stores/histstore_01a2c6e3-f188-74b0-ae0d-f6e763983a55
     query_params: {}
     body: {}
     headers:
@@ -19619,5 +19896,5 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: histstore_01a2bb2a-dff8-7853-b8a8-c31284a2ebaa
+      id: histstore_01a2c6e3-f188-74b0-ae0d-f6e763983a55
       deleted: true

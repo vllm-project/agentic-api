@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use tokio::sync::Semaphore;
 
-use super::AgentSessionHandler;
 use super::SessionResult;
 use super::runtime::SessionChannel;
+use super::{AgentSessionHandler, SessionError};
 use crate::executor::multi_agent::PendingClientCalls;
 use crate::executor::multi_agent::collaboration::attribution;
 use crate::executor::multi_agent::{AgentRegistry, AgentState};
@@ -31,6 +31,42 @@ use crate::types::io::{
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::ResponsesTool;
 use crate::utils::common::{utcnow_str, uuid7_str};
+
+impl AgentSessionHandler {
+    /// Lists the session's subagents and their accumulated usage.
+    /// # Errors
+    /// Returns not-found for a foreign or unknown session.
+    pub async fn subagents(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionSubagent>> {
+        self.retrieve(tenant, id).await?;
+        Ok(self.store.subagents(id).await?)
+    }
+
+    /// Retrieve the items owned by a subagent.
+    /// # Errors
+    /// Returns not-found for a foreign or unknown session, subagent, or turn.
+    pub async fn subagent_items(
+        &self,
+        tenant: &str,
+        id: &str,
+        subagent: &str,
+        turn: Option<&str>,
+    ) -> SessionResult<Vec<SessionItem>> {
+        self.retrieve(tenant, id).await?;
+        if !self.store.has_subagent(id, subagent).await? {
+            return Err(SessionError::SubagentNotFound);
+        }
+        if let Some(turn) = turn
+            && self
+                .store
+                .turn(id, turn)
+                .await?
+                .is_none_or(|turn| turn.subagent_id.as_deref() != Some(subagent))
+        {
+            return Err(SessionError::SubagentTurnNotFound);
+        }
+        Ok(self.store.subagent_items(id, subagent, turn).await?)
+    }
+}
 
 pub(crate) struct SessionAgentRun {
     identity: SessionTurnIdentity,
