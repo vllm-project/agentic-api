@@ -3,6 +3,17 @@
 use super::InputItem;
 
 impl InputItem {
+    /// Sessions coordination output is stored with the shared codec, but is not client input.
+    pub(crate) const fn session_call_type(&self) -> Option<&'static str> {
+        match self {
+            Self::CreateSubagentCall(_) => Some("create_subagent_call"),
+            Self::SendSubagentInputCall(_) => Some("send_subagent_input_call"),
+            Self::WaitForSubagentsCall(_) => Some("wait_for_subagents_call"),
+            Self::InterruptSubagentCall(_) => Some("interrupt_subagent_call"),
+            _ => None,
+        }
+    }
+
     /// The `call_id` of a replayed client call item; `None` for every other item, including the
     /// outputs that answer calls (see [`Self::output_call_id`]).
     #[must_use]
@@ -13,7 +24,11 @@ impl InputItem {
             Self::CustomToolCall(call) => Some(&call.call_id),
             Self::ShellCall(call) => Some(&call.call_id),
             Self::ComputerCall(call) => Some(&call.call_id),
-            Self::MultiAgentCall(_)
+            Self::CreateSubagentCall(_)
+            | Self::SendSubagentInputCall(_)
+            | Self::WaitForSubagentsCall(_)
+            | Self::InterruptSubagentCall(_)
+            | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
             | Self::Message(_)
@@ -50,6 +65,10 @@ impl InputItem {
             Self::FileSearchCall(_)
             | Self::WebSearchCall(_)
             | Self::McpCall(_)
+            | Self::CreateSubagentCall(_)
+            | Self::SendSubagentInputCall(_)
+            | Self::WaitForSubagentsCall(_)
+            | Self::InterruptSubagentCall(_)
             | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
@@ -76,7 +95,11 @@ impl InputItem {
         match self {
             Self::FunctionCall(call) => call.async_execution,
             Self::CustomToolCall(call) => call.async_execution,
-            Self::MultiAgentCall(_)
+            Self::CreateSubagentCall(_)
+            | Self::SendSubagentInputCall(_)
+            | Self::WaitForSubagentsCall(_)
+            | Self::InterruptSubagentCall(_)
+            | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
             | Self::Message(_)

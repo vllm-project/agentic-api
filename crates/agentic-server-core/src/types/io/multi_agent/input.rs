@@ -89,6 +89,11 @@ impl InputItem {
     pub(crate) fn agent(&self) -> Option<&AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.as_ref(),
+            Self::CreateSubagentCall(item) => item.agent.as_ref(),
+            Self::SendSubagentInputCall(item) => item.agent.as_ref(),
+            Self::WaitForSubagentsCall(item) => item.agent.as_ref(),
+            Self::InterruptSubagentCall(item) => item.agent.as_ref(),
+
             Self::MultiAgentCallOutput(item) => item.agent.as_ref(),
             Self::AgentMessage(item) => item.agent.as_ref(),
             Self::Message(item) => item.agent.as_ref(),
@@ -120,6 +125,11 @@ impl InputItem {
     pub(crate) fn take_agent(&mut self) -> Option<AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.take(),
+            Self::CreateSubagentCall(item) => item.agent.take(),
+            Self::SendSubagentInputCall(item) => item.agent.take(),
+            Self::WaitForSubagentsCall(item) => item.agent.take(),
+            Self::InterruptSubagentCall(item) => item.agent.take(),
+
             Self::MultiAgentCallOutput(item) => item.agent.take(),
             Self::AgentMessage(item) => item.agent.take(),
             Self::Message(item) => item.agent.take(),

@@ -11,7 +11,7 @@ pub(crate) async fn lock(tx: &mut DbTransaction<'_>, tenant: &str, session: &str
 }
 
 pub(crate) async fn latest_turn(tx: &mut DbTransaction<'_>, session: &str) -> DbResult<AgentSessionTurn> {
-    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1")
+    sqlx::query_as("SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 1")
         .bind(session)
         .fetch_one(&mut **tx)
         .await

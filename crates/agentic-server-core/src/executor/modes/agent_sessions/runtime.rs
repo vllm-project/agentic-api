@@ -309,7 +309,7 @@ impl AgentSessionHandler {
     ) -> SessionResult<()> {
         let (status, session_status) = status;
         if status != TurnStatus::Completed {
-            self.fail_unanswered_calls(turn).await?;
+            self.fail_unanswered_calls(turn, channel).await?;
         }
         turn.status = status;
         turn.completed_at = Some(utcnow_str());
@@ -343,7 +343,13 @@ impl AgentSessionHandler {
             if let Some(usage) = turn.usage {
                 session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
             }
-            if self.store.finish(tenant, revision, &session, turn, false).await? {
+            // A turn that did not complete ends the subagent turns it left running.
+            let close_subagents = status != TurnStatus::Completed;
+            if self
+                .store
+                .finish(tenant, revision, &session, turn, false, close_subagents)
+                .await?
+            {
                 break session;
             }
         };
@@ -354,7 +360,7 @@ impl AgentSessionHandler {
         Ok(())
     }
 
-    async fn fail_unanswered_calls(&self, turn: &SessionTurn) -> SessionResult<()> {
+    async fn fail_unanswered_calls(&self, turn: &SessionTurn, channel: &SessionChannel) -> SessionResult<()> {
         let records: Vec<_> = self
             .store
             .items(&turn.session_id, true)
@@ -365,8 +371,17 @@ impl AgentSessionHandler {
         let answered = SessionItem::answered_calls(records.iter().map(|record| &record.item));
         for record in records {
             if !record.item.failed && record.item.is_unanswered_call(&answered) {
-                // OpenAI records the failed call without inventing a client tool result.
+                // OpenAI records the failed call without inventing a client tool result,
+                // and finishes the streamed call before the terminal turn event.
                 self.store.mark_failed(&record.id, None).await?;
+                let mut item = record.item;
+                item.failed = true;
+                channel.emit(SessionEventData::ItemDone {
+                    session_id: turn.session_id.clone(),
+                    turn_id: turn.id.clone(),
+                    output_index: record.output_index,
+                    item,
+                })?;
             }
         }
         Ok(())
@@ -402,6 +417,205 @@ impl AgentSessionHandler {
 mod tests {
     use super::*;
     use crate::executor::response_events::session::EVENT_CAPACITY;
+    use crate::test_support::TestContext;
+    use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
+    use crate::types::io::{InOutItem, OutputItem};
+    use axum::{Router, routing::post};
+    use serde_json::json;
+    use std::fmt::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::task::JoinHandle;
+
+    async fn weather_model(requests: Arc<AtomicUsize>) -> (String, JoinHandle<()>) {
+        let app = Router::new().route(
+            "/v1/responses",
+            post(move || {
+                requests.fetch_add(1, Ordering::SeqCst);
+                async {
+                    let call = json!({"type":"function_call", "id":"fc_weather", "call_id":"call_weather",
+                        "name":"get_weather", "arguments":"{}", "status":"completed"});
+                    let events = [
+                        json!({"type":"response.created", "response":{"id":"resp_weather", "status":"in_progress"}}),
+                        json!({"type":"response.output_item.added", "output_index":0, "item":call}),
+                        json!({"type":"response.output_item.done", "output_index":0, "item":call}),
+                        json!({"type":"response.completed", "response":{"id":"resp_weather", "status":"completed", "output":[call]}}),
+                    ];
+                    (
+                        [("content-type", "text/event-stream")],
+                        events.iter().fold(String::new(), |mut body, event| {
+                            writeln!(body, "data: {event}\n").unwrap();
+                            body
+                        }),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_client_tool_wait_finishes_the_streamed_call() {
+        let (url, server) = weather_model(Arc::default()).await;
+        let exec = Arc::new(TestContext::new(url).build().await);
+        let handler = &exec.agent_sessions;
+        let request = serde_json::from_value(json!({
+            "agent":{"model":"test-model", "tools":[
+                {"type":"function", "name":"get_weather", "description":"Get the weather",
+                    "parameters":{"type":"object", "properties":{}}}
+            ]},
+            "environment":{"type":"none"}, "input":"Get the weather", "stream":true
+        }))
+        .unwrap();
+        let (session, subscription) = handler
+            .create("owner".into(), request, Arc::clone(&exec), HeaderMap::new())
+            .await
+            .unwrap();
+        let mut subscription = subscription.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(
+                subscription.next().await.unwrap().data,
+                SessionEventData::RequiresAction { .. }
+            ) {}
+        })
+        .await
+        .unwrap();
+        let cancel = CreateSessionEvents {
+            events: vec![SessionInputEvent::Cancel],
+        };
+        handler
+            .submit(
+                "owner".into(),
+                &session.id,
+                cancel,
+                Arc::clone(&exec),
+                HeaderMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        let finished = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match &subscription.next().await.unwrap().data {
+                    SessionEventData::ItemDone { item, .. } => break Some(item.clone()),
+                    SessionEventData::TurnCancelled { .. } => break None,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap()
+        .expect("OpenAI finishes the cancelled call before the terminal turn event");
+        assert!(finished.failed);
+        assert!(matches!(finished.data, InOutItem::Output(OutputItem::FunctionCall(_))));
+        handler.shutdown().await;
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_resumed_multi_agent_turn_does_not_wait_for_inference_capacity() {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let (url, server) = weather_model(Arc::clone(&requests)).await;
+        let mut exec = TestContext::new(url).build().await;
+        exec.agent_sessions.runtime = Arc::new(SessionRuntime {
+            capacity: Arc::new(Semaphore::new(1)),
+            ..SessionRuntime::default()
+        });
+        let exec = Arc::new(exec);
+        let handler = &exec.agent_sessions;
+        let request = serde_json::from_value(json!({
+            "agent":{"model":"test-model", "multi_agent":{"enabled":true}, "tools":[
+                {"type":"function", "name":"get_weather", "description":"Get the weather",
+                    "parameters":{"type":"object", "properties":{}}}
+            ]},
+            "environment":{"type":"none"}, "input":"Get the weather", "stream":true
+        }))
+        .unwrap();
+        let (session, subscription) = handler
+            .create("owner".into(), request, Arc::clone(&exec), HeaderMap::new())
+            .await
+            .unwrap();
+        let mut subscription = subscription.unwrap();
+        let waiting = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = subscription.next().await.unwrap();
+                if let SessionEventData::RequiresAction { session } = &event.data {
+                    break session.clone();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        // Another session occupies the only inference slot while the client answers its tool call.
+        let occupied = handler.runtime.reserve().unwrap();
+        let RequiredAction::FunctionCall { call_id, turn_id, .. } = &waiting.required_actions[0];
+        handler
+            .submit(
+                "owner".into(),
+                &session.id,
+                CreateSessionEvents {
+                    events: vec![SessionInputEvent::ToolResult {
+                        call_id: call_id.clone(),
+                        turn_id: turn_id.clone(),
+                        success: true,
+                        output: Some("Sunny".into()),
+                        error: None,
+                    }],
+                },
+                Arc::clone(&exec),
+                HeaderMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(
+                subscription.next().await.unwrap().data,
+                SessionEventData::InProgress { .. }
+            ) {}
+        })
+        .await
+        .unwrap();
+        handler
+            .submit(
+                "owner".into(),
+                &session.id,
+                CreateSessionEvents {
+                    events: vec![SessionInputEvent::Cancel],
+                },
+                Arc::clone(&exec),
+                HeaderMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        let cancelled = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = subscription.next().await.unwrap();
+                if let SessionEventData::TurnCancelled { turn, .. } = &event.data {
+                    break turn.clone();
+                }
+            }
+        })
+        .await
+        .expect("cancellation must settle before the occupied slot is released");
+        assert_eq!(cancelled.id, *turn_id);
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            1,
+            "the resumed round never reaches inference"
+        );
+        assert_eq!(
+            handler.store.turns(&session.id).await.unwrap()[0].status,
+            TurnStatus::Cancelled
+        );
+        drop(occupied);
+        handler.shutdown().await;
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
 
     fn delta(text: &str) -> SessionEventData {
         SessionEventData::TextDelta {

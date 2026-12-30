@@ -74,9 +74,11 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
         turn.status = status;
         turn.completed_at = Some(utcnow_str());
         // Admission changed the revision: an older terminal write must roll back completely.
-        assert!(!handler.store.finish("owner", 1, &session, &turn, false).await.unwrap());
+        let stale = handler.store.finish("owner", 1, &session, &turn, false, false).await;
+        assert!(!stale.unwrap());
         assert_eq!(handler.store.pending(&session.id).await.unwrap().len(), 4);
-        assert!(handler.store.finish("owner", 2, &session, &turn, false).await.unwrap());
+        let current = handler.store.finish("owner", 2, &session, &turn, false, false).await;
+        assert!(current.unwrap());
 
         let queued = handler.store.pending(&session.id).await.unwrap();
         assert_eq!(queued.len(), 2, "only the two accepted message items remain queued");
@@ -106,7 +108,7 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
             .apply_pending("owner", &mut session, &next, &channel)
             .await
             .unwrap();
-        assert!(applied.received);
+        assert!(!applied.items.is_empty());
         assert!(!applied.cancel);
         assert!(handler.store.pending(&session.id).await.unwrap().is_empty());
         let items = handler.store.items(&session.id, true).await.unwrap();
@@ -151,7 +153,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     let admitted = handler.store.admit("owner", 0, &session, None, "held", &held);
     assert_eq!(admitted.await.unwrap(), Admission::Accepted);
     let applied = handler.apply_pending("owner", &mut session, &turn, &channel);
-    assert!(!applied.await.unwrap().received);
+    assert!(applied.await.unwrap().items.is_empty());
     handler.store.release(&session.id).await.unwrap();
     assert!(!handler.store.recover_session("owner", &session.id).await.unwrap());
 
@@ -169,7 +171,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     let admitted = handler.store.admit("owner", 1, &session, None, "results", &results);
     assert_eq!(admitted.await.unwrap(), Admission::Resumed);
     let applied = handler.apply_pending("owner", &mut session, &turn, &channel);
-    assert!(applied.await.unwrap().received);
+    assert!(!applied.await.unwrap().items.is_empty());
     assert!(session.required_actions.is_empty());
     assert!(handler.store.pending(&session.id).await.unwrap().is_empty());
     let items: Vec<_> = handler
@@ -193,6 +195,55 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     ]
     .map(|(kind, text)| (json!(kind), json!(text)));
     assert_eq!(items, expected);
+}
+
+#[tokio::test]
+async fn a_failed_root_hides_the_output_of_subagents_it_left_running() {
+    let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+    let handler = AgentSessionHandler::new(AgentStore::new(Arc::clone(&pool)));
+    let (mut session, mut turn) = waiting_session(&handler, None).await;
+    let child = SessionTurn {
+        id: "turn_child".into(),
+        subagent_id: Some("subagent_child".into()),
+        status: TurnStatus::InProgress,
+        ..turn.clone()
+    };
+    let root = SessionTurnIdentity {
+        tenant_id: "owner".into(),
+        session_id: session.id.clone(),
+        turn_id: turn.id.clone(),
+        agent_id: turn.agent_id.clone(),
+    };
+    handler
+        .store
+        .start_subagent("owner", &turn.id, &child, None)
+        .await
+        .unwrap();
+    let message = serde_json::from_value(json!({"role":"user", "content":"Parked"})).unwrap();
+    let parked = Either::Left(SessionItem::from_message(message, &child.id).unwrap());
+    handler.store.persist(&root, &child, &[parked], None).await.unwrap();
+    let (_, revision) = handler.current("owner", &session.id).await.unwrap();
+    session.status = SessionStatus::Failed;
+    turn.status = TurnStatus::Failed;
+    turn.completed_at = Some(utcnow_str());
+    assert!(
+        handler
+            .store
+            .finish("owner", revision, &session, &turn, false, true)
+            .await
+            .unwrap()
+    );
+    // The child's parked output is hidden with the failed root's output, and its turn ends with the root.
+    let visibility: String = sqlx::query_scalar("SELECT session_visibility FROM items WHERE turn_id = 'turn_child'")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(visibility, "context");
+    let status: String = sqlx::query_scalar("SELECT status FROM agent_session_turns WHERE id = 'turn_child'")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(status, "failed");
 }
 
 async fn waiting_session(handler: &AgentSessionHandler, history_store: Option<&str>) -> (SessionResource, SessionTurn) {

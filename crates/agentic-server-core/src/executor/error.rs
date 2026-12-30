@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
+use crate::executor::modes::agent_sessions::SessionError;
 use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
@@ -34,6 +35,9 @@ impl std::fmt::Display for ResourceLimit {
 #[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ExecutorError {
+    /// Durable session admission failed while its shared coordinator was running.
+    #[error("session input processing failed")]
+    Session(#[source] Box<SessionError>),
     #[error(transparent)]
     FileSearch(#[from] FileSearchError),
     /// Request-owned streaming orchestration panicked. Never forward panic data.

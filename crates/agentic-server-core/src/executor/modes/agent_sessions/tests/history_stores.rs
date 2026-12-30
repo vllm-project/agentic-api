@@ -58,6 +58,60 @@ async fn history_search_follows_its_cursor() {
 }
 
 #[tokio::test]
+async fn history_search_excludes_child_transcripts() {
+    let pool = create_pool_with_schema(Some("sqlite::memory:")).await.unwrap();
+    let handler = AgentSessionHandler::new(AgentStore::new(pool));
+    let store = handler
+        .create_store("owner", HistoryStoreParams::default())
+        .await
+        .unwrap();
+    let (session, turn) = waiting_session(&handler, Some(&store.id)).await;
+    let attach = serde_json::from_value(json!({"agent":{"tools":[{"type":"history","store_id":store.id}]}})).unwrap();
+    handler.update("owner", &session.id, attach).await.unwrap();
+    let child = SessionTurn {
+        id: "turn_child".into(),
+        subagent_id: Some("subagent_child".into()),
+        status: TurnStatus::Completed,
+        completed_at: Some(utcnow_str()),
+        ..turn.clone()
+    };
+    let root = SessionTurnIdentity {
+        tenant_id: "owner".into(),
+        session_id: session.id.clone(),
+        turn_id: turn.id.clone(),
+        agent_id: turn.agent_id.clone(),
+    };
+    let message = |text: &str, turn: &str| {
+        SessionItem::from_message(
+            serde_json::from_value(json!({"role":"user","content":text})).unwrap(),
+            turn,
+        )
+        .unwrap()
+    };
+    let root_item = message("Root marker", &turn.id);
+    handler.store.create_items("owner", &turn, &[root_item]).await.unwrap();
+    handler
+        .store
+        .start_subagent("owner", &turn.id, &child, None)
+        .await
+        .unwrap();
+    let child_item = Either::Left(message("Child marker", &child.id));
+    handler.store.persist(&root, &child, &[child_item], None).await.unwrap();
+    let access = HistoryAccess {
+        tenant: "owner".into(),
+        session: session.id,
+        stores: [store.id].into(),
+    };
+    let search = HistoryOperation::Search.parse(r#"{"query":"marker"}"#).unwrap();
+    let Some(HistoryAnswer::Hits { hits, .. }) = handler.store.query_history(&access, &search).await.unwrap() else {
+        panic!("missing search hits");
+    };
+    // A child transcript is listed through its subagent routes, not the session's history.
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].r#ref.turn, turn.id);
+}
+
+#[tokio::test]
 #[ignore = "requires TEST_POSTGRES_URL pointing to an isolated PostgreSQL database"]
 async fn postgres_history_store_contract() {
     let url = std::env::var("TEST_POSTGRES_URL").unwrap();
@@ -121,7 +175,7 @@ async fn history_store_contract(pool: Arc<DbPool>) {
         };
         assert_eq!(r#ref.item, public_id);
         assert_eq!(text, "Booking ZX721");
-        let (_, rehydrated) = handler.store.rehydrate(&source.id).await.unwrap();
+        let (_, rehydrated, _) = handler.store.rehydrate(&source.id).await.unwrap();
         assert!(rehydrated.iter().any(|item| item.id == public_id));
     }
     let filtered = HistoryOperation::Search

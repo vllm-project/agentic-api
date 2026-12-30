@@ -40,7 +40,7 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(items, "items")?;
-        InOutItem::validate_computer_items(items, "items")?;
+        InOutItem::validate_client_items(items, "items")?;
         let mut items = items.to_vec();
         self.mint_unknown_ids(tenant_id, &mut items).await?;
         self.store
@@ -140,7 +140,7 @@ impl ConversationHandler {
             ));
         }
         InOutItem::admit_all(&items, "items")?;
-        InOutItem::validate_computer_items(&items, "items")?;
+        InOutItem::validate_client_items(&items, "items")?;
         self.mint_unknown_ids(tenant_id, &mut items).await?;
         let created = self
             .store

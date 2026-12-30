@@ -65,15 +65,18 @@ pub(crate) async fn persist(
     if !matches!(output, TurnOutput::Compaction | TurnOutput::AgentSession(..)) && !should_persist(&ctx) {
         return Ok(());
     }
-    if let TurnOutput::Response(payload) | TurnOutput::Background(payload, _) | TurnOutput::AgentSession(payload, _, _) =
-        output
-        && (payload.id.is_empty()
-            || !matches!(
-                payload.status.parse::<ResponseStatus>().unwrap_or_default(),
-                ResponseStatus::Completed | ResponseStatus::Incomplete
-            ))
+    if let TurnOutput::Response(payload)
+    | TurnOutput::Background(payload, _)
+    | TurnOutput::AgentSession(payload, _, _) = output
     {
-        return Ok(());
+        let status = payload.status.parse::<ResponseStatus>().unwrap_or_default();
+        // A cancelled managed session retains completed history and the settled tree for its next turn.
+        let cancelled_session = matches!(output, TurnOutput::AgentSession(..)) && payload.status == "cancelled";
+        if payload.id.is_empty()
+            || !(cancelled_session || matches!(status, ResponseStatus::Completed | ResponseStatus::Incomplete))
+        {
+            return Ok(());
+        }
     }
     let compaction = matches!(output, TurnOutput::Compaction);
     let generated = matches!(
