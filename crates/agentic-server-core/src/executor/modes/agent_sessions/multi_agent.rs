@@ -10,6 +10,7 @@ use crate::executor::multi_agent::PendingClientCalls;
 use crate::executor::multi_agent::collaboration::attribution;
 use crate::executor::multi_agent::{AgentRegistry, AgentState};
 use crate::executor::{ExecutorError, ExecutorResult};
+use crate::storage::ResponseMetadata;
 use crate::types::agent::{AgentCompletion, AgentIdentity, AgentTurnKey};
 use crate::types::agent_commands::AgentCommand;
 use crate::types::agent_sessions::items::execution_id;
@@ -334,8 +335,10 @@ impl SessionAgentRun {
     pub(crate) async fn require_action(
         &mut self,
         items: &mut BTreeMap<usize, OutputItem>,
+        mut output: Vec<InOutItem>,
         failures: &HashMap<String, String>,
         pending: &PendingClientCalls,
+        tree: StoredTreeSnapshot,
         channel: Arc<SessionChannel>,
     ) -> SessionResult<()> {
         let turn = self.handler.execution_turn(&self.identity).await?;
@@ -349,11 +352,13 @@ impl SessionAgentRun {
                     .then_some(*index)
             })
             .collect();
-        let output = indexes
-            .into_iter()
-            .filter_map(|index| items.remove(&index))
-            .map(InOutItem::Output);
-        let output = AgentSessionHandler::session_items(output.collect(), &turn.id, failures)?;
+        output.extend(
+            indexes
+                .into_iter()
+                .filter_map(|index| items.remove(&index))
+                .map(InOutItem::Output),
+        );
+        let output = AgentSessionHandler::session_items(output, &turn.id, failures)?;
         let calls: BTreeSet<_> = pending
             .awaiting_outputs()
             .map(|call| execution_id(call.call_id.as_str()))
@@ -365,7 +370,14 @@ impl SessionAgentRun {
                 RequiredAction::FunctionCall { call_id, .. } => calls.contains(call_id),
             })
             .collect();
-        self.handler.store.persist(&self.identity, &turn, &output, None).await?;
+        let metadata = ResponseMetadata {
+            multi_agent_tree: Some(tree),
+            ..ResponseMetadata::default()
+        };
+        self.handler
+            .store
+            .persist(&self.identity, &turn, &output, Some(&metadata))
+            .await?;
         let session = self
             .handler
             .set_status(

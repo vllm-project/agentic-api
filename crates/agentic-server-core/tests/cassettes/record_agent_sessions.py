@@ -31,9 +31,13 @@ GROUPS = {
     "validation": ("validation",),
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
-    "multi-agent": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent-client-concurrent", "multi-agent-client-wait", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
+    "multi-agent-lifecycle": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent", "multi-agent-stream", "multi-agent-limits", "multi-agent-history", "multi-agent-inputs", "multi-agent-history-store"),
+    "multi-agent-client-actions": ("multi-agent-client-concurrent", "multi-agent-client-wait", "multi-agent-client-child-first", "multi-agent-client-child-first-error", "multi-agent-cancel-tool"),
+    "multi-agent-tools": ("multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools"),
+    "multi-agent-coordination": ("multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
+MULTI_AGENT_SCENARIOS = tuple(scenario for scenario, group in SCENARIO_GROUP.items() if group.startswith("multi-agent-"))
 
 
 def save_scenario(output, name, capture, *, failure=None):
@@ -209,17 +213,20 @@ def multi_agent(client, direct, model, scenario):
     """Delegate a bounded task and capture the public coordination and child history."""
     stream = scenario not in ("multi-agent", "multi-agent-subagents")
     tools = scenario in ("multi-agent-tools", "multi-agent-tool-error")
-    tool_error = scenario == "multi-agent-tool-error"
+    child_first = scenario in ("multi-agent-client-child-first", "multi-agent-client-child-first-error")
+    tool_error = scenario in ("multi-agent-tool-error", "multi-agent-client-child-first-error")
     body = creation(model, stream)
     body["agent"]["multi_agent"] = {"enabled": True, "max_concurrent_subagents": 2}
     body["agent"]["instructions"] = "Follow the requested delegation. Give each subagent a short task. Wait for its answer, then reply briefly."
     body["input"] = "Create exactly one subagent, then send it an input asking it to compute 17 * 19. Wait for that subagent's answer and report the number. Do not solve it yourself."
-    if scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
+    if child_first or scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
         body["agent"]["instructions"] = "The main agent must follow the user request. Subagents must follow only their assigned task and must not create other subagents. Keep answers brief."
         body["agent"]["tools"] = [{"type":"function", "name":"get_weather", "description":"Get the weather for a city", "parameters":{"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"], "additionalProperties":False}}]
         body["input"] = "First create exactly one worker. Tell it to wait for a message from you before answering. While it waits, call get_weather for Paris yourself. After the client answers, send the weather result to that worker and ask it to reply with a short acknowledgement. Wait for that acknowledgement, then report both results. You must call get_weather after creating the worker."
         if scenario == "multi-agent-client-wait":
             body["input"] = "Use two separate tool-calling rounds. In the first round, only create exactly one worker and give it this task: spell out the integers from 1 through 200 in English, without delegating or waiting for messages. Wait for the create tool's result before the second round. In that second round, emit the wait-for-subagent tool and get_weather for Paris together in one parallel tool-call batch while the worker runs. Do not wait for either result before emitting the other call. After both finish, report the weather and confirm that the worker finished, without repeating its list."
+        elif child_first:
+            body["input"] = "First create exactly one worker and give it this task: spell out the integers from 1 through 100 in English, without delegating or waiting for messages. As soon as creation returns, call get_weather for Paris yourself while the worker runs. Do not wait for the worker before calling get_weather. After the client answers, call the wait-for-subagent tool even if the worker has already finished, then report both results briefly. If the client tool fails, report its failure without retrying."
     if scenario == "multi-agent-limits":
         body["agent"]["multi_agent"]["max_concurrent_subagents"] = 1
         body["input"] = "Attempt to create two subagents concurrently, each to spell out the numbers 1 through 30. Give each child only that spelling task, without copying the parent conversation; children must not delegate or wait for other agents. If the second creation fails because of the concurrency limit, wait for the first to finish, then try the second once. Report whether the limit blocked a concurrent child and whether a slot became reusable."
@@ -246,6 +253,9 @@ def multi_agent(client, direct, model, scenario):
         body["input"] = "Call get_weather for Paris yourself. Create two subagents: one must use web search to find serde_json's documentation URL; the other must use openai_docs search_openai_docs to find the Responses API documentation URL. Wait for both results. Report all three results briefly. If a tool fails, report the failure without retrying it."
     events = []
     early_client_call = False
+    handled_calls, repeated_actions = set(), []
+    previous_actions = None
+    child_finished_before_result = False
     if stream:
         with client.stream("POST", PATH, json=body, headers=request_headers(client, "multi-create")) as response:
             response.raise_for_status()
@@ -257,7 +267,11 @@ def multi_agent(client, direct, model, scenario):
                 if event["type"] == "agent.session.created":
                     session = event["session"]["id"]
                 elif event["type"] == "agent.session.requires_action":
-                    if scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
+                    actions = event["session"]["required_actions"]
+                    if actions == previous_actions:
+                        repeated_actions.extend(action["call_id"] for action in actions)
+                    previous_actions = actions
+                    if child_first or scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
                         # OpenAI can deliver requires_action before subagent.created even after create_subagent_call starts.
                         early_client_call |= not any(event.get("item", {}).get("type") == "create_subagent_call" for event in events)
                         listed = send(client, "multi-subagents-during-client-call", "GET", f"{PATH}/{session}/subagents")
@@ -265,7 +279,23 @@ def multi_agent(client, direct, model, scenario):
                         children = [child["id"] for child in listed.json()["data"]]
                         for index, child in enumerate(children):
                             send(client, f"multi-child-during-client-call-{index}", "GET", f"{PATH}/{session}/subagents/{child}/items").raise_for_status()
-                    for action in event["session"]["required_actions"]:
+                        if child_first and not handled_calls:
+                            deadline = time.monotonic() + 180
+                            while time.monotonic() < deadline:
+                                children = [child["id"] for child in direct.get(f"{PATH}/{session}/subagents").raise_for_status().json()["data"]]
+                                completed = [direct.get(f"{PATH}/{session}/subagents/{child}/items").raise_for_status().json()["data"] for child in children]
+                                if completed and all(any(item.get("role") == "assistant" and item.get("status") == "completed" for item in items) for items in completed):
+                                    child_finished_before_result = True
+                                    break
+                                time.sleep(0.2)
+                            for index, child in enumerate(children):
+                                send(client, f"multi-child-before-result-{index}", "GET", f"{PATH}/{session}/subagents/{child}/items").raise_for_status()
+                            # Leave enough time for the coordinator to reach its stable client-output wait.
+                            time.sleep(0.5)
+                    for action in actions:
+                        if action["call_id"] in handled_calls:
+                            continue
+                        handled_calls.add(action["call_id"])
                         result = {"success": False, "error": "weather service unavailable"} if tool_error else {"success": True, "output": "Paris is sunny, 20 C."}
                         send(client, "multi-tool-result", "POST", f"{PATH}/{session}/events", json={"events": [{"type": "agent.session.input.tool_result", "turn_id": action["turn_id"], "call_id": action["call_id"], **result}]}).raise_for_status()
     else:
@@ -274,6 +304,10 @@ def multi_agent(client, direct, model, scenario):
         session = response.json()["id"]
     path = f"{PATH}/{session}"
     try:
+        if repeated_actions:
+            raise RuntimeError(f"Unchanged required actions were emitted again: {repeated_actions}")
+        if child_first and not child_finished_before_result:
+            raise RuntimeError("The worker did not finish before the client tool result")
         if early_client_call:
             raise RuntimeError("Root requested a client tool before creating its worker")
         failures = [event["turn"]["error"] for event in events if event["type"] == "agent.session.turn.failed"]
@@ -1548,7 +1582,7 @@ def main():
     parser.add_argument("--model")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--scenario", choices=[*SCENARIO_GROUP, "all"])
-    selection.add_argument("--group", choices=GROUPS)
+    selection.add_argument("--group", choices=[*GROUPS, "multi-agent"])
     parser.add_argument("--output-dir", type=Path, default=Path(__file__).parent / "agent_sessions")
     parser.add_argument("--proxy-port", type=int, default=17076)
     args = parser.parse_args()
@@ -1562,7 +1596,7 @@ def main():
     headers = {"OpenAI-Beta": "agents=v1"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    scenarios = GROUPS[args.group] if args.group else (list(SCENARIO_GROUP) if args.scenario in [None, "all"] else [args.scenario])
+    scenarios = MULTI_AGENT_SCENARIOS if args.group == "multi-agent" else GROUPS[args.group] if args.group else (list(SCENARIO_GROUP) if args.scenario in [None, "all"] else [args.scenario])
     for name in scenarios:
         output = args.output_dir / f"sessions-{SCENARIO_GROUP[name]}-{args.provider}.yaml"
         capture = {"turns": []}
@@ -1583,7 +1617,7 @@ def main():
                     multi_agent_history_store(client, direct, model)
                 elif name in ["multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool"]:
                     multi_agent_cancel(client, direct, model, wait=name == "multi-agent-cancel-wait", tool=name == "multi-agent-cancel-tool")
-                elif name in GROUPS["multi-agent"]:
+                elif name in MULTI_AGENT_SCENARIOS:
                     multi_agent(client, direct, model, name)
                 elif name == "tools-cancel":
                     tools(client, direct, model, cancel=True)

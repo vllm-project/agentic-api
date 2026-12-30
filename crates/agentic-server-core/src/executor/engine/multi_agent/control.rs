@@ -1,6 +1,8 @@
 //! Apply live input synchronously in the same owner that finalizes the tree.
 
-use super::{MultiAgentRun, call_error, registry_error};
+use std::mem;
+
+use super::{MultiAgentRun, call_error, invalid, registry_error};
 use crate::executor::multi_agent::{
     AgentPhase, AgentState, RunControlReceiver,
     control::{OutputCommand, OutputDecision},
@@ -10,9 +12,11 @@ use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::CollaborationResult,
+    agent_tree::StoredTreeSnapshot,
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
     io::{InOutItem, InputItem, MultiAgentAction},
 };
+use crate::utils::common::serialized_size_up_to;
 
 pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<OutputCommand> {
     match control {
@@ -80,6 +84,9 @@ impl MultiAgentRun {
         turn: &AgentTurnKey,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
+        self.registry
+            .set_phase(turn, AgentPhase::WaitingForClientOutputs)
+            .map_err(registry_error)?;
         // A child spawned in this round has not started its task yet. Publish for queued or running
         // child work; otherwise the outer lifecycle releases its inference slot before publishing.
         if turn.agent.is_root()
@@ -87,21 +94,49 @@ impl MultiAgentRun {
                 || self.registry.agents().any(|agent| {
                     !agent.identity.is_root() && matches!(agent.state, AgentState::Active(AgentPhase::Runnable))
                 }))
-            && let Some(session) = &mut self.session
+            && self.session.is_some()
         {
-            session
-                .require_action(
-                    &mut self.completed_items,
-                    &pipeline.tool_failures,
-                    &self.pending,
-                    pipeline.relay().session_channel().expect("session relay"),
-                )
-                .await
-                .map_err(|error| ExecutorError::Session(Box::new(error)))?;
+            // This recovery checkpoint retains the last completed histories and actual live phases.
+            // The root stays InProgress; a new owner must fail that interrupted turn before rehydration.
+            let tree = self.recovery_checkpoint()?;
+            if let Some(session) = &mut self.session {
+                session
+                    .require_action(
+                        &mut self.completed_items,
+                        mem::take(&mut pipeline.request.new_input_items),
+                        &pipeline.tool_failures,
+                        &self.pending,
+                        tree,
+                        pipeline.relay().session_channel().expect("session relay"),
+                    )
+                    .await
+                    .map_err(|error| ExecutorError::Session(Box::new(error)))?;
+            }
         }
-        self.registry
-            .set_phase(turn, AgentPhase::WaitingForClientOutputs)
-            .map_err(registry_error)
+        Ok(())
+    }
+
+    fn recovery_checkpoint(&self) -> ExecutorResult<StoredTreeSnapshot> {
+        let mut agents = Vec::with_capacity(self.contexts.len());
+        for context in self.contexts.values() {
+            // Live tasks keep their canonical contexts; persistence needs its own bounded copy.
+            let mut agent = context.stored.clone();
+            self.registry.checkpoint_agent(&mut agent).map_err(registry_error)?;
+            agents.push(agent);
+        }
+        let tree = StoredTreeSnapshot {
+            version: 1,
+            config: self.config.clone(),
+            agents,
+            client_calls: self.pending.checkpoint(),
+        };
+        if serialized_size_up_to(&tree, self.max_retained_bytes)
+            .map_err(ExecutorError::JsonError)?
+            .is_none()
+        {
+            return Err(invalid("checkpoint exceeds retention limits"));
+        }
+        Ok(tree)
     }
 
     pub(super) async fn accept_session_input(&mut self, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {

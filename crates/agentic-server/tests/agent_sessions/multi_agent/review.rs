@@ -4,6 +4,7 @@ use super::*;
 use reqwest::Client;
 use std::fmt::Write;
 use std::str::from_utf8;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
 
 fn planning_function_response(wait: bool) -> MockResponse {
@@ -120,20 +121,50 @@ fn concurrent_model(release_child: Arc<Notify>, resumed: Arc<Notify>, combined: 
 
 #[tokio::test]
 async fn root_client_output_resumes_while_a_child_is_still_running() {
-    assert_concurrent_client_output(false, false).await;
+    assert_concurrent_client_output(false, false, false).await;
 }
 
 #[tokio::test]
 async fn root_client_output_resumes_when_the_same_round_spawns_its_child() {
-    assert_concurrent_client_output(true, false).await;
+    assert_concurrent_client_output(true, false, false).await;
 }
 
 #[tokio::test]
 async fn root_client_output_preserves_a_pending_coordination_wait() {
-    assert_concurrent_client_output(false, true).await;
+    assert_concurrent_client_output(false, true, false).await;
 }
 
-async fn assert_concurrent_client_output(combined: bool, wait: bool) {
+#[tokio::test]
+async fn child_finishing_before_the_client_does_not_repeat_required_actions() {
+    assert_concurrent_client_output(false, false, true).await;
+}
+
+fn assert_single_required_action(events: &[Value]) {
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "agent.session.requires_action")
+            .count(),
+        1,
+        "An unchanged required action must not execute the client tool twice"
+    );
+}
+
+async fn wait_turn_status(client: &Client, path: &str, id: &str, status: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let turn = read_json(client.get(format!("{path}/turns/{id}"))).await;
+            if turn["status"] == status {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn assert_concurrent_client_output(combined: bool, wait: bool, child_first: bool) {
     let release_child = Arc::new(Notify::new());
     let resumed = Arc::new(Notify::new());
     let model = concurrent_model(Arc::clone(&release_child), Arc::clone(&resumed), combined, wait);
@@ -169,6 +200,10 @@ async fn assert_concurrent_client_output(combined: bool, wait: bool) {
     let required = wait_action(&client, &path).await;
     assert_subagent_queries(&client, &path, &session).await;
     let action = &required["required_actions"][0];
+    if child_first {
+        release_child.notify_one();
+        wait_turn_status(&client, &path, action["turn_id"].as_str().unwrap(), "waiting").await;
+    }
     let response = client.post(format!("{path}/events")).json(&json!({"events":[{
         "type":"agent.session.input.tool_result", "turn_id":action["turn_id"], "call_id":action["call_id"], "success":true, "output":"Paris is sunny"
     }]})).send().await.unwrap();
@@ -188,6 +223,7 @@ async fn assert_concurrent_client_output(combined: bool, wait: bool) {
     wait_idle(&client, &path).await;
     received.push_str(&stream.text().await.unwrap());
     let events = support::named_sse_events(received.lines());
+    assert_single_required_action(&events);
     let items = read_json(client.get(format!("{path}/items"))).await;
     if wait {
         assert_completed_wait(&items, &events, true);
@@ -224,6 +260,171 @@ async fn assert_concurrent_client_output(combined: bool, wait: bool) {
     restarted.agent_sessions.shutdown().await;
     server.abort();
     upstream.abort();
+}
+
+#[tokio::test]
+async fn early_client_action_history_continues_after_an_upstream_failure() {
+    assert_early_action_recovery(false).await;
+}
+
+#[tokio::test]
+async fn early_client_action_history_continues_after_gateway_restart() {
+    assert_early_action_recovery(true).await;
+}
+
+fn recovery_model(child_rounds: &Arc<AtomicUsize>, fail: &Arc<AtomicBool>, restart: bool) -> Router {
+    let roots = Arc::new(AtomicUsize::new(0));
+    Router::new().route(
+        "/v1/responses",
+        post({
+            let roots = Arc::clone(&roots);
+            let child_rounds = Arc::clone(child_rounds);
+            let fail = Arc::clone(fail);
+            move |Json(request): Json<Value>| {
+                let roots = Arc::clone(&roots);
+                let child_rounds = Arc::clone(&child_rounds);
+                let fail = Arc::clone(&fail);
+                async move {
+                    if request["input"].to_string().contains("You are a subagent") {
+                        child_rounds.fetch_add(1, Ordering::SeqCst);
+                        return std::future::pending().await;
+                    }
+                    let round = roots.fetch_add(1, Ordering::SeqCst);
+                    let reply = if round == 0 {
+                        spawn_and_function_response()
+                    } else if fail.load(Ordering::SeqCst) {
+                        return StatusCode::BAD_GATEWAY.into_response();
+                    } else {
+                        let input = request["input"].to_string();
+                        assert!(input.contains("get_weather"), "Recovery lost the root's client call");
+                        assert!(input.contains("spawn_agent"), "Recovery lost the shared agent tree");
+                        if !restart {
+                            assert!(
+                                input.contains("Paris is sunny"),
+                                "Recovery lost the accepted client output"
+                            );
+                        }
+                        answer("Recovered", &format!("recovered_{round}"))
+                    };
+                    let MockResponse::Sse(body) = reply else { unreachable!() };
+                    ([("content-type", "text/event-stream")], body).into_response()
+                }
+            }
+        }),
+    )
+}
+
+async fn assert_early_action_recovery(restart: bool) {
+    let child_rounds = Arc::new(AtomicUsize::new(0));
+    let fail = Arc::new(AtomicBool::new(true));
+    let model = recovery_model(&child_rounds, &fail, restart);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let (state, directory) = stored_state(&model_url).await;
+    let mut exec = Arc::clone(&state.exec_ctx);
+    let (mut url, mut server) = spawn_gateway(state).await;
+    let client = client();
+    let mut body = reference("multi-agent-client-wait")["turns"][0]["request"]["body"].clone();
+    body["agent"]["model"] = json!("test-model");
+    body["stream"] = json!(false);
+    body.as_object_mut().unwrap().remove("stream_options");
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
+    let mut path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    let required = wait_action(&client, &path).await;
+    let action = &required["required_actions"][0];
+    let children = read_json(client.get(format!("{path}/subagents"))).await;
+    assert_eq!(children["data"].as_array().unwrap().len(), 1);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while child_rounds.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    if restart {
+        exec.agent_sessions.shutdown().await;
+        server.abort();
+        let mut config = test_config(&model_url);
+        config.db_url = Some(format!("sqlite://{}", directory.path().join("sessions.db").display()));
+        let mut state = test_state(&config).await;
+        state.exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
+        exec = Arc::clone(&state.exec_ctx);
+        (url, server) = spawn_gateway(state).await;
+        path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    } else {
+        client
+            .post(format!("{path}/events"))
+            .json(&json!({"events":[{
+                "type":"agent.session.input.tool_result", "turn_id":action["turn_id"], "call_id":action["call_id"],
+                "success":true, "output":"Paris is sunny"
+            }]}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    wait_idle(&client, &path).await;
+    let turn = read_json(client.get(format!("{path}/turns/{}", action["turn_id"].as_str().unwrap()))).await;
+    assert_eq!(turn["status"], "failed");
+    fail.store(false, Ordering::SeqCst);
+    for message in ["Continue after interruption", "Continue once more"] {
+        let response = client
+            .post(format!("{path}/events"))
+            .json(&input(message))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        wait_idle(&client, &path).await;
+        let turns = read_json(client.get(format!("{path}/turns"))).await;
+        assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    }
+    let after = read_json(client.get(format!("{path}/subagents"))).await;
+    assert_eq!(after["data"][0]["id"], children["data"][0]["id"]);
+    assert_eq!(
+        after["data"].as_array().unwrap().len(),
+        1,
+        "Recovery must not repeat creation"
+    );
+    assert_eq!(
+        child_rounds.load(Ordering::SeqCst),
+        1,
+        "Recovery must not replay interrupted child work"
+    );
+    let items = read_json(client.get(format!("{path}/items"))).await;
+    assert_recovered_client_history(&items, action, restart);
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+}
+
+fn assert_recovered_client_history(items: &Value, action: &Value, restart: bool) {
+    assert_eq!(
+        items["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "function_call")
+            .count(),
+        1
+    );
+    if !restart {
+        let outputs: Vec<_> = items["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .collect();
+        assert_eq!(
+            outputs.len(),
+            1,
+            "Recovery must retain the accepted output exactly once"
+        );
+        assert_eq!(outputs[0]["call_id"], action["call_id"]);
+        assert!(outputs[0]["output"].to_string().contains("Paris is sunny"));
+    }
 }
 
 async fn assert_subagent_queries(client: &Client, path: &str, session: &Value) {
@@ -305,7 +506,7 @@ fn assert_completed_wait(items: &Value, events: &[Value], overlaps_action: bool)
 #[test]
 fn recorded_concurrent_client_calls_complete_the_wait_once() {
     for (fixture, overlaps_action) in [(OPENAI, false), (GATEWAY, true)] {
-        let capture: Value = serde_yaml::from_str(fixture).unwrap();
+        let capture: Value = recorded(fixture);
         let turns: Vec<_> = capture["turns"]
             .as_array()
             .unwrap()
@@ -328,6 +529,70 @@ fn recorded_concurrent_client_calls_complete_the_wait_once() {
             .find(|turn| turn["request"]["headers"]["x-run-id"] == "multi-items")
             .unwrap();
         assert_completed_wait(&items["response"]["body"], &events, overlaps_action);
+    }
+}
+
+#[test]
+fn recorded_child_first_actions_are_emitted_once_for_success_and_failure() {
+    for fixture in [OPENAI, GATEWAY] {
+        let capture: Value = recorded(fixture);
+        for (scenario, status) in [
+            ("multi-agent-client-child-first", "completed"),
+            ("multi-agent-client-child-first-error", "failed"),
+        ] {
+            let turns: Vec<_> = capture["turns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|turn| turn["scenario"] == scenario)
+                .collect();
+            let position = |label| {
+                turns
+                    .iter()
+                    .position(|turn| turn["request"]["headers"]["x-run-id"] == label)
+                    .unwrap()
+            };
+            let created = turns[position("multi-create")];
+            let events = support::named_sse_events(
+                created["response"]["sse"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|line| line.as_str().unwrap().lines()),
+            );
+            let actions: Vec<_> = events
+                .iter()
+                .filter(|event| event["type"] == "agent.session.requires_action")
+                .collect();
+            assert_eq!(actions.len(), 1, "{scenario}");
+            assert_eq!(actions[0]["session"]["required_actions"].as_array().unwrap().len(), 1);
+            let child = position("multi-child-before-result-0");
+            assert!(child < position("multi-tool-result"));
+            assert!(
+                turns[child]["response"]["body"]["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| { item["role"] == "assistant" && item["status"] == "completed" })
+            );
+            let items = turns[position("multi-items")]["response"]["body"]["data"]
+                .as_array()
+                .unwrap();
+            for kind in ["function_call", "function_call_output"] {
+                let calls: Vec<_> = items.iter().filter(|item| item["type"] == kind).collect();
+                assert_eq!(calls.len(), 1, "{scenario}: {kind}");
+                assert_eq!(calls[0]["status"], status, "{scenario}: {kind}");
+                assert_eq!(
+                    calls[0]["call_id"],
+                    actions[0]["session"]["required_actions"][0]["call_id"]
+                );
+            }
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["type"] == "send_subagent_input_call" && item["status"] == "completed")
+            );
+        }
     }
 }
 

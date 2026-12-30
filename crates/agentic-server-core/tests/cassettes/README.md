@@ -1702,7 +1702,29 @@ output directory; use `--proxy-port` to record different providers concurrently.
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.
 
-Use `--group multi-agent` to refresh the delegation pair. Delegation scenarios require actual
+Use `--group multi-agent` to refresh all four delegation groups for a provider. Each group has an OpenAI
+and gateway file named `sessions-GROUP-PROVIDER.yaml`:
+
+| Group | Cases |
+| --- | --- |
+| `multi-agent-lifecycle` | Configuration, summaries, discovery, streaming, limits, history, input validation, history stores |
+| `multi-agent-client-actions` | Concurrent client calls, overlapping waits, child-first success/failure, client cancellation |
+| `multi-agent-tools` | Mixed web/MCP/function calls, tool failures, deferred discovery |
+| `multi-agent-coordination` | Cancellation, pending waits, nested delegation, interruption, invalid targets |
+
+Record one group with `--group multi-agent-client-actions`, or refresh a single scenario with
+`--scenario multi-agent-client-child-first`. Existing scenarios in the selected file are retained.
+For example, after configuring credentials and starting the gateway:
+
+```bash
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider openai --group multi-agent-client-actions
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model YOUR_SERVED_MODEL \
+  --group multi-agent-client-actions
+```
+
+Delegation scenarios require actual
 subagents and completed root turns. `multi-agent-summary` covers accepted reasoning summaries;
 `multi-agent-subagents` covers non-streaming discovery, pagination, and invalid queries;
 `multi-agent-client-concurrent` covers a root client call after delegation starts and mailbox continuation.
@@ -1717,6 +1739,14 @@ python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
   --scenario multi-agent-client-wait
 cargo test -p agentic-server --test agent_sessions_test multi_agent::review
 ```
+
+`multi-agent-client-child-first` and `multi-agent-client-child-first-error` delay the root's client tool result until
+the child's completed output is visible. Both capture a single required-action publication, successful continuation
+to the same child, and either a successful or failed client result. Run each scenario against OpenAI and the gateway
+with the command above. The recorder rejects repeated unchanged actions and a run in which the child did not finish
+before the client result. HTTP regressions additionally inject an upstream failure or stop the gateway at early
+publication, then verify two later messages and that interrupted child work is not replayed. These local failure
+injections test gateway recovery; they do not claim to reproduce an OpenAI server crash.
 
 Mixed-tool scenarios also require a child web-search
 call, a child MCP call, and a root function call/result; missing execution or failed turns

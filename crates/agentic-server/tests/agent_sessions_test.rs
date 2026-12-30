@@ -36,9 +36,7 @@ fn reference(scenario: &str) -> Value {
         "validation" => {
             include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-validation-openai.yaml")
         }
-        name if name.starts_with("multi-agent") => {
-            include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml")
-        }
+        name if name.starts_with("multi-agent") => return multi_agent::recorded_reference(scenario),
         _ => panic!("unknown reference scenario: {scenario}"),
     };
     let mut capture: Value = serde_yaml::from_str(fixture).unwrap();

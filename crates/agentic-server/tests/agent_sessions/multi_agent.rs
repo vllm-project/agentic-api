@@ -12,10 +12,30 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
-const OPENAI: &str =
-    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml");
-const GATEWAY: &str =
-    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-gateway.yaml");
+const OPENAI: [&str; 4] = [
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-lifecycle-openai.yaml"
+    ),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-client-actions-openai.yaml"
+    ),
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-tools-openai.yaml"),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-coordination-openai.yaml"
+    ),
+];
+const GATEWAY: [&str; 4] = [
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-lifecycle-gateway.yaml"
+    ),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-client-actions-gateway.yaml"
+    ),
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-tools-gateway.yaml"),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-coordination-gateway.yaml"
+    ),
+];
 const COORDINATION: [&str; 4] = [
     "create_subagent_call",
     "send_subagent_input_call",
@@ -23,10 +43,31 @@ const COORDINATION: [&str; 4] = [
     "interrupt_subagent_call",
 ];
 
+fn recorded(fixtures: [&str; 4]) -> Value {
+    let turns: Vec<Value> = fixtures
+        .into_iter()
+        .flat_map(|fixture| {
+            serde_yaml::from_str::<Value>(fixture).unwrap()["turns"]
+                .as_array()
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    json!({"turns": turns})
+}
+
+pub(super) fn recorded_reference(scenario: &str) -> Value {
+    let mut capture = recorded(OPENAI);
+    let turns = capture["turns"].as_array_mut().unwrap();
+    turns.retain(|turn| turn["scenario"] == scenario);
+    assert!(!turns.is_empty(), "missing reference scenario: {scenario}");
+    capture
+}
+
 #[test]
 fn recorded_multi_agent_resources_use_the_shared_session_types() {
     for fixture in [OPENAI, GATEWAY] {
-        let capture: Value = serde_yaml::from_str(fixture).unwrap();
+        let capture: Value = recorded(fixture);
         let mut items = 0;
         for turn in capture["turns"].as_array().unwrap() {
             let body = &turn["response"]["body"];
@@ -204,7 +245,7 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
 
 #[test]
 fn recorded_gateway_multi_agent_sessions_keep_the_openai_contract() {
-    let [openai, gateway] = [OPENAI, GATEWAY].map(|fixture| serde_yaml::from_str::<Value>(fixture).unwrap());
+    let [openai, gateway] = [OPENAI, GATEWAY].map(recorded);
     let scenarios = |capture: &Value| {
         let mut names = Vec::new();
         for turn in capture["turns"].as_array().unwrap() {

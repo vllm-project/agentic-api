@@ -681,8 +681,13 @@ The first child turn retains its typed public identity for listing without a liv
 usage is aggregated from its existing turn records. The cursor selects only newly admitted input
 after that checkpoint; session admission already owns those item rows, so persistence appends only
 new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
-When the root parks for a client tool, the Sessions adapter persists its completed items and publishes
-`requires_action` immediately. Pending coordination items remain owned by the coordinator until completion,
+When the root parks for a client tool, the Sessions adapter atomically persists its completed items, hosted answers,
+and a bounded copy of the existing tree before publishing `requires_action`. That recovery checkpoint retains the
+actual live phases and the last completed canonical histories. The root turn remains `in_progress` while its children
+run: after a crash, lease recovery fails that interrupted turn before rehydration reconciles active tree phases.
+It cannot resume in-flight inference or repeat tool execution. Normal completion replaces this checkpoint with the
+validated quiescent tree. Returning to the outer scheduler does not republish an unchanged required-action set.
+Pending coordination items remain owned by the coordinator until completion,
 with their original relay indexes. While child tasks run, admitted results pass through the existing session
 input application and coordinator client-output router. Sessions children whose mailbox waits are
 cleared at a client-tool boundary become runnable on continuation. Responses parents retain their
