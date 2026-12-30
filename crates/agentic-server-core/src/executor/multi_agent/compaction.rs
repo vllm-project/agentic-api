@@ -6,7 +6,7 @@ use crate::executor::pending_calls::CallLedger;
 use crate::executor::request::ExecutionContext;
 use crate::executor::telemetry::stages::CompactionTrigger;
 use crate::types::agent::AgentIdentity;
-use crate::types::io::input::async_records;
+use crate::types::io::input::optional_output_records;
 use crate::types::io::{CompactionItem, InputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::RequestPayload;
 use std::sync::Arc;
@@ -85,7 +85,7 @@ impl CompactionPlan {
         let carried = self
             .prefix
             .iter()
-            .zip(async_records(&self.prefix))
+            .zip(optional_output_records(&self.prefix))
             .filter_map(|(item, keep)| keep.then_some(item))
             .cloned()
             .collect();

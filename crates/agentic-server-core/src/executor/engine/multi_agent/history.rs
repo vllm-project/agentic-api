@@ -329,20 +329,13 @@ impl RestoredAgents {
         }
         let turn = self.history_turn(&owner)?;
         let call = match &item {
-            InputItem::FunctionCall(call) => {
-                Some((call.call_id.as_str(), ClientCallKind::Function, call.async_execution))
-            }
-            InputItem::ShellCall(call) => Some((call.call_id.as_str(), ClientCallKind::Shell, false)),
-            InputItem::CustomToolCall(call) => {
-                Some((call.call_id.as_str(), ClientCallKind::Custom, call.async_execution))
-            }
-            InputItem::ToolSearchCall(call) => call
-                .call_id
-                .as_deref()
-                .map(|id| (id, ClientCallKind::ToolSearch, false)),
+            InputItem::FunctionCall(call) => Some((call.call_id.as_str(), ClientCallKind::Function)),
+            InputItem::ShellCall(call) => Some((call.call_id.as_str(), ClientCallKind::Shell)),
+            InputItem::CustomToolCall(call) => Some((call.call_id.as_str(), ClientCallKind::Custom)),
+            InputItem::ToolSearchCall(call) => call.call_id.as_deref().map(|id| (id, ClientCallKind::ToolSearch)),
             _ => None,
         };
-        if let Some((id, kind, async_execution)) = call {
+        if let Some((id, kind)) = call {
             self.pending
                 .register_calls(
                     &self.registry,
@@ -351,7 +344,7 @@ impl RestoredAgents {
                         owner: ClientCallOwner {
                             agent_turn: turn,
                             kind,
-                            async_execution,
+                            output_optional: item.output_is_optional(),
                         },
                     }],
                 )

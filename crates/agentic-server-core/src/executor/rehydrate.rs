@@ -162,8 +162,8 @@ fn is_mcp_approval_item(item: &InputItem) -> bool {
     )
 }
 
-/// Refuses `items`, the turn's model input, while the client owes an answer to a synchronous call or an MCP approval
-/// request in them, and keeps the MCP calls that the last `sent` of them, this request's own, approve.
+/// Refuses `items`, the turn's model input, while a call in them still needs an output or an MCP approval request is
+/// unanswered, and keeps the MCP calls that the last `sent` of them, this request's own, approve.
 fn settle_calls(ctx: &mut RequestContext, items: &[InputItem], sent: usize) -> ExecutorResult<()> {
     let ledger = CallLedger::scan(items)?;
     ledger.require_answered()?;
@@ -322,10 +322,10 @@ fn from_conversation(
     Ok(())
 }
 
-/// Makes the continued `history` followed by this request's own items the turn's model input, once no synchronous call
-/// and no MCP approval request in them is left unanswered. A stored computer call without actions is left out, since it
-/// asks for nothing; one this request sends is refused. `window` keeps what the turn continues: a session keeps the
-/// window after the latest compaction, which this request's items can move.
+/// Makes the continued `history` followed by this request's own items the turn's model input, once no call in them still
+/// needs an output and no MCP approval request is left unanswered. A stored computer call without actions is left out,
+/// since it asks for nothing; one this request sends is refused. `window` keeps what the turn continues: a session keeps
+/// the window after the latest compaction, which this request's items can move.
 fn set_model_input(
     ctx: &mut RequestContext,
     mut history: Vec<InputItem>,

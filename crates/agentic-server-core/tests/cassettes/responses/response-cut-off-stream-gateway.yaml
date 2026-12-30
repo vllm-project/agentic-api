@@ -1,0 +1,5361 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Call save_note with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: true
+      max_output_tokens: 120
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: function/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","created_at":1798570385,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","created_at":1798570385,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_894a07c58b4c8be2","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_894a07c58b4c8be2"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_894a07c58b4c8be2","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_894a07c58b4c8be2","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"arguments":"","call_id":"chatcmpl-tool-bda1fc8554cf003e","name":"save_note","type":"function_call","id":"fc_aac58a48049ee037","namespace":null,"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":7,"output_index":1,"delta":"{\"text\":","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":8,"output_index":1,"delta":"
+      \"","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":9,"output_index":1,"delta":"The","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":10,"output_index":1,"delta":"
+      old","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":11,"output_index":1,"delta":"
+      l","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":12,"output_index":1,"delta":"ighthouse","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":13,"output_index":1,"delta":"
+      stood","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":14,"output_index":1,"delta":"
+      alone","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":15,"output_index":1,"delta":"
+      on","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":16,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":17,"output_index":1,"delta":"
+      cliff","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":18,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":19,"output_index":1,"delta":"
+      its","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":20,"output_index":1,"delta":"
+      beacon","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":21,"output_index":1,"delta":"
+      a","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":22,"output_index":1,"delta":"
+      lonely","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":23,"output_index":1,"delta":"
+      sentinel","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":24,"output_index":1,"delta":"
+      in","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":25,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":26,"output_index":1,"delta":"
+      storm","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":27,"output_index":1,"delta":"y","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":28,"output_index":1,"delta":"
+      night","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":29,"output_index":1,"delta":".","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":30,"output_index":1,"delta":"
+      For","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":31,"output_index":1,"delta":"
+      generations","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":32,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":33,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":34,"output_index":1,"delta":"
+      keeper","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":35,"output_index":1,"delta":"
+      had","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":36,"output_index":1,"delta":"
+      tended","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":37,"output_index":1,"delta":"
+      to","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":38,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":39,"output_index":1,"delta":"
+      light","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":40,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":41,"output_index":1,"delta":"
+      ensuring","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":42,"output_index":1,"delta":"
+      it","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":43,"output_index":1,"delta":"
+      guided","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":44,"output_index":1,"delta":"
+      ships","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":45,"output_index":1,"delta":"
+      safely","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":46,"output_index":1,"delta":"
+      through","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":47,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":48,"output_index":1,"delta":"
+      tre","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":49,"output_index":1,"delta":"acher","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":50,"output_index":1,"delta":"ous","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":51,"output_index":1,"delta":"
+      waters","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":52,"output_index":1,"delta":".","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":53,"output_index":1,"delta":"
+      But","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":54,"output_index":1,"delta":"
+      one","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":55,"output_index":1,"delta":"
+      f","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":56,"output_index":1,"delta":"ateful","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":57,"output_index":1,"delta":"
+      night","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":58,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":59,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":60,"output_index":1,"delta":"
+      keeper","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":61,"output_index":1,"delta":"
+      vanished","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":62,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":63,"output_index":1,"delta":"
+      leaving","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":64,"output_index":1,"delta":"
+      only","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":65,"output_index":1,"delta":"
+      a","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":66,"output_index":1,"delta":"
+      single","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":67,"output_index":1,"delta":"
+      note","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":68,"output_index":1,"delta":"
+      behind","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":69,"output_index":1,"delta":":","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":70,"output_index":1,"delta":"
+      ''","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":71,"output_index":1,"delta":"The","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":72,"output_index":1,"delta":"
+      light","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":73,"output_index":1,"delta":"
+      must","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":74,"output_index":1,"delta":"
+      never","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":75,"output_index":1,"delta":"
+      go","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":76,"output_index":1,"delta":"
+      out","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":77,"output_index":1,"delta":".''","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":78,"output_index":1,"delta":"\\","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":79,"output_index":1,"delta":"n","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":80,"output_index":1,"delta":"\\n","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":81,"output_index":1,"delta":"The","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":82,"output_index":1,"delta":"
+      new","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":83,"output_index":1,"delta":"
+      keeper","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":84,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":85,"output_index":1,"delta":"
+      a","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":86,"output_index":1,"delta":"
+      young","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":87,"output_index":1,"delta":"
+      man","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":88,"output_index":1,"delta":"
+      named","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":89,"output_index":1,"delta":"
+      Thomas","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":90,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":91,"output_index":1,"delta":"
+      took","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":92,"output_index":1,"delta":"
+      over","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":93,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":94,"output_index":1,"delta":"
+      post","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":95,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":96,"output_index":1,"delta":"
+      unaware","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":97,"output_index":1,"delta":"
+      of","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":98,"output_index":1,"delta":"
+      the","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":99,"output_index":1,"delta":"
+      haunting","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":100,"output_index":1,"delta":"
+      legacy","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":101,"output_index":1,"delta":"
+      he","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":102,"output_index":1,"delta":"
+      had","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":103,"output_index":1,"delta":"
+      inherited","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":104,"output_index":1,"delta":".","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":105,"output_index":1,"delta":"
+      Each","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":106,"output_index":1,"delta":"
+      night","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"type":"response.function_call_arguments.delta","sequence_number":107,"output_index":1,"delta":",","item_id":"fc_aac58a48049ee037"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.done
+
+      '
+    - 'data: {"type":"response.function_call_arguments.done","sequence_number":108,"output_index":1,"arguments":"{\"text\":
+      \"The old lighthouse stood alone on the cliff, its beacon a lonely sentinel
+      in the stormy night. For generations, the keeper had tended to the light, ensuring
+      it guided ships safely through the treacherous waters. But one fateful night,
+      the keeper vanished, leaving only a single note behind: ''The light must never
+      go out.''\\n\\nThe new keeper, a young man named Thomas, took over the post,
+      unaware of the haunting legacy he had inherited. Each night,","item_id":"fc_aac58a48049ee037","name":"save_note"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":109,"output_index":1,"item":{"arguments":"{\"text\":
+      \"The old lighthouse stood alone on the cliff, its beacon a lonely sentinel
+      in the stormy night. For generations, the keeper had tended to the light, ensuring
+      it guided ships safely through the treacherous waters. But one fateful night,
+      the keeper vanished, leaving only a single note behind: ''The light must never
+      go out.''\\n\\nThe new keeper, a young man named Thomas, took over the post,
+      unaware of the haunting legacy he had inherited. Each night,","call_id":"chatcmpl-tool-bda1fc8554cf003e","name":"save_note","type":"function_call","id":"fc_aac58a48049ee037","namespace":null,"status":"incomplete"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"type":"response.incomplete","sequence_number":110,"response":{"id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","object":"response","created_at":1798570386,"model":"qwen3","status":"incomplete","output":[{"type":"reasoning","id":"rs_894a07c58b4c8be2","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"function_call","id":"fc_aac58a48049ee037","call_id":"chatcmpl-tool-bda1fc8554cf003e","name":"save_note","arguments":"{\"text\":
+      \"The old lighthouse stood alone on the cliff, its beacon a lonely sentinel
+      in the stormy night. For generations, the keeper had tended to the light, ensuring
+      it guided ships safely through the treacherous waters. But one fateful night,
+      the keeper vanished, leaving only a single note behind: ''The light must never
+      go out.''\\n\\nThe new keeper, a young man named Thomas, took over the post,
+      unaware of the haunting legacy he had inherited. Each night,","status":"incomplete"}],"usage":{"input_tokens":173,"output_tokens":120,"total_tokens":293,"input_tokens_details":{"cached_tokens":128,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":{"reason":"max_output_tokens"},"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"tool_choice":"required","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":120,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: true
+      previous_response_id: resp_01a2c326-2147-7b02-ab5c-d7393224ca20
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: function/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-2563-7382-8a7a-c1dbe3ea411d","created_at":1798570386,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-2563-7382-8a7a-c1dbe3ea411d","created_at":1798570386,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_b018882566e62168","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_b018882566e62168"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_b018882566e62168","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_b018882566e62168","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"msg_ad71f3154b947523","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":7,"output_index":1,"content_index":0,"item_id":"msg_ad71f3154b947523","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":8,"output_index":1,"content_index":0,"delta":"\n\n","item_id":"msg_ad71f3154b947523","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":9,"output_index":1,"content_index":0,"delta":"OK","item_id":"msg_ad71f3154b947523","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":10,"output_index":1,"content_index":0,"item_id":"msg_ad71f3154b947523","logprobs":[],"text":"\n\nOK"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":11,"output_index":1,"content_index":0,"item_id":"msg_ad71f3154b947523","part":{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":12,"output_index":1,"item":{"id":"msg_ad71f3154b947523","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":[]}],"role":"assistant","status":"completed","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":13,"response":{"id":"resp_01a2c326-2563-7382-8a7a-c1dbe3ea411d","object":"response","created_at":1798570386,"model":"qwen3","status":"completed","output":[{"type":"reasoning","id":"rs_b018882566e62168","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_ad71f3154b947523","role":"assistant","status":"completed","content":[{"type":"output_text","text":"\n\nOK","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":210,"output_tokens":6,"total_tokens":216,"input_tokens_details":{"cached_tokens":128,"cache_write_tokens":64},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":null,"error":null,"previous_response_id":"resp_01a2c326-2147-7b02-ab5c-d7393224ca20","instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"function","name":"save_note","description":"Save
+      a note.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}],"tool_choice":"auto","completed_at":1798570386,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":null,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Call write_doc with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: true
+      max_output_tokens: 120
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: custom/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","created_at":1798570387,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","created_at":1798570387,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_8564350565a02a51","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_8564350565a02a51"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_8564350565a02a51","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_8564350565a02a51","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"type":"custom_tool_call","id":"ctc_a4d455eb3d91a075","status":"in_progress","call_id":"chatcmpl-tool-abc950dfabbbdad3","name":"write_doc","input":""}}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":7,"output_index":1,"delta":"The","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":8,"output_index":1,"delta":"
+      old","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":9,"output_index":1,"delta":"
+      l","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":10,"output_index":1,"delta":"ighthouse","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":11,"output_index":1,"delta":"
+      stood","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":12,"output_index":1,"delta":"
+      solitary","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":13,"output_index":1,"delta":"
+      on","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":14,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":15,"output_index":1,"delta":"
+      cliff","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":16,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":17,"output_index":1,"delta":"
+      its","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":18,"output_index":1,"delta":"
+      beam","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":19,"output_index":1,"delta":"
+      a","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":20,"output_index":1,"delta":"
+      steadfast","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":21,"output_index":1,"delta":"
+      guardian","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":22,"output_index":1,"delta":"
+      against","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":23,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":24,"output_index":1,"delta":"
+      storm","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":25,"output_index":1,"delta":"y","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":26,"output_index":1,"delta":"
+      nights","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":27,"output_index":1,"delta":".","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":28,"output_index":1,"delta":"
+      For","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":29,"output_index":1,"delta":"
+      decades","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":30,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":31,"output_index":1,"delta":"
+      it","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":32,"output_index":1,"delta":"
+      had","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":33,"output_index":1,"delta":"
+      watched","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":34,"output_index":1,"delta":"
+      over","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":35,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":36,"output_index":1,"delta":"
+      coastal","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":37,"output_index":1,"delta":"
+      village","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":38,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":39,"output_index":1,"delta":"
+      its","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":40,"output_index":1,"delta":"
+      light","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":41,"output_index":1,"delta":"
+      a","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":42,"output_index":1,"delta":"
+      symbol","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":43,"output_index":1,"delta":"
+      of","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":44,"output_index":1,"delta":"
+      hope","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":45,"output_index":1,"delta":"
+      and","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":46,"output_index":1,"delta":"
+      safety","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":47,"output_index":1,"delta":".","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":48,"output_index":1,"delta":"
+      The","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":49,"output_index":1,"delta":"
+      keeper","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":50,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":51,"output_index":1,"delta":"
+      an","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":52,"output_index":1,"delta":"
+      old","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":53,"output_index":1,"delta":"
+      man","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":54,"output_index":1,"delta":"
+      named","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":55,"output_index":1,"delta":"
+      Elias","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":56,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":57,"output_index":1,"delta":"
+      had","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":58,"output_index":1,"delta":"
+      tended","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":59,"output_index":1,"delta":"
+      to","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":60,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":61,"output_index":1,"delta":"
+      light","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":62,"output_index":1,"delta":"
+      for","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":63,"output_index":1,"delta":"
+      over","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":64,"output_index":1,"delta":"
+      forty","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":65,"output_index":1,"delta":"
+      years","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":66,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":67,"output_index":1,"delta":"
+      his","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":68,"output_index":1,"delta":"
+      life","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":69,"output_index":1,"delta":"
+      intertwined","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":70,"output_index":1,"delta":"
+      with","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":71,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":72,"output_index":1,"delta":"
+      rhyth","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":73,"output_index":1,"delta":"mic","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":74,"output_index":1,"delta":"
+      pulse","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":75,"output_index":1,"delta":"
+      of","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":76,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":77,"output_index":1,"delta":"
+      sea","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":78,"output_index":1,"delta":".","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":79,"output_index":1,"delta":"\n","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":80,"output_index":1,"delta":"\n","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":81,"output_index":1,"delta":"One","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":82,"output_index":1,"delta":"
+      f","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":83,"output_index":1,"delta":"ateful","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":84,"output_index":1,"delta":"
+      night","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":85,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":86,"output_index":1,"delta":"
+      a","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":87,"output_index":1,"delta":"
+      violent","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":88,"output_index":1,"delta":"
+      storm","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":89,"output_index":1,"delta":"
+      rolled","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":90,"output_index":1,"delta":"
+      in","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":91,"output_index":1,"delta":",","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":92,"output_index":1,"delta":"
+      waves","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":93,"output_index":1,"delta":"
+      crashing","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":94,"output_index":1,"delta":"
+      against","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":95,"output_index":1,"delta":"
+      the","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":96,"output_index":1,"delta":"
+      rocks","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":97,"output_index":1,"delta":"
+      with","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":98,"output_index":1,"delta":"
+      relentless","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":99,"output_index":1,"delta":"
+      fury","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":100,"output_index":1,"delta":".","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":101,"output_index":1,"delta":"
+      The","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":102,"output_index":1,"delta":"
+      villagers","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":103,"output_index":1,"delta":"
+      h","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":104,"output_index":1,"delta":"uddled","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.delta
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.delta","sequence_number":105,"output_index":1,"delta":"
+      in","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.custom_tool_call_input.done
+
+      '
+    - 'data: {"type":"response.custom_tool_call_input.done","sequence_number":106,"output_index":1,"input":"The
+      old lighthouse stood solitary on the cliff, its beam a steadfast guardian against
+      the stormy nights. For decades, it had watched over the coastal village, its
+      light a symbol of hope and safety. The keeper, an old man named Elias, had tended
+      to the light for over forty years, his life intertwined with the rhythmic pulse
+      of the sea.\n\nOne fateful night, a violent storm rolled in, waves crashing
+      against the rocks with relentless fury. The villagers huddled in","item_id":"ctc_a4d455eb3d91a075"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":107,"output_index":1,"item":{"type":"custom_tool_call","id":"ctc_a4d455eb3d91a075","status":"incomplete","call_id":"chatcmpl-tool-abc950dfabbbdad3","name":"write_doc","input":"The
+      old lighthouse stood solitary on the cliff, its beam a steadfast guardian against
+      the stormy nights. For decades, it had watched over the coastal village, its
+      light a symbol of hope and safety. The keeper, an old man named Elias, had tended
+      to the light for over forty years, his life intertwined with the rhythmic pulse
+      of the sea.\n\nOne fateful night, a violent storm rolled in, waves crashing
+      against the rocks with relentless fury. The villagers huddled in"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"type":"response.incomplete","sequence_number":108,"response":{"id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","object":"response","created_at":1798570387,"model":"qwen3","status":"incomplete","output":[{"type":"reasoning","id":"rs_8564350565a02a51","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"custom_tool_call","id":"ctc_a4d455eb3d91a075","status":"incomplete","call_id":"chatcmpl-tool-abc950dfabbbdad3","name":"write_doc","input":"The
+      old lighthouse stood solitary on the cliff, its beam a steadfast guardian against
+      the stormy nights. For decades, it had watched over the coastal village, its
+      light a symbol of hope and safety. The keeper, an old man named Elias, had tended
+      to the light for over forty years, his life intertwined with the rhythmic pulse
+      of the sea.\n\nOne fateful night, a violent storm rolled in, waves crashing
+      against the rocks with relentless fury. The villagers huddled in"}],"usage":{"input_tokens":218,"output_tokens":120,"total_tokens":338,"input_tokens_details":{"cached_tokens":192,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":{"reason":"max_output_tokens"},"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"tool_choice":"required","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":120,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: true
+      previous_response_id: resp_01a2c326-2657-7db3-8eaf-8252e20b35f7
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: custom/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-2a77-7150-a8f8-ea924c85966c","created_at":1798570388,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-2a77-7150-a8f8-ea924c85966c","created_at":1798570388,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_be316959756b7778","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_be316959756b7778"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_be316959756b7778","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_be316959756b7778","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"msg_8792aa3a8b1e38f5","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":7,"output_index":1,"content_index":0,"item_id":"msg_8792aa3a8b1e38f5","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":8,"output_index":1,"content_index":0,"delta":"\n\n","item_id":"msg_8792aa3a8b1e38f5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":9,"output_index":1,"content_index":0,"delta":"OK","item_id":"msg_8792aa3a8b1e38f5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":10,"output_index":1,"content_index":0,"delta":".","item_id":"msg_8792aa3a8b1e38f5","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":11,"output_index":1,"content_index":0,"item_id":"msg_8792aa3a8b1e38f5","logprobs":[],"text":"\n\nOK."}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":12,"output_index":1,"content_index":0,"item_id":"msg_8792aa3a8b1e38f5","part":{"annotations":[],"text":"\n\nOK.","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":13,"output_index":1,"item":{"id":"msg_8792aa3a8b1e38f5","content":[{"annotations":[],"text":"\n\nOK.","type":"output_text","logprobs":[]}],"role":"assistant","status":"completed","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":14,"response":{"id":"resp_01a2c326-2a77-7150-a8f8-ea924c85966c","object":"response","created_at":1798570388,"model":"qwen3","status":"completed","output":[{"type":"reasoning","id":"rs_be316959756b7778","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_8792aa3a8b1e38f5","role":"assistant","status":"completed","content":[{"type":"output_text","text":"\n\nOK.","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":357,"output_tokens":7,"total_tokens":364,"input_tokens_details":{"cached_tokens":192,"cache_write_tokens":128},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":null,"error":null,"previous_response_id":"resp_01a2c326-2657-7db3-8eaf-8252e20b35f7","instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"custom","name":"write_doc","description":"Write
+      a document. The input is the full document text."}],"tool_choice":"auto","completed_at":1798570388,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":null,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Run one echo command that prints the full text of a 500-word story
+          about a lighthouse. /no_think
+      store: true
+      stream: true
+      max_output_tokens: 120
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: shell/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","created_at":1798570388,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"shell","environment":{"type":"local"}}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","created_at":1798570388,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"type":"shell","environment":{"type":"local"}}],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_91756499cd1efe8f","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_91756499cd1efe8f"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_91756499cd1efe8f","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_91756499cd1efe8f","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"type":"shell_call","id":"sh_9444f5b80c34701f","call_id":"chatcmpl-tool-a26f1fc0196025ff","action":{"commands":[],"timeout_ms":null,"max_output_length":null},"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.added
+
+      '
+    - 'data: {"type":"response.shell_call_command.added","sequence_number":7,"output_index":1,"command_index":0,"command":""}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":8,"output_index":1,"command_index":0,"delta":"echo"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":9,"output_index":1,"command_index":0,"delta":"
+      ''"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":10,"output_index":1,"command_index":0,"delta":"Once"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":11,"output_index":1,"command_index":0,"delta":"
+      upon"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":12,"output_index":1,"command_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":13,"output_index":1,"command_index":0,"delta":"
+      time"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":14,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":15,"output_index":1,"command_index":0,"delta":"
+      in"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":16,"output_index":1,"command_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":17,"output_index":1,"command_index":0,"delta":"
+      quiet"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":18,"output_index":1,"command_index":0,"delta":"
+      coastal"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":19,"output_index":1,"command_index":0,"delta":"
+      village"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":20,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":21,"output_index":1,"command_index":0,"delta":"
+      there"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":22,"output_index":1,"command_index":0,"delta":"
+      stood"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":23,"output_index":1,"command_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":24,"output_index":1,"command_index":0,"delta":"
+      tall"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":25,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":26,"output_index":1,"command_index":0,"delta":"
+      weather"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":27,"output_index":1,"command_index":0,"delta":"ed"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":28,"output_index":1,"command_index":0,"delta":"
+      l"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":29,"output_index":1,"command_index":0,"delta":"ighthouse"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":30,"output_index":1,"command_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":31,"output_index":1,"command_index":0,"delta":"
+      Its"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":32,"output_index":1,"command_index":0,"delta":"
+      beam"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":33,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":34,"output_index":1,"command_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":35,"output_index":1,"command_index":0,"delta":"
+      steadfast"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":36,"output_index":1,"command_index":0,"delta":"
+      guardian"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":37,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":38,"output_index":1,"command_index":0,"delta":"
+      guided"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":39,"output_index":1,"command_index":0,"delta":"
+      ships"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":40,"output_index":1,"command_index":0,"delta":"
+      through"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":41,"output_index":1,"command_index":0,"delta":"
+      tre"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":42,"output_index":1,"command_index":0,"delta":"acher"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":43,"output_index":1,"command_index":0,"delta":"ous"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":44,"output_index":1,"command_index":0,"delta":"
+      waters"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":45,"output_index":1,"command_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":46,"output_index":1,"command_index":0,"delta":"
+      The"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":47,"output_index":1,"command_index":0,"delta":"
+      l"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":48,"output_index":1,"command_index":0,"delta":"ighthouse"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":49,"output_index":1,"command_index":0,"delta":"
+      keeper"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":50,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":51,"output_index":1,"command_index":0,"delta":"
+      an"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":52,"output_index":1,"command_index":0,"delta":"
+      old"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":53,"output_index":1,"command_index":0,"delta":"
+      man"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":54,"output_index":1,"command_index":0,"delta":"
+      named"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":55,"output_index":1,"command_index":0,"delta":"
+      Elias"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":56,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":57,"output_index":1,"command_index":0,"delta":"
+      tended"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":58,"output_index":1,"command_index":0,"delta":"
+      to"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":59,"output_index":1,"command_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":60,"output_index":1,"command_index":0,"delta":"
+      light"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":61,"output_index":1,"command_index":0,"delta":"
+      with"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":62,"output_index":1,"command_index":0,"delta":"
+      unw"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":63,"output_index":1,"command_index":0,"delta":"av"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":64,"output_index":1,"command_index":0,"delta":"ering"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":65,"output_index":1,"command_index":0,"delta":"
+      dedication"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":66,"output_index":1,"command_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":67,"output_index":1,"command_index":0,"delta":"
+      Each"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":68,"output_index":1,"command_index":0,"delta":"
+      night"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":69,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":70,"output_index":1,"command_index":0,"delta":"
+      he"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":71,"output_index":1,"command_index":0,"delta":"
+      climbed"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":72,"output_index":1,"command_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":73,"output_index":1,"command_index":0,"delta":"
+      spiral"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":74,"output_index":1,"command_index":0,"delta":"
+      stairs"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":75,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":76,"output_index":1,"command_index":0,"delta":"
+      ensuring"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":77,"output_index":1,"command_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":78,"output_index":1,"command_index":0,"delta":"
+      lamp"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":79,"output_index":1,"command_index":0,"delta":"
+      burned"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":80,"output_index":1,"command_index":0,"delta":"
+      bright"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":81,"output_index":1,"command_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":82,"output_index":1,"command_index":0,"delta":"
+      The"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":83,"output_index":1,"command_index":0,"delta":"
+      villagers"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":84,"output_index":1,"command_index":0,"delta":"
+      revered"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":85,"output_index":1,"command_index":0,"delta":"
+      him"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":86,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":87,"output_index":1,"command_index":0,"delta":"
+      for"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":88,"output_index":1,"command_index":0,"delta":"
+      his"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":89,"output_index":1,"command_index":0,"delta":"
+      vigil"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":90,"output_index":1,"command_index":0,"delta":"ance"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":91,"output_index":1,"command_index":0,"delta":"
+      had"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":92,"output_index":1,"command_index":0,"delta":"
+      saved"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":93,"output_index":1,"command_index":0,"delta":"
+      countless"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":94,"output_index":1,"command_index":0,"delta":"
+      lives"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":95,"output_index":1,"command_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":96,"output_index":1,"command_index":0,"delta":"
+      One"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":97,"output_index":1,"command_index":0,"delta":"
+      storm"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":98,"output_index":1,"command_index":0,"delta":"y"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":99,"output_index":1,"command_index":0,"delta":"
+      night"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":100,"output_index":1,"command_index":0,"delta":","}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":101,"output_index":1,"command_index":0,"delta":"
+      a"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":102,"output_index":1,"command_index":0,"delta":"
+      massive"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":103,"output_index":1,"command_index":0,"delta":"
+      wave"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":104,"output_index":1,"command_index":0,"delta":"
+      crashed"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":105,"output_index":1,"command_index":0,"delta":"
+      against"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":106,"output_index":1,"command_index":0,"delta":"
+      the"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.delta
+
+      '
+    - 'data: {"type":"response.shell_call_command.delta","sequence_number":107,"output_index":1,"command_index":0,"delta":"
+      cliffs"}
+
+      '
+    - '
+
+      '
+    - 'event: response.shell_call_command.done
+
+      '
+    - 'data: {"type":"response.shell_call_command.done","sequence_number":108,"output_index":1,"command_index":0,"command":"echo
+      ''Once upon a time, in a quiet coastal village, there stood a tall, weathered
+      lighthouse. Its beam, a steadfast guardian, guided ships through treacherous
+      waters. The lighthouse keeper, an old man named Elias, tended to the light with
+      unwavering dedication. Each night, he climbed the spiral stairs, ensuring the
+      lamp burned bright. The villagers revered him, for his vigilance had saved countless
+      lives. One stormy night, a massive wave crashed against the cliffs"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":109,"output_index":1,"item":{"type":"shell_call","id":"sh_9444f5b80c34701f","call_id":"chatcmpl-tool-a26f1fc0196025ff","action":{"commands":["echo
+      ''Once upon a time, in a quiet coastal village, there stood a tall, weathered
+      lighthouse. Its beam, a steadfast guardian, guided ships through treacherous
+      waters. The lighthouse keeper, an old man named Elias, tended to the light with
+      unwavering dedication. Each night, he climbed the spiral stairs, ensuring the
+      lamp burned bright. The villagers revered him, for his vigilance had saved countless
+      lives. One stormy night, a massive wave crashed against the cliffs"]},"status":"incomplete"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"type":"response.incomplete","sequence_number":110,"response":{"id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","object":"response","created_at":1798570389,"model":"qwen3","status":"incomplete","output":[{"type":"reasoning","id":"rs_91756499cd1efe8f","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"shell_call","id":"sh_9444f5b80c34701f","call_id":"chatcmpl-tool-a26f1fc0196025ff","action":{"commands":["echo
+      ''Once upon a time, in a quiet coastal village, there stood a tall, weathered
+      lighthouse. Its beam, a steadfast guardian, guided ships through treacherous
+      waters. The lighthouse keeper, an old man named Elias, tended to the light with
+      unwavering dedication. Each night, he climbed the spiral stairs, ensuring the
+      lamp burned bright. The villagers revered him, for his vigilance had saved countless
+      lives. One stormy night, a massive wave crashed against the cliffs"]},"status":"incomplete"}],"usage":{"input_tokens":278,"output_tokens":120,"total_tokens":398,"input_tokens_details":{"cached_tokens":256,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":{"reason":"max_output_tokens"},"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"shell","environment":{"type":"local"}}],"tool_choice":"required","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":120,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: true
+      previous_response_id: resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37
+      tools:
+      - type: shell
+        environment:
+          type: local
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: shell/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-3015-7010-b085-94c5945544d9","created_at":1798570389,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"shell","environment":{"type":"local"}}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-3015-7010-b085-94c5945544d9","created_at":1798570389,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"type":"shell","environment":{"type":"local"}}],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_926f288d026aaae0","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_926f288d026aaae0"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_926f288d026aaae0","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_926f288d026aaae0","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"msg_b3a5d4344fcc6b25","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":7,"output_index":1,"content_index":0,"item_id":"msg_b3a5d4344fcc6b25","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":8,"output_index":1,"content_index":0,"delta":"\n\n","item_id":"msg_b3a5d4344fcc6b25","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":9,"output_index":1,"content_index":0,"delta":"OK","item_id":"msg_b3a5d4344fcc6b25","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":10,"output_index":1,"content_index":0,"item_id":"msg_b3a5d4344fcc6b25","logprobs":[],"text":"\n\nOK"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":11,"output_index":1,"content_index":0,"item_id":"msg_b3a5d4344fcc6b25","part":{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":12,"output_index":1,"item":{"id":"msg_b3a5d4344fcc6b25","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":[]}],"role":"assistant","status":"completed","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":13,"response":{"id":"resp_01a2c326-3015-7010-b085-94c5945544d9","object":"response","created_at":1798570389,"model":"qwen3","status":"completed","output":[{"type":"reasoning","id":"rs_926f288d026aaae0","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_b3a5d4344fcc6b25","role":"assistant","status":"completed","content":[{"type":"output_text","text":"\n\nOK","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":418,"output_tokens":6,"total_tokens":424,"input_tokens_details":{"cached_tokens":256,"cache_write_tokens":128},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":null,"error":null,"previous_response_id":"resp_01a2c326-2bb3-7dd1-a67a-d59784de8d37","instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[{"type":"shell","environment":{"type":"local"}}],"tool_choice":"auto","completed_at":1798570389,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":null,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Write a 500-word story about a lighthouse. /no_think
+      store: true
+      stream: true
+      max_output_tokens: 120
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: message/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","created_at":1798570389,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"none","tools":[],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","created_at":1798570389,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"none","tools":[],"top_p":0.95,"background":false,"max_output_tokens":120,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_aad5bbe7bba886ab","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_aad5bbe7bba886ab"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_aad5bbe7bba886ab","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_aad5bbe7bba886ab","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"msg_83f0a7a8c972620a","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":7,"output_index":1,"content_index":0,"item_id":"msg_83f0a7a8c972620a","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":8,"output_index":1,"content_index":0,"delta":"\n\n","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":9,"output_index":1,"content_index":0,"delta":"N","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":10,"output_index":1,"content_index":0,"delta":"est","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":11,"output_index":1,"content_index":0,"delta":"led","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":12,"output_index":1,"content_index":0,"delta":"
+      on","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":13,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":14,"output_index":1,"content_index":0,"delta":"
+      edge","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":15,"output_index":1,"content_index":0,"delta":"
+      of","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":16,"output_index":1,"content_index":0,"delta":"
+      a","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":17,"output_index":1,"content_index":0,"delta":"
+      winds","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":18,"output_index":1,"content_index":0,"delta":"we","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":19,"output_index":1,"content_index":0,"delta":"pt","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":20,"output_index":1,"content_index":0,"delta":"
+      cliff","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":21,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":22,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":23,"output_index":1,"content_index":0,"delta":"
+      old","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":24,"output_index":1,"content_index":0,"delta":"
+      l","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":25,"output_index":1,"content_index":0,"delta":"ighthouse","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":26,"output_index":1,"content_index":0,"delta":"
+      stood","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":27,"output_index":1,"content_index":0,"delta":"
+      like","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":28,"output_index":1,"content_index":0,"delta":"
+      a","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":29,"output_index":1,"content_index":0,"delta":"
+      sentinel","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":30,"output_index":1,"content_index":0,"delta":"
+      against","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":31,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":32,"output_index":1,"content_index":0,"delta":"
+      sea","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":33,"output_index":1,"content_index":0,"delta":".","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":34,"output_index":1,"content_index":0,"delta":"
+      Its","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":35,"output_index":1,"content_index":0,"delta":"
+      white","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":36,"output_index":1,"content_index":0,"delta":"
+      stone","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":37,"output_index":1,"content_index":0,"delta":"
+      walls","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":38,"output_index":1,"content_index":0,"delta":"
+      were","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":39,"output_index":1,"content_index":0,"delta":"
+      worn","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":40,"output_index":1,"content_index":0,"delta":"
+      by","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":41,"output_index":1,"content_index":0,"delta":"
+      time","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":42,"output_index":1,"content_index":0,"delta":"
+      and","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":43,"output_index":1,"content_index":0,"delta":"
+      salt","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":44,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":45,"output_index":1,"content_index":0,"delta":"
+      and","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":46,"output_index":1,"content_index":0,"delta":"
+      its","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":47,"output_index":1,"content_index":0,"delta":"
+      beam","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":48,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":49,"output_index":1,"content_index":0,"delta":"
+      though","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":50,"output_index":1,"content_index":0,"delta":"
+      dim","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":51,"output_index":1,"content_index":0,"delta":"mer","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":52,"output_index":1,"content_index":0,"delta":"
+      than","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":53,"output_index":1,"content_index":0,"delta":"
+      it","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":54,"output_index":1,"content_index":0,"delta":"
+      once","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":55,"output_index":1,"content_index":0,"delta":"
+      was","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":56,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":57,"output_index":1,"content_index":0,"delta":"
+      still","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":58,"output_index":1,"content_index":0,"delta":"
+      cut","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":59,"output_index":1,"content_index":0,"delta":"
+      through","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":60,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":61,"output_index":1,"content_index":0,"delta":"
+      night","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":62,"output_index":1,"content_index":0,"delta":"
+      like","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":63,"output_index":1,"content_index":0,"delta":"
+      a","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":64,"output_index":1,"content_index":0,"delta":"
+      promise","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":65,"output_index":1,"content_index":0,"delta":".","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":66,"output_index":1,"content_index":0,"delta":"
+      For","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":67,"output_index":1,"content_index":0,"delta":"
+      decades","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":68,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":69,"output_index":1,"content_index":0,"delta":"
+      it","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":70,"output_index":1,"content_index":0,"delta":"
+      had","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":71,"output_index":1,"content_index":0,"delta":"
+      guided","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":72,"output_index":1,"content_index":0,"delta":"
+      ships","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":73,"output_index":1,"content_index":0,"delta":"
+      safely","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":74,"output_index":1,"content_index":0,"delta":"
+      through","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":75,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":76,"output_index":1,"content_index":0,"delta":"
+      tre","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":77,"output_index":1,"content_index":0,"delta":"acher","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":78,"output_index":1,"content_index":0,"delta":"ous","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":79,"output_index":1,"content_index":0,"delta":"
+      waters","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":80,"output_index":1,"content_index":0,"delta":"
+      of","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":81,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":82,"output_index":1,"content_index":0,"delta":"
+      northern","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":83,"output_index":1,"content_index":0,"delta":"
+      coast","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":84,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":85,"output_index":1,"content_index":0,"delta":"
+      a","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":86,"output_index":1,"content_index":0,"delta":"
+      silent","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":87,"output_index":1,"content_index":0,"delta":"
+      guardian","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":88,"output_index":1,"content_index":0,"delta":"
+      of","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":89,"output_index":1,"content_index":0,"delta":"
+      the","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":90,"output_index":1,"content_index":0,"delta":"
+      sea","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":91,"output_index":1,"content_index":0,"delta":".\n\n","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":92,"output_index":1,"content_index":0,"delta":"The","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":93,"output_index":1,"content_index":0,"delta":"
+      l","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":94,"output_index":1,"content_index":0,"delta":"ighthouse","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":95,"output_index":1,"content_index":0,"delta":"
+      had","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":96,"output_index":1,"content_index":0,"delta":"
+      been","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":97,"output_index":1,"content_index":0,"delta":"
+      abandoned","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":98,"output_index":1,"content_index":0,"delta":"
+      for","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":99,"output_index":1,"content_index":0,"delta":"
+      years","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":100,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":101,"output_index":1,"content_index":0,"delta":"
+      its","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":102,"output_index":1,"content_index":0,"delta":"
+      last","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":103,"output_index":1,"content_index":0,"delta":"
+      keeper","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":104,"output_index":1,"content_index":0,"delta":"
+      having","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":105,"output_index":1,"content_index":0,"delta":"
+      passed","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":106,"output_index":1,"content_index":0,"delta":"
+      away","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":107,"output_index":1,"content_index":0,"delta":"
+      years","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":108,"output_index":1,"content_index":0,"delta":"
+      ago","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":109,"output_index":1,"content_index":0,"delta":".","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":110,"output_index":1,"content_index":0,"delta":"
+      The","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":111,"output_index":1,"content_index":0,"delta":"
+      town","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":112,"output_index":1,"content_index":0,"delta":"
+      had","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":113,"output_index":1,"content_index":0,"delta":"
+      moved","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":114,"output_index":1,"content_index":0,"delta":"
+      on","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":115,"output_index":1,"content_index":0,"delta":",","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":116,"output_index":1,"content_index":0,"delta":"
+      building","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":117,"output_index":1,"content_index":0,"delta":"
+      new","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":118,"output_index":1,"content_index":0,"delta":"
+      harb","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":119,"output_index":1,"content_index":0,"delta":"ors","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":120,"output_index":1,"content_index":0,"delta":"
+      and","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":121,"output_index":1,"content_index":0,"delta":"
+      relying","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":122,"output_index":1,"content_index":0,"delta":"
+      on","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":123,"output_index":1,"content_index":0,"delta":"
+      modern","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":124,"output_index":1,"content_index":0,"delta":"
+      navigation","item_id":"msg_83f0a7a8c972620a","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":125,"output_index":1,"content_index":0,"item_id":"msg_83f0a7a8c972620a","logprobs":[],"text":"\n\nNestled
+      on the edge of a windswept cliff, the old lighthouse stood like a sentinel against
+      the sea. Its white stone walls were worn by time and salt, and its beam, though
+      dimmer than it once was, still cut through the night like a promise. For decades,
+      it had guided ships safely through the treacherous waters of the northern coast,
+      a silent guardian of the sea.\n\nThe lighthouse had been abandoned for years,
+      its last keeper having passed away years ago. The town had moved on, building
+      new harbors and relying on modern navigation"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":126,"output_index":1,"content_index":0,"item_id":"msg_83f0a7a8c972620a","part":{"annotations":[],"text":"\n\nNestled
+      on the edge of a windswept cliff, the old lighthouse stood like a sentinel against
+      the sea. Its white stone walls were worn by time and salt, and its beam, though
+      dimmer than it once was, still cut through the night like a promise. For decades,
+      it had guided ships safely through the treacherous waters of the northern coast,
+      a silent guardian of the sea.\n\nThe lighthouse had been abandoned for years,
+      its last keeper having passed away years ago. The town had moved on, building
+      new harbors and relying on modern navigation","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":127,"output_index":1,"item":{"id":"msg_83f0a7a8c972620a","content":[{"annotations":[],"text":"\n\nNestled
+      on the edge of a windswept cliff, the old lighthouse stood like a sentinel against
+      the sea. Its white stone walls were worn by time and salt, and its beam, though
+      dimmer than it once was, still cut through the night like a promise. For decades,
+      it had guided ships safely through the treacherous waters of the northern coast,
+      a silent guardian of the sea.\n\nThe lighthouse had been abandoned for years,
+      its last keeper having passed away years ago. The town had moved on, building
+      new harbors and relying on modern navigation","type":"output_text","logprobs":[]}],"role":"assistant","status":"incomplete","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"type":"response.incomplete","sequence_number":128,"response":{"id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","object":"response","created_at":1798570390,"model":"qwen3","status":"incomplete","output":[{"type":"reasoning","id":"rs_aad5bbe7bba886ab","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_83f0a7a8c972620a","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":"\n\nNestled
+      on the edge of a windswept cliff, the old lighthouse stood like a sentinel against
+      the sea. Its white stone walls were worn by time and salt, and its beam, though
+      dimmer than it once was, still cut through the night like a promise. For decades,
+      it had guided ships safely through the treacherous waters of the northern coast,
+      a silent guardian of the sea.\n\nThe lighthouse had been abandoned for years,
+      its last keeper having passed away years ago. The town had moved on, building
+      new harbors and relying on modern navigation","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":25,"output_tokens":120,"total_tokens":145,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":{"reason":"max_output_tokens"},"error":null,"previous_response_id":null,"instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[],"tool_choice":"auto","completed_at":null,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":120,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: true
+      previous_response_id: resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: message/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01a2c326-361e-7e03-a26f-b1cac51c3aad","created_at":1798570391,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"none","tools":[],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_01a2c326-361e-7e03-a26f-b1cac51c3aad","created_at":1798570391,"incomplete_details":null,"instructions":null,"metadata":{},"model":"qwen3","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"none","tools":[],"top_p":0.95,"background":false,"max_output_tokens":null,"max_tool_calls":null,"previous_response_id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":{"format":{"type":"text"}},"top_logprobs":0,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null,"completed_at":null,"store":true,"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"rs_bf6e2e61d5f6ac0e","summary":[],"type":"reasoning","content":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"type":"response.reasoning_text.delta","sequence_number":3,"output_index":0,"content_index":0,"delta":"\n\n","item_id":"rs_bf6e2e61d5f6ac0e"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"type":"response.reasoning_text.done","sequence_number":4,"output_index":0,"content_index":0,"item_id":"rs_bf6e2e61d5f6ac0e","text":"\n\n"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":5,"output_index":0,"item":{"id":"rs_bf6e2e61d5f6ac0e","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"type":"response.output_item.added","sequence_number":6,"output_index":1,"item":{"id":"msg_8ec9fa0fd434d703","content":[],"role":"assistant","status":"in_progress","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"type":"response.content_part.added","sequence_number":7,"output_index":1,"content_index":0,"item_id":"msg_8ec9fa0fd434d703","part":{"annotations":[],"text":"","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":8,"output_index":1,"content_index":0,"delta":"\n\n","item_id":"msg_8ec9fa0fd434d703","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":9,"output_index":1,"content_index":0,"delta":"OK","item_id":"msg_8ec9fa0fd434d703","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"type":"response.output_text.delta","sequence_number":10,"output_index":1,"content_index":0,"delta":".","item_id":"msg_8ec9fa0fd434d703","logprobs":[]}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"type":"response.output_text.done","sequence_number":11,"output_index":1,"content_index":0,"item_id":"msg_8ec9fa0fd434d703","logprobs":[],"text":"\n\nOK."}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"type":"response.content_part.done","sequence_number":12,"output_index":1,"content_index":0,"item_id":"msg_8ec9fa0fd434d703","part":{"annotations":[],"text":"\n\nOK.","type":"output_text","logprobs":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"type":"response.output_item.done","sequence_number":13,"output_index":1,"item":{"id":"msg_8ec9fa0fd434d703","content":[{"annotations":[],"text":"\n\nOK.","type":"output_text","logprobs":[]}],"role":"assistant","status":"completed","type":"message"}}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"type":"response.completed","sequence_number":14,"response":{"id":"resp_01a2c326-361e-7e03-a26f-b1cac51c3aad","object":"response","created_at":1798570391,"model":"qwen3","status":"completed","output":[{"type":"reasoning","id":"rs_bf6e2e61d5f6ac0e","content":[{"type":"reasoning_text","text":"\n\n"}],"summary":[],"status":"completed"},{"type":"message","id":"msg_8ec9fa0fd434d703","role":"assistant","status":"completed","content":[{"type":"output_text","text":"\n\nOK.","annotations":[],"logprobs":[]}]}],"usage":{"input_tokens":163,"output_tokens":7,"total_tokens":170,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":128},"output_tokens_details":{"reasoning_tokens":1}},"incomplete_details":null,"error":null,"previous_response_id":"resp_01a2c326-317f-7fe0-9bdc-e4eafd17740f","instructions":null,"max_tool_calls":null,"service_tier":"auto","tools":[],"tool_choice":"auto","completed_at":1798570391,"truncation":"disabled","parallel_tool_calls":false,"text":{"format":{"type":"text"}},"top_p":0.95,"presence_penalty":0.0,"frequency_penalty":0.0,"top_logprobs":0,"temperature":0.6,"reasoning":null,"max_output_tokens":null,"store":true,"background":false,"metadata":{},"safety_identifier":null,"prompt_cache_key":null,"prompt_cache_options":null}}
+
+      '
+    - '
+
+      '
+    - 'data: [DONE]
+
+      '
+    - '
+
+      '

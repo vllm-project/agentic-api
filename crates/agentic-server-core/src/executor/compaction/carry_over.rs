@@ -1,19 +1,20 @@
-//! Executor retention through compaction: async calls and their last outputs survive summaries.
+//! Executor retention through compaction: calls whose output is optional and their last outputs survive summaries.
 //! Model visibility is separate; `types::io::input` owns the model's compaction window.
 
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use crate::types::io::InputItem;
-use crate::types::io::input::{async_records, open_async_call_ids, retained_async_call};
+use crate::types::io::input::{open_async_call_ids, optional_output_records, retained_optional_output_call};
 
 /// What a compaction must keep from the items it summarizes, selected once from borrowed histories.
 ///
 /// A summary cannot stand in for an async call whose output may still arrive, so every open call
 /// stays in the model input after the summary ([`Self::open_calls`]). Compaction also replaces this
-/// request's own items in storage: late outputs and answered async calls go before the checkpoint;
-/// its own open async calls go after it. A call stored earlier keeps its place and stays model-visible through the compaction
-/// window; storing it again would duplicate its item and `call_id`.
+/// request's own items in storage: late outputs, answered async calls and cut-off calls go before the
+/// checkpoint; its own open async calls go after it. A call stored earlier keeps its place, and stays
+/// model-visible through the compaction window while it is async and open; storing it again would
+/// duplicate its item and `call_id`.
 pub(crate) struct CompactionCarryOver {
     pub(super) open_calls: Vec<InputItem>,
     pub(crate) before: Vec<InputItem>,
@@ -33,13 +34,13 @@ impl CompactionCarryOver {
             .map(|item| item.borrow().clone())
             .collect();
         let own_calls: HashSet<_> = own_items.iter().filter_map(InputItem::call_id).collect();
-        // Reuse the retained-history rule for answered async calls and their last outputs.
-        let mut records = async_records(&own_items);
+        // Reuse the retained-history rule for these calls and their last outputs.
+        let mut records = optional_output_records(&own_items);
         for (item, record) in own_items.iter().zip(&mut records) {
             let late = item
                 .output_call_id()
                 .is_some_and(|call_id| !own_calls.contains(call_id));
-            *record = late || (*record && !retained_async_call(item, &open));
+            *record = late || (*record && !retained_optional_output_call(item, &open));
         }
         let mut carry = Self {
             open_calls: Self::open_calls_in(&compacted_items, &open),
@@ -49,7 +50,7 @@ impl CompactionCarryOver {
         for (item, record) in own_items.into_iter().zip(records) {
             if record {
                 carry.before.push(item);
-            } else if retained_async_call(&item, &open) {
+            } else if retained_optional_output_call(&item, &open) {
                 carry.after.push(item);
             }
         }
@@ -66,7 +67,7 @@ impl CompactionCarryOver {
         compacted_items
             .iter()
             .map(Borrow::borrow)
-            .filter(|item| retained_async_call(item, open))
+            .filter(|item| retained_optional_output_call(item, open))
             .cloned()
             .collect()
     }

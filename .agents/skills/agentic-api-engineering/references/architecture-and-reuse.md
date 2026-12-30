@@ -48,7 +48,7 @@ rg -n 'to_upstream_request|in_process_feature|normalized_model_input' crates
 rg -n 'ToolDeclaration|to_function_tools|fn validate' crates/agentic-server-core/src
 rg -n 'InOutItem|as_inout|as_input|input_items|into_input_items|into_canonical_items' crates
 rg -n 'impl.*(From|TryFrom)|Deserialize|deserialize_with|serde\(' crates/agentic-server-core/src/types
-rg -n 'carry_over|async_records|compaction|rehydrat' crates/agentic-server-core/src
+rg -n 'carry_over|optional_output_records|compaction|rehydrat' crates/agentic-server-core/src
 ```
 
 For each candidate, inspect its implementation and all callers, not just the matching signature. Determine what it

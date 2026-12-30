@@ -20,8 +20,8 @@ pub use validation::InputValidationError;
 pub(crate) use validation::{FileReference, file_references};
 
 pub(crate) use window::{
-    async_records, expand_carried_windows, latest_compaction_window, model_items, open_async_call_ids, retain_window,
-    retained_async_call,
+    expand_carried_windows, latest_compaction_window, model_items, open_async_call_ids, optional_output_records,
+    retain_window, retained_optional_output_call,
 };
 
 pub use content::{InputContent, InputFileContent, InputImageContent, InputTextContent, RefusalContent, ResolvedFiles};
@@ -41,7 +41,7 @@ use super::output::{
     CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
     WebSearchCall,
 };
-use super::shell::{ShellCall, ShellCallOutputMessage, ShellCallStatus};
+use super::shell::{ShellCall, ShellCallOutputMessage};
 use super::{InOutItem, OutputItem, code_interpreter::CodeInterpreterCall};
 
 /// The optional wire discriminator of a message input item.
@@ -72,9 +72,9 @@ pub struct InputMessage {
     pub content: InputMessageContent,
 }
 
-/// A sampled stop may complete an assistant turn before it has any content parts.
+/// A sampled stop or the token limit may end an assistant turn before it has any content parts.
 fn allows_empty_message(role: &str, status: Option<MessageStatus>) -> bool {
-    role == "assistant" && status == Some(MessageStatus::Completed)
+    role == "assistant" && matches!(status, Some(MessageStatus::Completed | MessageStatus::Incomplete))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,12 +218,8 @@ impl From<ShellCall> for InputFunctionToolCall {
             namespace: None,
             // The action contains only JSON-compatible values and string map keys.
             arguments: serde_json::to_string(&call.action).expect("shell action serializes to JSON"),
-            status: match call.status {
-                Some(ShellCallStatus::Completed) => Some(MessageStatus::Completed),
-                Some(ShellCallStatus::InProgress) => Some(MessageStatus::InProgress),
-                Some(ShellCallStatus::Incomplete) | None => None,
-            },
-            // Shell does not accept `async`; its calls always need their output.
+            status: call.status.map(MessageStatus::from),
+            // Shell does not accept `async`.
             async_execution: false,
         }
     }

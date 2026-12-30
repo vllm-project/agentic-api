@@ -315,9 +315,15 @@ impl GatewayExecutor for ToolSearchHandler {
     }
 
     /// The search is pure, so its result is known now: the gateway records the public pair without executing the
-    /// call, and the upstream projection shows the model its `tool_search` call and output.
+    /// call, and the upstream projection shows the model its `tool_search` call and output. A call that was cut off
+    /// loads nothing.
     fn plan_gateway_events(&self, call: &FunctionToolCall, params: &Self::ExecutionParams) -> GatewayToolEventPlan {
-        let output = ToolSearchOutputMessage::hosted(call, params.search_raw(&call.arguments));
+        let tools = if call.is_cut_off() {
+            Vec::new()
+        } else {
+            params.search_raw(&call.arguments)
+        };
+        let output = ToolSearchOutputMessage::hosted(call, tools);
         GatewayToolEventPlan::new(self.started_output(call, params)).with_planned_result(PlannedResult::search_pair(
             ToolSearchCall::hosted(call, ToolSearchStatus::Completed),
             output,

@@ -15,6 +15,10 @@ All notable changes to Agentic API are documented here.
   (#434). An earlier version cannot read that value, so the same rollback condition applies to those responses.
 - `agentic_core`'s `ResponsesConfig` gains `upstream_json_timeout`; struct literals must set it or use
   `..ResponsesConfig::default()`.
+- A stored message, `function_call` or `custom_tool_call` may have `status: "incomplete"`. An earlier version
+  cannot read such an item, so the same rollback condition applies to its response or conversation.
+- `agentic_core`'s `MessageStatus` gains `Incomplete`; embedders that match it exhaustively need an arm for it.
+  `ClientCallOwner::async_execution` is now `output_optional`; its stored form is unchanged.
 
 ### Added
 
@@ -100,6 +104,12 @@ All notable changes to Agentic API are documented here.
 - A call to a namespaced client function whose bare name matches a built-in or custom tool on the same request, such as
   `inventory.web_search` beside `web_search`, is returned to the client as its `function_call`. The gateway no longer
   runs it as the built-in tool or rewrites it as a `shell_call` or `custom_tool_call` (#676).
+- Output cut off by the token limit is returned as `incomplete` with what arrived, when the model server marks it so,
+  as vLLM does. It used to be dropped from a JSON response; a stream called it `completed` or ended in an error. The
+  next turn needs no output for a cut-off call, but accepts one. A cut-off web search, MCP or multi-agent call fails
+  instead of running, and a cut-off hosted tool search loads nothing (#713).
+- A multi-agent turn can follow a single-agent one that left an async call open. It used to fail with
+  `400` after the model had answered (#713).
 
 ## [0.11.0] - 2026-12-04
 

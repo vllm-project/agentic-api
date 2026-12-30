@@ -104,6 +104,7 @@ impl SearchHistory {
     /// Pairs the search items of `items`. It rejects nothing: callers that must refuse an unpaired item read
     /// [`Self::pairing`], and the projection leaves one out.
     pub(crate) fn scan<T: Borrow<InputItem>>(items: &[T]) -> Self {
+        let answered: HashSet<&str> = items.iter().filter_map(|item| item.borrow().output_call_id()).collect();
         let mut pairings = vec![None; items.len()];
         let mut open_hosted_calls = VecDeque::new();
         for (position, item) in items.iter().enumerate() {
@@ -112,6 +113,11 @@ impl SearchHistory {
                     (ToolSearchExecution::Server, _) => {
                         open_hosted_calls.push_back(position);
                         SearchPairing::Paired(hosted_private_call_id(&call.id))
+                    }
+                    (ToolSearchExecution::Client, Some(call_id))
+                        if item.borrow().is_cut_off_call() && !answered.contains(call_id.as_str()) =>
+                    {
+                        SearchPairing::OpenCall
                     }
                     (ToolSearchExecution::Client, Some(call_id)) => SearchPairing::Paired(call_id.clone()),
                     // Deserialization requires a client call id; without one nothing can answer it.
@@ -162,7 +168,8 @@ impl SearchHistory {
     }
 
     /// The model's view of `items`: each paired search item becomes the `tool_search` function call or output the
-    /// model saw, and an unpaired hosted item is left out, since the model never saw half of a hosted pair.
+    /// model saw, and an unpaired hosted item is left out, since the model never saw half of a hosted pair. So is a
+    /// cut-off client call without an output, which asks for nothing.
     pub(crate) fn lower(items: Vec<InputItem>) -> Vec<InputItem> {
         let history = Self::scan(&items);
         items

@@ -209,7 +209,7 @@ impl MultiAgentRun {
             context.stored.history.push(item);
             // Invalidate an in-flight summary snapshot; never overwrite new input.
             context.generation += 1;
-            // Pending async calls never hold their owner; it resumes once its synchronous calls resolve.
+            // Pending calls whose output is optional never hold their owner; it resumes once the others resolve.
             if state == AgentState::Active(AgentPhase::WaitingForClientOutputs)
                 && !self
                     .pending
@@ -223,7 +223,7 @@ impl MultiAgentRun {
                     .expect("validated active owner");
             }
         }
-        // As in a continuation request, a late async output is new information for its idle owner,
+        // As in a continuation request, a late optional output is new information for its idle owner,
         // which reads it in a new turn (a subagent within the concurrency limit). A busy or waiting
         // owner reads it at its next turn.
         self.resume_unread_agents();

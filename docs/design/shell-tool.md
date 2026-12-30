@@ -13,6 +13,13 @@ Completed calls report `completed` in both blocking
 responses and streaming `response.output_item.done` events. Native shell streams
 can also be consumed through `decode_upstream` and its strict lifecycle validation.
 
+A call cut off by the token limit reports `incomplete` with the commands that
+arrived, the last of which may be partial. The next turn needs no
+`shell_call_output` for it, and accepts one. This differs from OpenAI, which
+reports the partial command as `completed` and rejects a next turn without its
+output. An upstream that marks such a call `completed` still fails the response,
+because the arguments are not valid JSON.
+
 For client execution, normalized function arguments are translated incrementally
 into `response.shell_call_command.added`, `.delta`, and `.done` events with
 `output_index` and `command_index`. The initial shell item has an empty commands

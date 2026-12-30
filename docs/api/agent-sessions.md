@@ -81,7 +81,8 @@ assistant output is withheld from saved history until the root turn completes.
 
 Function tools use the Responses declaration shape and require `description`. A client-owned
 call pauses the turn at `requires_action`, with a structured `arguments` object in
-`required_actions`. In a multi-agent session, the root can receive and process a client result
+`required_actions`. A call cut off by the token limit is `failed` instead and needs no result.
+In a multi-agent session, the root can receive and process a client result
 while subagents continue running. Submit its result using the returned `turn_id` and `call_id`:
 
 ```json

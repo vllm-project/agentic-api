@@ -26,7 +26,10 @@ impl MultiAgentRun {
         call: FunctionToolCall,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
-        let command = AgentCommand::parse(action, &call.arguments);
+        let command = match call.cut_off_error() {
+            Some(error) => Err(error.to_owned()),
+            None => AgentCommand::parse(action, &call.arguments).map_err(|error| error.to_string()),
+        };
         if self.session.is_some() {
             // Like an invalid target, a create rejected by the concurrency limit has no public item.
             if let Ok(command) = &command
@@ -75,9 +78,7 @@ impl MultiAgentRun {
             .await?;
         }
         let result = match command {
-            Err(error) => Some(CollaborationResult::Error {
-                error: error.to_string(),
-            }),
+            Err(error) => Some(CollaborationResult::Error { error }),
             Ok(_) if self.interrupted.contains(turn) => Some(CollaborationResult::Error {
                 error: "Agent was interrupted before executing this collaboration action.".into(),
             }),

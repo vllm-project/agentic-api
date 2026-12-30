@@ -69,13 +69,16 @@ impl ToolTranslator for ToolSearchTranslator {
                     &public,
                 )?])
             }
-            ToolEvent::ArgumentsDone(_) => {
-                ensure_function_call_size(call.arguments())?;
-                tool_search::validate_public_arguments(call.arguments())?;
-                Ok(Vec::new())
-            }
+            // The finished item says whether the call was cut off, so its arguments are checked then.
+            ToolEvent::ArgumentsDone(_) => Ok(Vec::new()),
             ToolEvent::Done(original) => {
                 ensure_function_call_size(call.arguments())?;
+                if call.item.is_cut_off() {
+                    // `state` stays, so a cut-off search inside a completed response is still refused.
+                    let public = tool_search::incomplete_public_call(call.item)?;
+                    let frame = tool_search_frame(SSEEventType::OutputItemDone, call.output_index, &public)?;
+                    return Ok(vec![frame]);
+                }
                 // The assembled snapshot is finalized, but an aborted provider call may still be unfinished.
                 let completed = matches!(&original.payload, EventPayload::OutputItemDone { item, .. }
                     if item.get("status").and_then(Value::as_str) == Some("completed"));

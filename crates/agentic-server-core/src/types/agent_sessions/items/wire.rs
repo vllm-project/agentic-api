@@ -382,6 +382,7 @@ fn tool_status(status: Option<MessageStatus>, failed: bool) -> GatewayCallStatus
         match status {
             Some(MessageStatus::InProgress) => GatewayCallStatus::InProgress,
             Some(MessageStatus::Completed) | None => GatewayCallStatus::Completed,
+            Some(MessageStatus::Incomplete) => GatewayCallStatus::Failed,
         }
     }
 }

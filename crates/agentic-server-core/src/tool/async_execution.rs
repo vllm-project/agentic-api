@@ -62,10 +62,10 @@ fn note_token(token: &str) -> Option<&str> {
 /// Lowers async calls in the model input.
 ///
 /// Removes the public `async` marker, which the model server does not know (declarations reach it
-/// without `async` too), and adds a `developer` note for every async call that has no output. A note
-/// follows the run of consecutive calls that contains its call, and any outputs directly after that
-/// run, so parallel calls stay together in one assistant turn with their results. The input is
-/// borrowed unchanged when it has no async call.
+/// without `async` too), and adds a `developer` note for every async call that is still running: it
+/// has no output and was not cut off. A note follows the run of consecutive calls that contains its
+/// call, and any outputs directly after that run, so parallel calls stay together in one assistant
+/// turn with their results. The input is borrowed unchanged when it has no async call.
 #[must_use]
 pub fn lower_async_calls(input: Cow<'_, ResponsesInput>) -> Cow<'_, ResponsesInput> {
     let ResponsesInput::Items(items) = &*input else {
@@ -88,8 +88,8 @@ pub fn lower_async_calls(input: Cow<'_, ResponsesInput>) -> Cow<'_, ResponsesInp
     let notes: Vec<Option<String>> = items
         .iter()
         .map(|item| match item {
-            InOutItem::Input(InputItem::FunctionCall(call))
-                if call.async_execution && !answered.contains(call.call_id.as_str()) =>
+            InOutItem::Input(item @ InputItem::FunctionCall(call))
+                if call.async_execution && !item.is_cut_off_call() && !answered.contains(call.call_id.as_str()) =>
             {
                 Some(pending_call_note(&call.name, &call.call_id))
             }

@@ -247,6 +247,19 @@ async fn a_failed_root_hides_the_output_of_subagents_it_left_running() {
     assert_eq!(status, "failed");
 }
 
+#[test]
+fn a_cut_off_call_requires_no_action() {
+    for arguments in ["", "{}"] {
+        let output: OutputItem = serde_json::from_value(json!({
+            "type": "function_call", "name": "lookup", "call_id": "call_1", "arguments": arguments,
+            "status": "incomplete"
+        }))
+        .unwrap();
+        let item = SessionItem::from_output(output, "turn_1").unwrap().unwrap();
+        assert!(item.required_action().is_none(), "{arguments}");
+    }
+}
+
 async fn waiting_session(handler: &AgentSessionHandler, history_store: Option<&str>) -> (SessionResource, SessionTurn) {
     let request: AgentsRequestPayload = serde_json::from_value(json!({"agent": {"model": "test-model"}})).unwrap();
     let mut session = SessionResource {

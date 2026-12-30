@@ -30,6 +30,17 @@ impl From<MessageStatus> for ComputerCallStatus {
         match status {
             MessageStatus::InProgress => Self::InProgress,
             MessageStatus::Completed => Self::Completed,
+            MessageStatus::Incomplete => Self::Incomplete,
+        }
+    }
+}
+
+impl From<ComputerCallStatus> for MessageStatus {
+    fn from(status: ComputerCallStatus) -> Self {
+        match status {
+            ComputerCallStatus::InProgress => Self::InProgress,
+            ComputerCallStatus::Completed => Self::Completed,
+            ComputerCallStatus::Incomplete => Self::Incomplete,
         }
     }
 }

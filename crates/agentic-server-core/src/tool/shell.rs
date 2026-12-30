@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use crate::types::io::{
-    FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ShellCall, ShellCallAction, ShellCallStatus,
-};
+use crate::types::event::MessageStatus;
+use crate::types::io::{FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ShellCall, ShellCallAction};
 use crate::types::tools::names::SHELL_FUNCTION_NAME;
 use crate::types::tools::{ShellEnvironment, ShellToolParam};
 use crate::utils::common::deserialize_from_str;
+use crate::utils::partial_json::decode_string_prefix;
 
 use super::{ToolEntry, ToolError, ToolHandler, ToolType};
 
@@ -21,20 +21,62 @@ pub struct ShellHandler;
 impl ShellHandler {
     #[must_use]
     pub(crate) fn output_item(call: &FunctionToolCall) -> Option<OutputItem> {
-        Self::output_item_with_status(call, call.status.into())
-    }
-
-    #[must_use]
-    pub(crate) fn output_item_with_status(call: &FunctionToolCall, status: ShellCallStatus) -> Option<OutputItem> {
-        let action = deserialize_from_str::<ShellCallAction>(&call.arguments).ok()?;
+        let action = Self::action(&call.arguments, call.status).ok()?;
         Some(OutputItem::ShellCall(ShellCall {
             agent: call.agent.clone(),
             id: Some(public_item_id(&call.id)),
             call_id: call.call_id.clone(),
             action,
-            status: Some(status),
+            status: Some(call.status.into()),
             extra: HashMap::new(),
         }))
+    }
+
+    /// The action in a call's arguments. For a call that was cut off, it holds the commands that arrived, the last of
+    /// which may be partial.
+    pub(crate) fn action(arguments: &str, status: MessageStatus) -> Result<ShellCallAction, serde_json::Error> {
+        match deserialize_from_str(arguments) {
+            Err(_) if status == MessageStatus::Incomplete => Ok(ShellCallAction {
+                commands: commands_prefix(arguments),
+                timeout_ms: None,
+                max_output_length: None,
+                extra: HashMap::new(),
+            }),
+            action => action,
+        }
+    }
+}
+
+fn commands_prefix(arguments: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut rest = commands_start(arguments).map_or("", |start| &arguments[start..]);
+    while let Some(encoded) = rest.trim_start().strip_prefix('"') {
+        let (command, length) = decode_string_prefix(encoded).ok().flatten().unwrap_or_default();
+        commands.push(command);
+        rest = encoded[length..]
+            .strip_prefix('"')
+            .and_then(|rest| rest.trim_start().strip_prefix(','))
+            .unwrap_or_default();
+    }
+    commands
+}
+
+/// Find a top-level array field, skipping complete preceding values with serde.
+/// The command strings themselves use the same incremental JSON string decoder
+/// as custom tool input, including split escapes and Unicode surrogate pairs.
+pub(crate) fn commands_start(arguments: &str) -> Option<usize> {
+    let mut rest = arguments.trim_start().strip_prefix('{')?.trim_start();
+    loop {
+        let mut key = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let name = key.next()?.ok()?;
+        rest = rest[key.byte_offset()..].trim_start().strip_prefix(':')?.trim_start();
+        if name == "commands" {
+            let array = rest.strip_prefix('[')?;
+            return Some(arguments.len() - array.len());
+        }
+        let mut value = serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
+        value.next()?.ok()?;
+        rest = rest[value.byte_offset()..].trim_start().strip_prefix(',')?.trim_start();
     }
 }
 
@@ -114,7 +156,7 @@ fn stable_name_hash(value: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::event::MessageStatus;
+    use crate::types::io::ShellCallStatus;
 
     #[test]
     fn shell_entry_uses_client_execution() {
@@ -195,5 +237,20 @@ mod tests {
             status: MessageStatus::Completed,
         };
         assert!(ShellHandler::output_item(&call).is_none());
+    }
+
+    #[test]
+    fn a_cut_off_action_holds_the_commands_that_arrived() {
+        for (arguments, commands) in [
+            (r#"{"comm"#, vec![]),
+            (r#"{"commands":["#, vec![]),
+            (r#"{"timeout_ms":5,"commands":["pwd"#, vec!["pwd"]),
+            (r#"{"commands":["pwd", "echo \"a\"#, vec!["pwd", "echo \"a"]),
+            (r#"{"commands":["pwd","ls"],"timeout"#, vec!["pwd", "ls"]),
+        ] {
+            let action = ShellHandler::action(arguments, MessageStatus::Incomplete).unwrap();
+            assert_eq!(action.commands, commands, "{arguments}");
+            assert!(ShellHandler::action(arguments, MessageStatus::Completed).is_err());
+        }
     }
 }

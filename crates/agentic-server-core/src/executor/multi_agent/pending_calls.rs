@@ -68,8 +68,8 @@ enum Resolution {
     Pending,
     /// Accepted outputs not yet moved into canonical context, oldest first. Empty
     /// means every accepted output was transferred. The ownership record remains,
-    /// preventing duplicate acceptance for synchronous calls and ID reuse. An
-    /// async call accepts further outputs, as `OpenAI` does.
+    /// preventing duplicate acceptance for synchronous calls and ID reuse. A
+    /// call whose output is optional accepts further ones, as `OpenAI` does for async calls.
     Resolved {
         outputs: VecDeque<ClientToolOutput>,
     },
@@ -224,10 +224,10 @@ impl PendingClientCalls {
             .map(|(id, record)| view(id, record))
     }
 
-    /// Outstanding synchronous calls: their owners wait for these outputs, and a
-    /// continuation must supply them. Pending async calls are not included.
+    /// Outstanding calls that need an output: their owners wait for these outputs, and a
+    /// continuation must supply them. Calls whose output is optional are not included.
     pub fn awaiting_outputs(&self) -> impl Iterator<Item = ClientCallView<'_>> {
-        self.pending().filter(|call| !call.owner.async_execution)
+        self.pending().filter(|call| !call.owner.output_optional)
     }
 
     /// Validate the whole batch, reserve bytes, then retain every output exactly
@@ -284,8 +284,8 @@ impl PendingClientCalls {
                 .calls
                 .get(id)
                 .ok_or_else(|| ClientCallError::UnknownCall(id.into()))?;
-            // A synchronous call takes exactly one output; an async call accepts repeats.
-            if !record.owner.async_execution {
+            // A required output arrives exactly once; an optional one may repeat.
+            if !record.owner.output_optional {
                 if !seen.insert(id) {
                     return Err(ClientCallError::DuplicateCall(id.into()));
                 }
@@ -382,7 +382,7 @@ mod tests {
             owner: ClientCallOwner {
                 agent_turn: turn.clone(),
                 kind,
-                async_execution: false,
+                output_optional: false,
             },
         }
     }
@@ -430,7 +430,7 @@ mod tests {
 
     fn async_call(id: &str, turn: &AgentTurnKey) -> ClientCallRegistration {
         let mut registration = call(id, turn, ClientCallKind::Function);
-        registration.owner.async_execution = true;
+        registration.owner.output_optional = true;
         registration
     }
 
@@ -461,7 +461,7 @@ mod tests {
         calls.accept_outputs(batch(vec![function("a1")])).unwrap();
         for _ in 0..3 {
             let routed = calls.take_accepted("a1").expect("each accepted output is transferred");
-            assert!(routed.owner.async_execution);
+            assert!(routed.owner.output_optional);
         }
         assert!(calls.take_accepted("a1").is_none());
         assert_eq!(calls.get("a1").unwrap().resolution, ClientCallResolution::Transferred);
@@ -487,14 +487,14 @@ mod tests {
             "synchronous owners keep the previous checkpoint shape"
         );
         let owner: ClientCallOwner = serde_json::from_value(stored).unwrap();
-        assert!(!owner.async_execution);
+        assert!(!owner.output_optional);
 
         let async_owner = serde_json::to_value(async_call("a1", &root).owner).unwrap();
         assert_eq!(async_owner["async_execution"], true);
         assert!(
             serde_json::from_value::<ClientCallOwner>(async_owner)
                 .unwrap()
-                .async_execution
+                .output_optional
         );
     }
 

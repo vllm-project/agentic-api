@@ -53,7 +53,7 @@ impl ResponseCheckpointPin {
     pub fn required_steering_input(&self) -> ExecutorResult<Vec<SteeringRequiredInput>> {
         CallLedger::scan(self.history())?
             .pending()
-            .filter(|pending| !pending.async_execution)
+            .filter(|pending| !pending.output_optional)
             .map(|pending| {
                 pending
                     .into_steering_required_input(
@@ -114,10 +114,10 @@ impl ResponseContinuation {
         self.compacted_output_count = output_count;
     }
 
-    /// Whether persistence stores this output. Async calls survive an absorbed prefix because their outputs may
+    /// Whether persistence stores this output. Calls whose output is optional survive an absorbed prefix because it may
     /// arrive in a later request. MCP discovery must be performed again after compaction.
     pub(crate) fn retains_output(&self, index: usize, item: &OutputItem) -> bool {
-        index >= self.compacted_output_count || item.is_async_call()
+        index >= self.compacted_output_count || item.output_is_optional()
     }
 
     /// The parent's retained history, which this turn continues.

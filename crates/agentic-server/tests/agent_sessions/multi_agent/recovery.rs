@@ -301,3 +301,51 @@ async fn responses_child_disconnect_after_public_partial_item_still_fails_respon
     server.abort();
     model_server.abort();
 }
+
+#[tokio::test]
+async fn a_cut_off_call_starts_no_subagent_and_requires_no_action() {
+    let arguments = json!({"task_name":"worker", "message":"Work", "fork_turns":"none"});
+    for (name, public_status) in [("spawn_agent", None), ("get_weather", Some("failed"))] {
+        let MockResponse::Sse(call) = collaboration(name, &arguments, "cut_off") else {
+            panic!("scripted SSE response")
+        };
+        let cut_off = MockResponse::Sse(call.replace("completed", "incomplete"));
+        let model = MockServer::start_deque(vec![cut_off, answer("Recovered", "next")]).await;
+        let (state, _directory) = stored_state(model.url()).await;
+        let exec = Arc::clone(&state.exec_ctx);
+        let (url, server) = spawn_gateway(state).await;
+        let client = client();
+        let events = create_stream(&client, &url, "Go").await;
+        for unexpected in ["agent.session.subagent.created", "agent.session.requires_action"] {
+            assert!(
+                !events.iter().any(|event| event["type"] == unexpected),
+                "{name}: {events:?}"
+            );
+        }
+        let call = events
+            .iter()
+            .map(|event| &event["item"])
+            .find(|item| item["type"] != "message" && !item.is_null());
+        assert_eq!(call.and_then(|call| call["status"].as_str()), public_status, "{name}");
+
+        let path = format!("{url}{PATH}/{}", session_id(&events));
+        let next = client
+            .post(format!("{path}/events"))
+            .json(&input("Continue"))
+            .send()
+            .await
+            .unwrap();
+        next.error_for_status().unwrap();
+        wait_idle(&client, &path).await;
+        let items = read_json(client.get(format!("{path}/items"))).await;
+        assert_eq!(items["data"][0]["content"][0]["text"], "Recovered", "{name}");
+        assert!(
+            model.request_bodies().await[1]["input"]
+                .to_string()
+                .contains("cut off before"),
+            "{name}"
+        );
+        exec.agent_sessions.shutdown().await;
+        server.abort();
+    }
+}

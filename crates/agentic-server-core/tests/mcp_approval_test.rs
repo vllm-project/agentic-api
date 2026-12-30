@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use agentic_core::executor::{ExecuteRequest, ExecutorError};
 use agentic_core::types::conversations::ConversationMetadata;
-use agentic_core::types::io::{ItemOrder, ItemPage, McpApprovalRequest, McpCall, OutputItem};
+use agentic_core::types::io::{ItemOrder, ItemPage, McpApprovalRequest, McpCall, McpCallStatus, OutputItem};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
 use axum::Router;
 use axum::http::StatusCode;
@@ -552,6 +552,33 @@ async fn ungated_calls_of_the_round_run_and_the_gated_one_waits() {
     );
     let history = [pair(READ, "A", "done: \"A\""), pair(UPDATE, "A", "done: \"A\"")].concat();
     assert_eq!(model_history(&chat, 1).await, history);
+}
+
+/// A call the token limit cut off asks for no approval, and the next turn needs no answer.
+#[tokio::test]
+async fn a_cut_off_call_asks_for_no_approval() {
+    for lookup in LOOKUPS {
+        let support::MockResponse::Json(body) = model_calls(&[(UPDATE, "A")]) else {
+            panic!("model calls are JSON");
+        };
+        let mut cut_off: Value = serde_json::from_str(&body).unwrap();
+        cut_off["status"] = json!("incomplete");
+        cut_off["incomplete_details"] = json!({"reason": "max_output_tokens"});
+        cut_off["output"][0]["status"] = json!("incomplete");
+        let model = vec![
+            support::MockResponse::Json(cut_off.to_string()),
+            support::text_response("Hello."),
+        ];
+        let chat = Chat::new(lookup, json!("always"), model).await;
+        let first = chat.run(chat.request(None, &json!("Update record A."))).await.unwrap();
+        assert_eq!(first.status, "incomplete", "{lookup:?}");
+        assert_eq!(kinds(&first), ["mcp_list_tools", "mcp_call"], "{lookup:?}");
+        assert_eq!(mcp_calls(&first)[0].status, Some(McpCallStatus::Failed), "{lookup:?}");
+
+        let second = chat.send(Some(&first.id), &json!("Say hello.")).await;
+        assert_eq!(kinds(&second), ["message"], "{lookup:?}");
+        assert!(chat.records.calls().await.is_empty(), "{lookup:?}");
+    }
 }
 
 /// Approving runs the call once with the arguments the model asked for, before the model continues; the next turn reads

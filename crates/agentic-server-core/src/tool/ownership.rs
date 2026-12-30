@@ -1,6 +1,6 @@
 //! Whether a tool is executed by the gateway itself or handed back to the client.
 
-use std::future::Future;
+use std::future::{Future, ready};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -108,13 +108,15 @@ impl GatewayBinding {
         }
     }
 
+    /// Runs `call`, or fails it when it was cut off.
     pub(crate) fn execute(
         &self,
-        call_id: &str,
-        tool_name: &str,
-        arguments: &str,
+        call: &FunctionToolCall,
     ) -> Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + '_>> {
-        self.executor.execute(call_id, tool_name, arguments)
+        if let Some(error) = call.cut_off_error() {
+            return Box::pin(ready(Err(ToolError::Execution(error.to_owned()))));
+        }
+        self.executor.execute(&call.call_id, &call.name, &call.arguments)
     }
 
     /// Borrow the MCP identity from the same parameters used by dispatch.
