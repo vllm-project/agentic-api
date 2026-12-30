@@ -168,7 +168,8 @@ that disagrees with stored child turns.
 `max_concurrent_subagents` accepts OpenAI's range. A session's own inference slot covers its root;
 subagent inference across all sessions, including automatic compaction, shares 256 inference slots and waits for
 one instead of failing.
-Subagent streams are never presented, so their rounds deliver no live frames.
+Subagent token frames stay local to their rounds. The parent session relay presents completed hosted-function
+calls and results with the child's turn ID; full child transcripts remain available through child history.
 
 Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
 root and child history routes retain their public transcripts. A model transport failure in a child
