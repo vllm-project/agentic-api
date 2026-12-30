@@ -442,7 +442,10 @@ impl<'a> AgentTurn<'a> {
         response_budget: &ExecutorResponseBudget,
     ) -> ExecutorResult<Vec<GatewayCallResult>> {
         let (ctx, relay) = self.pipeline.parts_mut();
-        if !relay.has_deferred() {
+        let asks_approval = output_items
+            .iter()
+            .any(|item| matches!(item, OutputItem::McpApprovalRequest(_)));
+        if !relay.has_deferred() && !asks_approval {
             return execute_and_emit_output_calls(
                 output_items,
                 &self.registry,
@@ -470,7 +473,7 @@ impl<'a> AgentTurn<'a> {
         let gateway_results = relay_round_events(
             &scheduler,
             response_budget,
-            output_items.len(),
+            output_items,
             relay,
             ctx,
             initial_event_run_len,

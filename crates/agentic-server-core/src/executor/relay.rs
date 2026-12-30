@@ -26,8 +26,8 @@ use crate::config::DEFAULT_MAX_STREAM_EVENT_BYTES;
 use crate::events::{EventFrame, SSEEventType};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::{
-    compaction_event_plans, emit_gateway_completed_events, emit_gateway_start_events, mcp_list_tools_event_plans,
-    public_output_items,
+    compaction_event_plans, emit_gateway_completed_events, emit_gateway_start_events, emit_item_events,
+    emit_response_start_events, mcp_list_tools_event_plans, public_output_items,
 };
 use crate::executor::gateway_accumulator::{GatewayStreamAccumulator, StreamEvent};
 use crate::executor::request::RequestContext;
@@ -37,6 +37,7 @@ use crate::executor::translate::Translation;
 use crate::tool::ToolRegistry;
 use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::io::OutputItem;
+use crate::types::request_response::ResponsePayload;
 use deferred::DeferredFrames;
 use projection::SourceProjection;
 use serde_json::Value;
@@ -277,6 +278,26 @@ impl StreamRelay {
         };
         self.in_progress |= sent && frame.event_type == SSEEventType::ResponseInProgress;
         Ok(sent)
+    }
+
+    /// Presents an item that the gateway made in place of an upstream one, at `public_index` of the current round.
+    pub(super) async fn present_item(&mut self, item: &OutputItem, public_index: usize) -> ExecutorResult<()> {
+        if !self.is_live() {
+            return Ok(());
+        }
+        let output_index = u32::try_from(self.output_offset.saturating_add(public_index)).unwrap_or(u32::MAX);
+        emit_item_events(output_index, item, self).await
+    }
+
+    /// Starts the response before its first inference round, for calls that run ahead of it. The upstream's own start
+    /// events are then skipped.
+    pub(super) async fn start_response(
+        &mut self,
+        response: &ResponsePayload,
+        registry: &ToolRegistry,
+    ) -> ExecutorResult<()> {
+        emit_response_start_events(response, self).await?;
+        self.emit_mcp_discovery_lifecycle(registry).await
     }
 
     /// Presents a compaction item at `output_index` of the public output. Before the response is in progress, it is

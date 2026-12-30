@@ -275,8 +275,8 @@ hosted tool search or set `defer_loading: false`, and the defaults appear in the
 
 A call to an MCP tool that needs approval (`require_approval`, see the
 [configuration guide](../guides/configuration.md)) does not run. The response completes with an `mcp_approval_request`
-item holding the server, the tool and the arguments. Answer it in a later non-streaming request, with
-`previous_response_id` or in the same `conversation`:
+item holding the server, the tool and the arguments. Answer it in a later request, with `previous_response_id` or in the
+same `conversation`:
 
 ```json
 {
@@ -293,9 +293,13 @@ reads the refusal with the optional `reason`.
 A turn answers every open request of the history it continues, each once: a request left open or answered twice
 returns `400`, as on OpenAI. Two turns that both continue the asking response are separate histories: each can approve
 the call, and each approval runs it. A `conversation` request must declare the MCP server again. With `store: false`,
-send the `mcp_approval_request` item back together with its answer. Streaming and `multi_agent` requests do not support
-approval yet: `require_approval: "always"` and an `mcp_approval_response` return `400` with
-`code: "unsupported_value"`, before history lookup or tool discovery.
+send the `mcp_approval_request` item back together with its answer.
+
+A stream announces the request with `response.output_item.added` and `response.output_item.done`, and the call itself
+never shows. The stream of an answer starts with the approved call's `mcp_call` events, before the model's output.
+
+`multi_agent` requests do not support approval yet: `require_approval: "always"` and an `mcp_approval_response` return
+`400` with `code: "unsupported_value"`, before history lookup or tool discovery.
 
 #### Multi-agent
 

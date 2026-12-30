@@ -192,12 +192,13 @@ impl ActiveItem {
             SSEItemType::ToolSearchCall => Self::ToolSearchCall {
                 item: ToolSearchCall::try_from(payload).ok()?,
             },
-            // Gateway-owned coordination items and search outputs never arrive from an upstream.
+            // Only the gateway produces these; an upstream never streams one.
             SSEItemType::CreateSubagentCall
             | SSEItemType::SendSubagentInputCall
             | SSEItemType::WaitForSubagentsCall
             | SSEItemType::InterruptSubagentCall
-            | SSEItemType::ToolSearchOutput => return None,
+            | SSEItemType::ToolSearchOutput
+            | SSEItemType::McpApprovalRequest => return None,
             SSEItemType::CustomToolCall => Self::CustomToolCall(CustomToolCallState {
                 item: CustomToolCall::try_from(payload).ok()?,
                 input: String::with_capacity(256),

@@ -109,13 +109,9 @@ pub enum UnsupportedParameterError {
         "programmatic_tool_calling is not supported; the gateway does not yet define execution ownership for programmatic calls"
     )]
     ProgrammaticToolCalling,
-    #[error(
-        "mcp_approval_response is not supported with stream or multi_agent; answer in a non-streaming, single-agent request"
-    )]
+    #[error("mcp_approval_response is not supported with multi_agent; answer in a single-agent request")]
     McpApprovalResponse,
-    #[error(
-        "MCP require_approval 'always' is not supported with stream or multi_agent; use a non-streaming, single-agent request"
-    )]
+    #[error("MCP require_approval 'always' is not supported with multi_agent; use a single-agent request")]
     McpApprovalRequired,
 }
 
@@ -207,10 +203,10 @@ impl RequestPayload {
     }
 
     /// Whether the response can end with an `mcp_approval_request` and a request can answer one: so far in
-    /// non-streaming, single-agent requests.
+    /// single-agent requests.
     #[must_use]
     pub fn supports_mcp_approval(&self) -> bool {
-        !self.stream && !self.multi_agent_enabled()
+        !self.multi_agent_enabled()
     }
 
     /// Takes `background: true` for the driver that runs it. Any other value

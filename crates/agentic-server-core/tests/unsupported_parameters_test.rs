@@ -18,9 +18,9 @@ fn request(extra: &Value) -> RequestPayload {
     serde_json::from_value(body).unwrap()
 }
 
-/// Streams and agent trees have no MCP approval step yet: they refuse a server whose calls all need approval, and an
-/// answer to an approval request.
-fn approval_cases() -> Vec<(Value, UnsupportedParameterError)> {
+/// An agent tree has no MCP approval step yet: it refuses a server whose calls all need approval, and an answer to an
+/// approval request.
+fn approval_cases() -> [(Value, UnsupportedParameterError); 2] {
     let gated = json!([{"type": "mcp", "server_label": "records", "server_url": "http://127.0.0.1:1/mcp",
         "require_approval": "always"}]);
     let answered = json!([
@@ -28,20 +28,16 @@ fn approval_cases() -> Vec<(Value, UnsupportedParameterError)> {
          "arguments": "{}"},
         {"type": "mcp_approval_response", "approval_request_id": "mcpr_1", "approve": true}
     ]);
-    [json!({"stream": true}), json!({"multi_agent": {"enabled": true}})]
-        .into_iter()
-        .flat_map(|mode| {
-            let with = |member: &str, value: &Value| {
-                let mut request = mode.clone();
-                request[member] = value.clone();
-                request
-            };
-            [
-                (with("tools", &gated), UnsupportedParameterError::McpApprovalRequired),
-                (with("input", &answered), UnsupportedParameterError::McpApprovalResponse),
-            ]
-        })
-        .collect()
+    [
+        (
+            json!({"multi_agent": {"enabled": true}, "tools": gated}),
+            UnsupportedParameterError::McpApprovalRequired,
+        ),
+        (
+            json!({"multi_agent": {"enabled": true}, "input": answered}),
+            UnsupportedParameterError::McpApprovalResponse,
+        ),
+    ]
 }
 
 fn cases() -> Vec<(Value, UnsupportedParameterError)> {

@@ -1,8 +1,9 @@
 //! The MCP calls a request approves, which run before the turn's first inference round.
 
 use super::AgentTurn;
+use crate::executor::engine::streaming::ResponseShell;
 use crate::executor::error::ExecutorResult;
-use crate::executor::gateway::{execute_and_emit_output_calls, public_output_items};
+use crate::executor::gateway::{GatewayScheduler, emit_calls_in_order, public_output_items};
 use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::tool::{McpApprovalError, ToolError, ToolRegistry};
 use crate::types::event::MessageStatus;
@@ -12,7 +13,8 @@ use crate::utils::uuid7_str;
 impl AgentTurn<'_> {
     /// Runs the MCP calls this request approved, before its first inference round, and returns their public items. They
     /// complete the round that asked for approval: the model reads each call and its result. As on `OpenAI`, they do not
-    /// relax `tool_choice`: the first inference round of the turn gets the request's choice.
+    /// relax `tool_choice`: the first inference round of the turn gets the request's choice. A stream starts with them,
+    /// so its client does not wait for the upstream to see a call run.
     pub(in crate::executor::engine) async fn run_approved_calls(
         &mut self,
         output_offset: usize,
@@ -25,21 +27,21 @@ impl AgentTurn<'_> {
             .iter()
             .map(|request| approved_call(request, &self.registry))
             .collect::<ExecutorResult<Vec<_>>>()?;
-        let mut results = execute_and_emit_output_calls(
+        let scheduler = GatewayScheduler::plan_with_budget(
             &calls,
             &self.registry,
             output_offset,
-            self.exec_ctx,
-            response_budget,
+            self.exec_ctx.gateway_scheduler_policy.clone(),
             &mut self.tool_call_budget,
-            self.pipeline.relay_mut(),
         )
-        .await?;
-        for result in &mut results {
-            if let Some(OutputItem::McpCall(call)) = &mut result.public_output {
-                call.approval_request_id = approved.get(result.item_index).map(|request| request.id.clone());
-            }
+        .with_metrics(&self.exec_ctx.metrics)
+        .with_approvals(&approved);
+        let (request, relay) = self.pipeline.parts_mut();
+        if !calls.is_empty() && relay.is_live() {
+            let started = ResponseShell::from(&*request).payload("in_progress");
+            relay.start_response(&started, &self.registry).await?;
         }
+        let results = emit_calls_in_order(&scheduler, response_budget, relay).await?;
         let output = public_output_items(&calls, false, &self.registry, &results)?;
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();

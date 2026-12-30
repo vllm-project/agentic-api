@@ -2302,6 +2302,46 @@ async fn test_generate_false_mcp_selector_is_checked_by_the_next_generating_turn
     }
 }
 
+/// The approval step works over one connection without storage: the answer finds its request in the connection's last
+/// response.
+#[tokio::test]
+async fn test_websocket_resumes_an_approved_mcp_call() {
+    let mcp_url = spawn_forecast_mcp().await;
+    let gated = sse_weather_function_call_response().replace("get_weather", "mcp__stub__forecast");
+    let mock = MockResponsesServer::start(vec![gated, sse_response("resp_final", "msg_final", "SUNNY")]).await;
+    let fixture = storage_backed_state(&mock.url).await;
+    let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+    let mut ws = connect_responses_ws(&gateway_url).await;
+    send_json(
+        &mut ws,
+        json!({
+            "type": "response.create", "model": "test-model", "store": false, "input": "forecast Paris",
+            "tools": [{"type": "mcp", "server_label": "stub", "server_url": mcp_url, "require_approval": "always"}]
+        }),
+    )
+    .await;
+    let asked = recv_until_completed(&mut ws).await;
+    let asked = &asked.last().expect("completed event")["response"];
+    let request = &asked["output"][1];
+    assert_eq!(request["type"], "mcp_approval_request", "{asked}");
+
+    send_json(
+        &mut ws,
+        json!({
+            "type": "response.create", "model": "test-model", "store": false, "previous_response_id": asked["id"],
+            "input": [{"type": "mcp_approval_response", "approval_request_id": request["id"], "approve": true}]
+        }),
+    )
+    .await;
+    let resumed = recv_until_completed(&mut ws).await;
+    let created = resumed.iter().filter(|event| event["type"] == "response.created");
+    assert_eq!(created.count(), 1);
+    let output = &resumed.last().expect("completed event")["response"]["output"];
+    assert_eq!(output[0]["type"], "mcp_call", "{output}");
+    assert_eq!(output[0]["approval_request_id"], request["id"]);
+    assert_eq!(output[1]["type"], "message");
+}
+
 #[tokio::test]
 async fn test_websocket_generate_false_prewarm_retains_context_without_inference() {
     let mock = MockResponsesServer::start(vec![sse_response("resp_upstream_1", "msg_upstream_1", "READY")]).await;

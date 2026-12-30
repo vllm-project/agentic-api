@@ -559,6 +559,45 @@ pub fn text_sse_response(text: &str) -> MockResponse {
     MockResponse::Sse(body)
 }
 
+/// The stream in which a model server sends the messages and function calls of a JSON response.
+pub fn streamed(response: MockResponse) -> MockResponse {
+    let MockResponse::Json(body) = response else {
+        panic!("expected a JSON fixture");
+    };
+    let completed: Value = serde_json::from_str(&body).expect("fixture is JSON");
+    let mut started = completed.clone();
+    started["status"] = "in_progress".into();
+    started["output"] = serde_json::json!([]);
+    let mut events = ["response.created", "response.in_progress"]
+        .map(|kind| serde_json::json!({"type": kind, "response": started}))
+        .to_vec();
+    for (index, item) in completed["output"].as_array().into_iter().flatten().enumerate() {
+        let mut event = |kind: &str, field: &str, value: &Value| {
+            events.push(
+                serde_json::json!({"type": format!("response.{kind}"), "output_index": index,
+                "item_id": item["id"], "content_index": 0, field: value}),
+            );
+        };
+        let mut added = item.clone();
+        added["status"] = "in_progress".into();
+        if item["type"] == "function_call" {
+            added["arguments"] = "".into();
+            event("output_item.added", "item", &added);
+            event("function_call_arguments.delta", "delta", &item["arguments"]);
+            event("function_call_arguments.done", "arguments", &item["arguments"]);
+        } else {
+            added["content"] = serde_json::json!([]);
+            event("output_item.added", "item", &added);
+            event("output_text.delta", "delta", &item["content"][0]["text"]);
+            event("output_text.done", "text", &item["content"][0]["text"]);
+        }
+        event("output_item.done", "item", item);
+    }
+    events.push(serde_json::json!({"type": "response.completed", "response": completed}));
+    let frames = events.iter().map(|event| format!("data: {event}\n\n"));
+    MockResponse::Sse(frames.collect::<String>() + "data: [DONE]\n\n")
+}
+
 /// A model server whose lifecycle snapshots omit `tools` and `tool_choice` entirely. The
 /// gateway has to report the declarations the client submitted on those frames itself.
 pub fn sse_omitting_tool_declarations(response: MockResponse) -> MockResponse {

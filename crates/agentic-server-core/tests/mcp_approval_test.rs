@@ -12,6 +12,8 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::post;
+use either::Either;
+use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
@@ -342,9 +344,55 @@ fn recorded(recording: &Recording) -> Vec<(String, u16, Value)> {
     turns.collect()
 }
 
+/// Sends a request as the HTTP route does and returns the response it ends with, after the events of its stream.
+async fn send(
+    fixture: &support::TestFixture,
+    request: RequestPayload,
+) -> Result<(Vec<Value>, Value), Box<ExecutorError>> {
+    let stream = match ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx))
+        .run_http()
+        .await?
+    {
+        Either::Left(response) => return Ok((Vec::new(), serde_json::to_value(response).unwrap())),
+        Either::Right(stream) => stream,
+    };
+    let mut events = support::streamed_sse_events(&stream.collect::<Vec<_>>().await);
+    let last = events.pop().unwrap();
+    assert_eq!(last["type"], "response.completed", "{last}");
+    let response = last["response"].clone();
+    assert_items_streamed(&events, response["output"].as_array().unwrap());
+    Ok((events, response))
+}
+
+/// Asserts that a stream starts its response once, then adds and finishes each item of `output` in order.
+fn assert_items_streamed(events: &[Value], output: &[Value]) {
+    let of = |kind: &str| -> Vec<&Value> { events.iter().filter(|event| event["type"] == kind).collect() };
+    for (index, event) in events.iter().enumerate() {
+        assert_eq!(event["sequence_number"], index, "{event}");
+    }
+    assert_eq!(events[0]["type"], "response.created");
+    assert_eq!(events[1]["type"], "response.in_progress");
+    assert_eq!(of("response.created").len(), 1);
+    let (added, done) = (of("response.output_item.added"), of("response.output_item.done"));
+    assert_eq!((added.len(), done.len()), (output.len(), output.len()), "{events:#?}");
+    for (index, item) in output.iter().enumerate() {
+        assert_eq!(
+            (&added[index]["output_index"], &done[index]["output_index"]),
+            (&json!(index), &json!(index))
+        );
+        assert_eq!(added[index]["item"]["id"], item["id"]);
+        assert_eq!(&done[index]["item"], item);
+        assert!(added[index]["sequence_number"].as_u64() < done[index]["sequence_number"].as_u64());
+    }
+}
+
 /// Sends the requests of a recording through this code, returning the answers, executed MCP calls and upstream
 /// requests. The model repeats the calls and messages of the recording, but for the turns that never reach it.
-async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Value)>, Vec<Value>, Vec<Value>) {
+async fn replay(
+    scenario: &str,
+    recording: &Recording,
+    stream: bool,
+) -> (Vec<(String, u16, Value)>, Vec<Value>, Vec<Value>) {
     let turns = recording.turns.iter();
     let turns = turns.filter(|turn| REFUSED != (scenario, turn.filename.as_str()));
     let answers = turns.filter_map(|turn| turn.response.body.as_ref());
@@ -361,6 +409,7 @@ async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Val
             }
             _ => None,
         });
+    let model = model.map(|answer| if stream { support::streamed(answer) } else { answer });
     let fixture = support::TestFixture::new_with_responses(model.collect()).await;
     let server = Records::spawn(&[
         "microsoft_docs_search",
@@ -375,9 +424,9 @@ async fn replay(scenario: &str, recording: &Recording) -> (Vec<(String, u16, Val
         let (status, body) = if turn.request.path == "/v1/responses" {
             let mut request = remap_ids(&turn.request.body, &ids);
             request["tools"][0]["server_url"] = json!(server.url);
-            let request = serde_json::from_value(request).unwrap();
-            match ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx)).run().await {
-                Ok(response) => (200, serde_json::to_value(support::unwrap_blocking(response)).unwrap()),
+            request["stream"] = json!(stream);
+            match send(&fixture, serde_json::from_value(request).unwrap()).await {
+                Ok((_, response)) => (200, response),
                 Err(error) => (
                     error.http_status().as_u16(),
                     serde_json::from_slice(&error.into_response_body()).unwrap(),
@@ -444,7 +493,7 @@ fn assert_answers_as_openai(
 /// `mcp-approval` declares one `require_approval` form in each turn. `mcp-approval-resume` answers requests: through
 /// `previous_response_id` an approval (t2), a refusal (t4), a repeated answer (t5) and one for another response's request
 /// (t7); inline with other arguments (t8); then in a conversation an approval (t11), its listing (t12) and a repeated
-/// answer (t13).
+/// answer (t13). A stream ends with the same answers.
 #[tokio::test]
 async fn openais_recorded_requests_get_the_same_answers() {
     let search = |query: &str| json!(["microsoft_docs_search", {"query": query}]);
@@ -456,12 +505,14 @@ async fn openais_recorded_requests_get_the_same_answers() {
         ),
     ] {
         let openai = recording(scenario, "openai");
-        let (answers, calls, _) = replay(scenario, &openai).await;
-        assert_answers_as_openai(scenario, &recorded(&openai), &answers, &[REFUSED]);
-        assert!(
-            ran.is_none_or(|ran| calls == ran),
-            "t2, t8 and t11 run one call each: {calls:?}"
-        );
+        for stream in [false, true] {
+            let (answers, calls, _) = replay(scenario, &openai, stream).await;
+            assert_answers_as_openai(scenario, &recorded(&openai), &answers, &[REFUSED]);
+            assert!(
+                ran.as_ref().is_none_or(|ran| &calls == ran),
+                "t2, t8 and t11 run one call each: {calls:?}"
+            );
+        }
     }
 }
 
@@ -482,7 +533,7 @@ fn the_recorded_gateway_answers_as_openai_does() {
 async fn the_recorded_tool_choices_reach_inference() {
     let scenario = "mcp-approval-tool-choice";
     let gateway = recording(scenario, "gateway");
-    let (answers, calls, upstream) = replay(scenario, &gateway).await;
+    let (answers, calls, upstream) = replay(scenario, &gateway, false).await;
     assert_eq!(outline(&answers), outline(&recorded(&gateway)));
     assert_eq!(upstream.len(), gateway.turns.len(), "each turn has one inference round");
     for (request, turn) in upstream.iter().zip(&gateway.turns) {
@@ -856,4 +907,112 @@ async fn the_answer_is_stored_as_input() {
         ]
     );
     assert_eq!(listed["data"][0]["approval_request_id"], json!(request.id));
+}
+
+/// The type of each event, with the type of its item.
+fn told(events: &[Value]) -> Vec<String> {
+    let name = |event: &Value| {
+        let kind = event["type"].as_str().unwrap().trim_start_matches("response.");
+        match event["item"]["type"].as_str() {
+            Some(item) => format!("{kind} {item}"),
+            None => kind.to_owned(),
+        }
+    };
+    events.iter().map(name).collect()
+}
+
+/// A gated call never shows as a call: its request takes its place among the round's items, whatever the model does
+/// next to it.
+#[tokio::test]
+async fn a_stream_asks_for_approval_in_place_of_the_call() {
+    let policy = json!({"never": {"tool_names": ["read_record"]}});
+    let call = [
+        "output_item.added mcp_call",
+        "mcp_call.in_progress",
+        "mcp_call_arguments.delta",
+        "mcp_call_arguments.done",
+        "mcp_call.completed",
+        "output_item.done mcp_call",
+    ];
+    let request = [
+        "output_item.added mcp_approval_request",
+        "output_item.done mcp_approval_request",
+    ];
+    for (calls, expected) in [
+        (vec![(UPDATE, "A")], request.to_vec()),
+        (vec![(READ, "A"), (UPDATE, "A")], [&call[..], &request].concat()),
+        (vec![(UPDATE, "A"), (READ, "A")], [&request[..], &call].concat()),
+        (vec![(UPDATE, "A"), (UPDATE, "B")], [request, request].concat()),
+    ] {
+        let model = vec![support::streamed(model_calls(&calls))];
+        let chat = Chat::new(Lookup::PreviousResponse, policy.clone(), model).await;
+        let mut first = chat.request(None, &json!("Update the records."));
+        first.stream = true;
+        let (events, _) = send(&chat.fixture, first).await.unwrap();
+        let listed = events
+            .iter()
+            .position(|event| event["type"] == "response.output_item.done")
+            .expect("the server's tools are listed first");
+        assert_eq!(told(&events[listed + 1..]), expected, "{calls:?}");
+    }
+}
+
+/// The stream of an answer starts with the approved call, which names its request in every item event. The model's own
+/// start events, which come after the call has run, are not repeated.
+#[tokio::test]
+async fn a_stream_starts_with_the_approved_call() {
+    let model = vec![
+        model_calls(&[(UPDATE, "A")]),
+        support::streamed(support::text_response("Updated.")),
+    ];
+    let chat = Chat::new(Lookup::PreviousResponse, json!("always"), model).await;
+    let first = chat.send(None, &json!("Update record A.")).await;
+    let request = approval_requests(&first)[0];
+    let mut second = chat.request(Some(&first.id), &json!([answer(request, true)]));
+    second.stream = true;
+    let (events, response) = send(&chat.fixture, second).await.unwrap();
+    assert_eq!(
+        told(&events)[..9],
+        [
+            "created",
+            "in_progress",
+            "output_item.added mcp_call",
+            "mcp_call.in_progress",
+            "mcp_call_arguments.delta",
+            "mcp_call_arguments.done",
+            "mcp_call.completed",
+            "output_item.done mcp_call",
+            "output_item.added message",
+        ]
+    );
+    for event in [&events[2], &events[7]] {
+        assert_eq!(event["item"]["approval_request_id"], json!(request.id));
+    }
+    assert_eq!(events[0]["response"]["id"], response["id"]);
+    assert_eq!(chat.records.calls().await, [ran("update_record", "A")]);
+}
+
+/// An answer that no tool of the request can take is refused before the stream starts.
+#[tokio::test]
+async fn a_stream_does_not_start_for_an_unavailable_tool() {
+    let chat = Chat::new(
+        Lookup::PreviousResponse,
+        json!("always"),
+        vec![model_calls(&[(UPDATE, "A")])],
+    )
+    .await;
+    let first = chat.send(None, &json!("Update record A.")).await;
+    let mut second = chat.request(Some(&first.id), &json!([answer(approval_requests(&first)[0], true)]));
+    let mut tool = chat.records.tool(&json!("always"));
+    tool["allowed_tools"] = json!(["read_record"]);
+    second.tools = Some(serde_json::from_value(json!([tool])).unwrap());
+    second.stream = true;
+    let error = send(&chat.fixture, second).await.expect_err("no stream");
+    assert_eq!(error.http_status(), StatusCode::BAD_REQUEST);
+    assert!(
+        error
+            .to_string()
+            .contains("'update_record' of server 'records' is not available"),
+        "{error}"
+    );
 }

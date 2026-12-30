@@ -81,7 +81,7 @@ impl PendingCall {
                 call_id,
                 execution: ToolSearchExecution::Client,
             }),
-            // Steering is for streams, which have no approval step yet.
+            // The required inputs of a steered response have no form for an approval.
             ClientCallKind::McpApproval => Err(Self { call_id, ..self }),
         }
     }

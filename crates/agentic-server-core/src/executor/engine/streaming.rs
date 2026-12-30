@@ -108,7 +108,9 @@ pub(super) async fn run_stream(
                                     ExecutorError::LLMRequest { .. }
                                         | ExecutorError::LLMTransport { .. }
                                         | ExecutorError::DirectInference { .. }
-                                        | ExecutorError::Tool(ToolError::ToolChoiceNotFound { .. })
+                                        | ExecutorError::Tool(
+                                            ToolError::ToolChoiceNotFound { .. } | ToolError::McpApproval(_)
+                                        )
                                 )
                             {
                                 execution.not_delivered();

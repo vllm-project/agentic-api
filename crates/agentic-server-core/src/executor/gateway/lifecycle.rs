@@ -323,15 +323,19 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             )?;
         }
         if let Some(follow_up) = &plan.follow_up_output {
-            emit_follow_up_events(output_index.saturating_add(1), follow_up, relay).await?;
+            emit_item_events(output_index.saturating_add(1), follow_up, relay).await?;
         }
     }
     Ok(())
 }
 
-/// A follow-up item is complete when planned; it still opens `in_progress`
-/// before completing, as the Responses API streams a `tool_search_output`.
-async fn emit_follow_up_events(output_index: u32, item: &OutputItem, relay: &mut StreamRelay) -> ExecutorResult<()> {
+/// The added and done events of an item that is complete when the gateway makes it: a follow-up item or an approval
+/// request. A `tool_search_output` still opens `in_progress`, as the Responses API streams it.
+pub(in crate::executor) async fn emit_item_events(
+    output_index: u32,
+    item: &OutputItem,
+    relay: &mut StreamRelay,
+) -> ExecutorResult<()> {
     let mut added = item.clone();
     if let OutputItem::ToolSearchOutput(output) = &mut added {
         output.status = ToolSearchStatus::InProgress;
@@ -412,18 +416,19 @@ pub(in crate::executor) async fn emit_calls_in_order(
 /// earlier call finished, and a call past the first `initial_event_run_len` is
 /// announced just before that. Omitted refused calls have no public item
 /// (ingestion suppresses gateway call frames) and shift later items so public
-/// indexes stay contiguous.
+/// indexes stay contiguous. An approval request stands in for a suppressed
+/// call, so its own events are emitted at that call's place.
 pub(in crate::executor) async fn relay_round_events(
     scheduler: &GatewayScheduler,
     response_budget: &ExecutorResponseBudget,
-    item_count: usize,
+    output_items: &[OutputItem],
     relay: &mut StreamRelay,
     request: &RequestContext,
     initial_event_run_len: usize,
 ) -> ExecutorResult<Vec<GatewayCallResult>> {
     let results = drive_in_order(scheduler, response_budget, async |ordered| {
         let mut results = Vec::with_capacity(scheduler.call_count());
-        for index in 0..item_count {
+        for (index, item) in output_items.iter().enumerate() {
             let public_index = scheduler.public_item_index(index);
             if let Some(call_index) = scheduler.call_index_for_item(index) {
                 let plan = planned_event(scheduler, call_index)?;
@@ -439,6 +444,9 @@ pub(in crate::executor) async fn relay_round_events(
             let Some(public_index) = public_index else {
                 continue;
             };
+            if matches!(item, OutputItem::McpApprovalRequest(_)) {
+                relay.present_item(item, public_index).await?;
+            }
             let release = Release::Item {
                 index: index as u64,
                 public_index: public_index as u64,

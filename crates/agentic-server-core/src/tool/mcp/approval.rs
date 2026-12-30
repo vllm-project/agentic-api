@@ -1,7 +1,7 @@
 //! The approval step of gated MCP tools: where it works, and why an answer cannot be applied.
 
 /// Which requests have an approval step, for the error of a gated tool in those that do not.
-pub(crate) const MCP_APPROVAL_SCOPE: &str = "MCP approval works only in non-streaming, single-agent requests so far";
+pub(crate) const MCP_APPROVAL_SCOPE: &str = "MCP approval works only in single-agent Responses requests so far";
 
 /// Why a request's `mcp_approval_response` items cannot be applied. The first two are worded as recorded from `OpenAI`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

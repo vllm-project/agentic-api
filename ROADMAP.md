@@ -258,8 +258,7 @@ Provider-specific replay is conditional on a supported deployment need.
   ([#445](https://github.com/vllm-project/agentic-api/pull/445), for [#333](https://github.com/vllm-project/agentic-api/issues/333)). Accepted
   `response.steer` input is applied in order to a successor response that keeps
   pending client tool outputs, and a disconnect discards it. Multi-agent steering
-  is unsupported; approval-aware steering depends on streaming MCP approvals
-  ([#668](https://github.com/vllm-project/agentic-api/issues/668)).
+  is unsupported, and so is steering a response that waits for an MCP approval.
 
 Reuse the shared typed ingestion and orchestration boundaries tracked in
 [#241](https://github.com/vllm-project/agentic-api/issues/241) and the bounded ordered delivery from
@@ -349,9 +348,9 @@ predictable service with explicit capabilities and repeatable release checks.
   ([#314](https://github.com/vllm-project/agentic-api/issues/314)); complete
   standard conversation references, creation payloads, and resource operations
   ([#155](https://github.com/vllm-project/agentic-api/issues/155)).
-- **MCP tool approvals:** non-streaming responses return `mcp_approval_request`
-  and resume it from a previous response or a conversation; streaming, tenant
-  binding, expiry, and crash recovery remain
+- **MCP tool approvals:** responses and streams return `mcp_approval_request`
+  and resume it from a previous response or a conversation; tenant binding,
+  expiry, and crash recovery remain
   ([#668](https://github.com/vllm-project/agentic-api/issues/668)).
 - **Complete usage accounting:** report inference usage across all Messages
   rounds, including supported cache counters, without double-counting
