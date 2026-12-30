@@ -73,6 +73,9 @@ api_route_group!(documented_retrieval_routes {
     "/v1/agents/sessions/{id}/turns/{turn_id}" => [get(crate::handler::http::agent_sessions::pages::turn)],
     "/v1/agents/sessions/{id}/items" => [get(crate::handler::http::agent_sessions::pages::items)],
     "/v1/agents/sessions/{id}/turns/{turn_id}/items" => [get(crate::handler::http::agent_sessions::pages::turn_items)],
+    "/v1/agents/sessions/{id}/subagents" => [get(crate::handler::http::agent_sessions::pages::subagents)],
+    "/v1/agents/sessions/{id}/subagents/{subagent_id}/items" => [get(crate::handler::http::agent_sessions::pages::subagent_items)],
+    "/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items" => [get(crate::handler::http::agent_sessions::pages::subagent_turn_items)],
     "/v1/conversations" => [post(crate::handler::http::conversations::create_conversation)],
     "/v1/conversations/{conversation_id}" => [
         get(crate::handler::http::conversations::retrieve_conversation),

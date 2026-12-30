@@ -431,8 +431,24 @@ pub(crate) async fn attach_session_in_tx(tx: &mut DbTransaction<'_>, row: &Item)
 }
 
 pub(crate) async fn session_items(pool: &DbPool, session: &str, include_pending: bool) -> DbResult<Vec<Item>> {
-    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND (session_visibility = 'published' OR ($2 = 1 AND session_visibility = 'pending')) ORDER BY seq")
+    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND agent_id = (SELECT agent_id FROM agent_sessions WHERE id = $1) AND (session_visibility = 'published' OR ($2 = 1 AND session_visibility = 'pending')) ORDER BY seq")
         .bind(session).bind(i64::from(include_pending)).fetch_all(pool).await
+}
+
+pub(crate) async fn subagent_items(
+    pool: &DbPool,
+    session: &str,
+    subagent: &str,
+    turn: Option<&str>,
+) -> DbResult<Vec<Item>> {
+    sqlx::query_as(
+        "SELECT * FROM items WHERE session_id = $1 AND agent_id = $2 AND (turn_id = $3 OR $3 IS NULL) AND session_visibility = 'published' ORDER BY seq",
+    )
+    .bind(session)
+    .bind(subagent)
+    .bind(turn)
+    .fetch_all(pool)
+    .await
 }
 
 pub(crate) async fn set_metadata_in_tx(tx: &mut DbTransaction<'_>, id: &str, metadata: &str) -> DbResult<()> {

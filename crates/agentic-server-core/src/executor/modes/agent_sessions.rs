@@ -2,23 +2,26 @@
 
 mod execution;
 mod input;
+pub(crate) mod multi_agent;
 mod runtime;
 mod stores;
 use crate::types::agent_sessions::history::Enrollment;
-use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
 use either::Either;
 use http::HeaderMap;
 use serde_json::Error as JsonError;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::executor::ExecutorResult;
 use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
 use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
+use crate::types::agent_sessions::SessionSubagent;
 use crate::types::agent_sessions::SessionTurnIdentity;
+use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
 use crate::types::agent_sessions::{
@@ -26,7 +29,7 @@ use crate::types::agent_sessions::{
     SessionStatus, SessionTurn, SpendControl, UpdateSession,
 };
 use crate::types::conversations::ConversationMetadata;
-use crate::types::io::{FunctionToolResultMessage, InOutItem, InputItem, McpCall, OutputItem};
+use crate::types::io::{InOutItem, InputItem, McpCall, OutputItem};
 use crate::types::tools::mcp_result_text;
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
 use crate::utils::common::{deserialize_from_str, utcnow_str, uuid7_str};
@@ -43,6 +46,10 @@ pub enum SessionError {
     Request(#[from] SessionRequestError),
     #[error("No managed agent {kind} found: {id}")]
     NotFound { kind: &'static str, id: String },
+    #[error("No subagent found in this session")]
+    SubagentNotFound,
+    #[error("No turn found for this subagent")]
+    SubagentTurnNotFound,
     #[error("Session changed while the request was being processed")]
     Conflict,
     #[error("This session has failed and cannot accept new events.")]
@@ -286,6 +293,54 @@ impl AgentSessionHandler {
         Ok(self.store.turns(id).await?)
     }
 
+    /// Retrieves either a root or a child turn after checking session ownership.
+    /// # Errors
+    /// Returns not-found for an unknown session or turn, or a storage failure.
+    pub async fn turn(&self, tenant: &str, id: &str, turn_id: &str) -> SessionResult<SessionTurn> {
+        self.retrieve(tenant, id).await?;
+        self.store
+            .turn(id, turn_id)
+            .await?
+            .ok_or_else(|| SessionError::NotFound {
+                kind: "turn",
+                id: turn_id.into(),
+            })
+    }
+
+    /// Lists the session's subagents and their accumulated usage.
+    /// # Errors
+    /// Returns not-found for a foreign or unknown session.
+    pub async fn subagents(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionSubagent>> {
+        self.retrieve(tenant, id).await?;
+        Ok(self.store.subagents(id).await?)
+    }
+
+    /// Retrieve the items owned by a subagent.
+    /// # Errors
+    /// Returns not-found for a foreign or unknown session, subagent, or turn.
+    pub async fn subagent_items(
+        &self,
+        tenant: &str,
+        id: &str,
+        subagent: &str,
+        turn: Option<&str>,
+    ) -> SessionResult<Vec<SessionItem>> {
+        self.retrieve(tenant, id).await?;
+        if !self.store.has_subagent(id, subagent).await? {
+            return Err(SessionError::SubagentNotFound);
+        }
+        if let Some(turn) = turn
+            && self
+                .store
+                .turn(id, turn)
+                .await?
+                .is_none_or(|turn| turn.subagent_id.as_deref() != Some(subagent))
+        {
+            return Err(SessionError::SubagentTurnNotFound);
+        }
+        Ok(self.store.subagent_items(id, subagent, turn).await?)
+    }
+
     /// # Errors
     /// Returns an error for an unknown session, unavailable history, or a persistence failure.
     pub async fn items(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionItem>> {
@@ -324,44 +379,54 @@ impl AgentSessionHandler {
 }
 
 impl AgentSessionHandler {
-    pub(crate) async fn rehydrate(&self, ctx: &RequestContext) -> ExecutorResult<ResponseCheckpoint> {
+    pub(crate) async fn rehydrate(&self, ctx: &mut RequestContext) -> ExecutorResult<ResponseCheckpoint> {
         let session_id = ctx
             .original_request
             .session_id
             .as_deref()
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
-        let (mut checkpoint, items) = self.store.rehydrate(session_id).await?;
+        let (mut checkpoint, items, status) = self.store.rehydrate(session_id).await?;
+        if let Some(tree) = &mut checkpoint.metadata.multi_agent_tree {
+            multi_agent::SessionAgentRun::restore_terminal_turn(tree, status);
+        }
         let answered = SessionItem::answered_calls(&items);
+        if let Some(tree) = &checkpoint.metadata.multi_agent_tree {
+            let calls: HashMap<_, _> = tree
+                .client_calls
+                .iter()
+                .filter(|call| !call.resolved)
+                .map(|call| (execution_id(call.call_id.as_str()), call.call_id.as_str()))
+                .collect();
+            let mut input: Vec<_> = self
+                .store
+                .continuation_input(session_id)
+                .await?
+                .into_iter()
+                .map(|item| item.data)
+                .collect();
+            input.extend(
+                items
+                    .iter()
+                    .filter_map(|item| item.unanswered_failure(&answered))
+                    .filter(|item| item.output_call_id().is_some_and(|id| calls.contains_key(id)))
+                    .map(InOutItem::Input),
+            );
+            SessionItem::rebind_call_outputs(&mut input, &calls);
+            ctx.new_input_items = input;
+            return Ok(checkpoint);
+        }
         let mut history = Vec::with_capacity(items.len());
         for mut item in items {
-            let result = match &mut item.data {
-                // Session MCP results are structured; the model reads their text, as Responses gives it.
-                InOutItem::Output(OutputItem::McpCall(McpCall {
-                    output: Some(output), ..
-                })) => {
-                    if let Ok(text) =
-                        deserialize_from_str::<CallToolResult>(output).and_then(|result| mcp_result_text(&result))
-                    {
-                        *output = text;
-                    }
-                    None
-                }
-                InOutItem::Output(OutputItem::FunctionCall(call))
-                    if item.failed && !answered.contains(&call.call_id) =>
-                {
-                    Some(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                        id: None,
-                        status: None,
-                        call_id: call.call_id.clone(),
-                        output: item
-                            .tool_error
-                            .clone()
-                            .unwrap_or_else(|| "Function call ended without a result.".into())
-                            .into(),
-                    }))
-                }
-                _ => None,
-            };
+            let result = item.unanswered_failure(&answered);
+            // Session MCP results are structured; the model reads their text, as Responses gives it.
+            if let InOutItem::Output(OutputItem::McpCall(McpCall {
+                output: Some(output), ..
+            })) = &mut item.data
+                && let Ok(text) =
+                    deserialize_from_str::<CallToolResult>(output).and_then(|result| mcp_result_text(&result))
+            {
+                *output = text;
+            }
             history.push(item.data);
             // Lower results only in the inference copy; no fabricated tool output is stored.
             history.extend(result.map(InOutItem::Input));
@@ -378,6 +443,16 @@ impl AgentSessionHandler {
         failures: &HashMap<String, String>,
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
+        let items = Self::session_items(items, &turn.id, failures)?;
+        self.store.persist(identity, &turn, &items, Some(metadata)).await?;
+        Ok(())
+    }
+
+    fn session_items(
+        items: Vec<InOutItem>,
+        turn: &str,
+        failures: &HashMap<String, String>,
+    ) -> ExecutorResult<Vec<Either<SessionItem, InOutItem>>> {
         let items = SessionItem::order_turn(items)
             .into_iter()
             .map(|item| {
@@ -387,7 +462,7 @@ impl AgentSessionHandler {
                     _ => None,
                 };
                 let error = call_id.and_then(|id| failures.get(id));
-                match SessionItem::from_canonical(item.clone(), &turn.id)? {
+                match SessionItem::from_canonical(item.clone(), turn)? {
                     Some(mut public) => {
                         if let Some(error) = error {
                             public.failed = true;
@@ -400,8 +475,7 @@ impl AgentSessionHandler {
             })
             .collect::<Result<Vec<_>, SessionRequestError>>()
             .map_err(|_| StorageError::Validation("unsupported session item".into()))?;
-        self.store.persist(&identity.tenant_id, &turn, &items, metadata).await?;
-        Ok(())
+        Ok(items)
     }
 
     async fn execution_turn(&self, identity: &SessionTurnIdentity) -> ExecutorResult<SessionTurn> {
@@ -410,11 +484,10 @@ impl AgentSessionHandler {
             return Err(StorageError::not_found("Session", &identity.session_id).into());
         }
         self.store
-            .turns(&identity.session_id)
+            .turn(&identity.session_id, &identity.turn_id)
             .await?
-            .into_iter()
-            .find(|turn| {
-                turn.id == identity.turn_id && turn.agent_id == identity.agent_id && turn.completed_at.is_none()
+            .filter(|turn| {
+                turn.agent_id == identity.agent_id && turn.subagent_id.is_none() && turn.completed_at.is_none()
             })
             .ok_or_else(|| ExecutorError::Conflict("session turn is no longer active".into()))
     }

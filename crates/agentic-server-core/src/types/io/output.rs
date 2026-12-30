@@ -1,3 +1,4 @@
+use super::multi_agent::{AgentSessionCall, CreateSubagent, InterruptSubagent, SendSubagentInput, WaitForSubagents};
 mod annotation;
 mod apply_done;
 mod computer_call;
@@ -508,43 +509,6 @@ pub enum WebSearchAction {
     FindInPage(WebSearchActionFindInPage),
 }
 
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for WebSearchAction {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type};
-
-        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            AllOfBuilder::new()
-                .item(
-                    ObjectBuilder::new()
-                        .property(
-                            "type",
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::new(Type::String))
-                                .enum_values(Some([type_value])),
-                        )
-                        .required("type"),
-                )
-                .item(Ref::from_schema_name(schema))
-                .into()
-        }
-
-        OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(tagged("search", "WebSearchActionSearch"))
-            .item(tagged("open_page", "WebSearchActionOpenPage"))
-            .item(tagged("find_in_page", "WebSearchActionFindInPage"))
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for WebSearchAction {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("WebSearchAction")
-    }
-}
-
 impl WebSearchAction {
     #[must_use]
     pub const fn type_str(&self) -> &'static str {
@@ -860,6 +824,15 @@ impl TryFrom<&EventPayload> for ReasoningOutput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum OutputItem {
+    #[serde(rename = "create_subagent_call")]
+    CreateSubagentCall(AgentSessionCall<CreateSubagent>),
+    #[serde(rename = "send_subagent_input_call")]
+    SendSubagentInputCall(AgentSessionCall<SendSubagentInput>),
+    #[serde(rename = "wait_for_subagents_call")]
+    WaitForSubagentsCall(AgentSessionCall<WaitForSubagents>),
+    #[serde(rename = "interrupt_subagent_call")]
+    InterruptSubagentCall(AgentSessionCall<InterruptSubagent>),
+
     #[serde(rename = "multi_agent_call")]
     MultiAgentCall(MultiAgentCall),
     #[serde(rename = "multi_agent_call_output")]
@@ -907,6 +880,11 @@ impl OutputItem {
     pub fn agent(&self) -> Option<&AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.as_ref(),
+            Self::CreateSubagentCall(item) => item.agent.as_ref(),
+            Self::SendSubagentInputCall(item) => item.agent.as_ref(),
+            Self::WaitForSubagentsCall(item) => item.agent.as_ref(),
+            Self::InterruptSubagentCall(item) => item.agent.as_ref(),
+
             Self::MultiAgentCallOutput(item) => item.agent.as_ref(),
             Self::AgentMessage(item) => item.agent.as_ref(),
             Self::Message(item) => item.agent.as_ref(),
@@ -932,6 +910,11 @@ impl OutputItem {
     pub fn set_agent(&mut self, agent: AgentAttribution) {
         let slot = match self {
             Self::MultiAgentCall(item) => &mut item.agent,
+            Self::CreateSubagentCall(item) => &mut item.agent,
+            Self::SendSubagentInputCall(item) => &mut item.agent,
+            Self::WaitForSubagentsCall(item) => &mut item.agent,
+            Self::InterruptSubagentCall(item) => &mut item.agent,
+
             Self::MultiAgentCallOutput(item) => &mut item.agent,
             Self::AgentMessage(item) => &mut item.agent,
             Self::Message(item) => &mut item.agent,
@@ -973,6 +956,10 @@ impl OutputItem {
             | Self::McpApprovalRequest(_)
             | Self::Reasoning(_)
             | Self::Compaction(_)
+            | Self::CreateSubagentCall(_)
+            | Self::SendSubagentInputCall(_)
+            | Self::WaitForSubagentsCall(_)
+            | Self::InterruptSubagentCall(_)
             | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)

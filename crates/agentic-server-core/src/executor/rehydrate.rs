@@ -108,7 +108,7 @@ pub(crate) async fn rehydrate_with_continuation(
             .await
             .transpose()?;
         let loaded = if agent_session {
-            Some(exec_ctx.agent_sessions.rehydrate(&ctx).await?)
+            Some(exec_ctx.agent_sessions.rehydrate(&mut ctx).await?)
         } else {
             exec_ctx.resp_handler.rehydrate(&mut ctx, snapshot).await?
         };
@@ -221,10 +221,11 @@ fn validate_multi_agent_request(request: &RequestPayload) -> ExecutorResult<()> 
             message: "Async parallel tool calls are not yet supported in multi-agent mode.".into(),
         });
     }
-    if request
-        .reasoning
-        .as_ref()
-        .is_some_and(|reasoning| reasoning.summary.is_some() || reasoning.generate_summary.is_some())
+    if request.session_id.is_none()
+        && request
+            .reasoning
+            .as_ref()
+            .is_some_and(|reasoning| reasoning.summary.is_some() || reasoning.generate_summary.is_some())
     {
         return Err(ExecutorError::InvalidRequest(
             "reasoning.summary is not supported with multi_agent".into(),

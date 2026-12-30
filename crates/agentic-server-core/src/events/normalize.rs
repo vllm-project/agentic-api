@@ -88,6 +88,7 @@ fn extract_payload(event_type: SSEEventType, json: &Value) -> EventPayload {
     match event_type {
         SSEEventType::Error
         | SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction

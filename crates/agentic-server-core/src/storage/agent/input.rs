@@ -163,6 +163,7 @@ impl AgentStore {
         session: &SessionResource,
         turn: &SessionTurn,
         require_empty: bool,
+        close_subagents: bool,
     ) -> StoreResult<bool> {
         let mut tx = self.pool()?.begin().await?;
         agent_session::hold_execution_in_tx(&mut tx, &session.id, &turn.id, &self.owner).await?;
@@ -182,8 +183,13 @@ impl AgentStore {
             }
         }
         input::set_cancel(&mut tx, &session.id, &turn.id, false).await?;
-        input::finish_items(&mut tx, &turn.id, session.status == SessionStatus::Failed).await?;
-        agent_session::write_turn_in_tx(&mut tx, &AgentSessionTurn::try_from(turn)?).await?;
+        let hide = session.status == SessionStatus::Failed;
+        input::finish_items(&mut tx, &turn.id, hide).await?;
+        let row = AgentSessionTurn::try_from(turn)?;
+        agent_session::write_turn_in_tx(&mut tx, &row).await?;
+        if close_subagents {
+            agent_session::close_subagents_in_tx(&mut tx, &row, hide).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }

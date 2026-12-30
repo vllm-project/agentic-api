@@ -25,6 +25,7 @@ use usage::accumulate_usage;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 use either::Either;
@@ -251,8 +252,12 @@ pub(super) async fn execute_prepared(
     exec_ctx: &ExecutionContext,
     auth: Option<Arc<UpstreamHeaders>>,
     relay: StreamRelay,
+    cancellation: Option<CancellationToken>,
 ) -> ExecutorResult<(AgentPipeline, ResponsePayload, Option<ToolSearchMetadata>)> {
     let mut pipeline = AgentPipeline::new(ctx, tool_search_state, relay, auth);
+    if let Some(cancellation) = cancellation {
+        pipeline.set_cancellation_token(cancellation);
+    }
     let (payload, metadata) = Box::pin(run_until_gateway_tools_complete(&mut pipeline, exec_ctx)).await?;
     Ok((pipeline, payload, metadata))
 }
@@ -262,7 +267,7 @@ pub(super) enum TurnTarget<'a> {
     Response,
     /// A background turn keeps its admission identity and completes the row its job owns instead of inserting one.
     Background(&'a BackgroundRun),
-    AgentSession(&'a SessionTurnIdentity),
+    AgentSession(&'a SessionTurnIdentity, CancellationToken),
 }
 
 /// Run a turn to its terminal payload, delivering its events to `relay`, and persist it as `target`.
@@ -274,8 +279,12 @@ async fn run_blocking(
     relay: StreamRelay,
     target: TurnTarget<'_>,
 ) -> ExecutorResult<ResponsePayload> {
+    let cancellation = match &target {
+        TurnTarget::AgentSession(_, cancellation) => Some(cancellation.clone()),
+        _ => None,
+    };
     let (mut pipeline, mut payload, tool_search_metadata) =
-        execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay).await?;
+        execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay, cancellation).await?;
     let failures = mem::take(&mut pipeline.tool_failures);
     let (ctx, _) = pipeline.into_parts();
 
@@ -285,7 +294,7 @@ async fn run_blocking(
             TurnOutput::Background(&payload, run)
         }
         TurnTarget::Response => TurnOutput::Response(&payload),
-        TurnTarget::AgentSession(identity) => TurnOutput::AgentSession(&payload, identity, &failures),
+        TurnTarget::AgentSession(identity, _) => TurnOutput::AgentSession(&payload, identity, &failures),
     };
     Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
 

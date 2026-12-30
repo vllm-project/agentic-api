@@ -1,3 +1,4 @@
+use super::multi_agent::{AgentSessionCall, CreateSubagent, InterruptSubagent, SendSubagentInput, WaitForSubagents};
 mod calls;
 mod content;
 mod conversions;
@@ -279,6 +280,15 @@ pub struct CustomToolCallOutputMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum InputItem {
+    #[serde(rename = "create_subagent_call")]
+    CreateSubagentCall(AgentSessionCall<CreateSubagent>),
+    #[serde(rename = "send_subagent_input_call")]
+    SendSubagentInputCall(AgentSessionCall<SendSubagentInput>),
+    #[serde(rename = "wait_for_subagents_call")]
+    WaitForSubagentsCall(AgentSessionCall<WaitForSubagents>),
+    #[serde(rename = "interrupt_subagent_call")]
+    InterruptSubagentCall(AgentSessionCall<InterruptSubagent>),
+
     /// A stored public item resolved before model input is constructed.
     #[serde(rename = "item_reference")]
     ItemReference { id: String },
@@ -345,27 +355,6 @@ pub enum InputItem {
     /// Messages allow an omitted discriminator, but reject any type other than `message`.
     #[serde(untagged)]
     Message(InputMessage),
-}
-
-impl InputItem {
-    #[must_use]
-    pub(crate) fn is_compaction_trigger(&self) -> bool {
-        matches!(self, Self::CompactionTrigger)
-    }
-
-    #[must_use]
-    pub(crate) fn is_model_visible(&self) -> bool {
-        // Public collaboration data is opaque. The coordinator owns the separate
-        // canonical plaintext context; never forward these items as model commands.
-        !matches!(
-            self,
-            Self::McpListTools(_)
-                | Self::CompactionTrigger
-                | Self::MultiAgentCall(_)
-                | Self::MultiAgentCallOutput(_)
-                | Self::AgentMessage(_)
-        )
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

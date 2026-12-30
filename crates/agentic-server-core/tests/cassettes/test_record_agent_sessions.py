@@ -13,6 +13,25 @@ from record_agent_sessions import PATH, STORES, history_pages, history_retrieval
 from record_cassette import _append_turn
 
 
+def test_multi_agent_recordings_use_four_complete_provider_pairs():
+    from record_agent_sessions import GROUPS, MULTI_AGENT_SCENARIOS
+
+    directory = Path(__file__).parent / "agent_sessions"
+    groups = {group: scenarios for group, scenarios in GROUPS.items() if group.startswith("multi-agent-")}
+    assert len(groups) == 4
+    for provider in ("openai", "gateway"):
+        seen = []
+        for group, scenarios in groups.items():
+            turns = yaml.safe_load((directory / f"sessions-{group}-{provider}.yaml").read_text())["turns"]
+            recorded = list(dict.fromkeys(turn["scenario"] for turn in turns))
+            assert recorded == list(scenarios)
+            assert not any("scenario_failure" in turn for turn in turns)
+            seen.extend(recorded)
+        assert seen == list(MULTI_AGENT_SCENARIOS)
+        assert len(seen) == len(set(seen))
+        assert not (directory / f"sessions-multi-agent-{provider}.yaml").exists()
+
+
 def test_recorded_history_parity_and_separate_multi_agent_probe():
     from validate_agent_history import verify_pair
 

@@ -60,6 +60,17 @@ impl SourceProjection {
         self.items.get_mut(agent)?.remove(id)
     }
 
+    pub fn start_item(&mut self, agent: &str, id: &str) -> ExecutorResult<usize> {
+        if self.items.get(agent).is_some_and(|items| items.contains_key(id)) {
+            return Err(ExecutorError::StreamError(
+                "duplicate source presentation address".into(),
+            ));
+        }
+        let index = self.reserve()?;
+        self.items.entry(agent.into()).or_default().insert(id.into(), index);
+        Ok(index)
+    }
+
     pub fn finish_source(&mut self, source: &AgentRoundId) {
         self.indexes.remove(source);
         if self.items.get(source.agent.as_str()).is_some_and(HashMap::is_empty) {

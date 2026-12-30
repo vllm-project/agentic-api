@@ -103,9 +103,12 @@ impl AgentSessionHandler {
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            // The shared coordinator may have admitted client results while children were running.
+            session = self.current(tenant, id).await?.0;
             // Scheduling uses published history: hosted function calls already have answers and need no client action.
             let items = self.store.items(id, true).await?;
             let answered = SessionItem::answered_calls(items.iter().map(|record| &record.item));
+            let previous_actions = session.required_actions.len();
             let mut failed_calls = false;
             for output in response.output {
                 if let Some(item) = SessionItem::from_output(output, &turn.id)? {
@@ -126,16 +129,20 @@ impl AgentSessionHandler {
             if !session.required_actions.is_empty() {
                 turn.status = TurnStatus::Waiting;
                 self.store.write_turn(turn).await?;
-                let current = self
-                    .set_status(
-                        tenant,
-                        turn,
-                        SessionStatus::RequiresAction,
-                        session.required_actions.clone(),
-                        None,
-                    )
-                    .await?;
-                channel.emit(SessionEventData::RequiresAction { session: current })?;
+                // The loop only appends new actions, so equal lengths mean the early published set is unchanged.
+                if session.status != SessionStatus::RequiresAction || previous_actions != session.required_actions.len()
+                {
+                    let current = self
+                        .set_status(
+                            tenant,
+                            turn,
+                            SessionStatus::RequiresAction,
+                            session.required_actions.clone(),
+                            None,
+                        )
+                        .await?;
+                    channel.emit(SessionEventData::RequiresAction { session: current })?;
+                }
             }
             if self.wait_for_input(context, &mut session, turn).await? {
                 return Ok(());
@@ -173,7 +180,7 @@ impl AgentSessionHandler {
                 return Ok(true);
             }
             if session.required_actions.is_empty() {
-                if pending.received {
+                if !pending.items.is_empty() {
                     if turn.status == TurnStatus::Waiting {
                         turn.status = TurnStatus::InProgress;
                         self.store.write_turn(turn).await?;
@@ -204,6 +211,7 @@ impl AgentSessionHandler {
         permit: Option<OwnedSemaphorePermit>,
     ) -> SessionResult<Option<ResponsePayload>> {
         let cancel = &context.cancel;
+        let execution_cancel = CancellationToken::new();
         let offset = self
             .store
             .items(&session.id, true)
@@ -213,15 +221,6 @@ impl AgentSessionHandler {
             .filter_map(|item| item.output_index)
             .max()
             .map_or(0, |index| index as usize + 1);
-        let execution = async {
-            // Waiting for client tools does not occupy an inference slot. A resumed round reacquires one.
-            let _permit = match permit {
-                Some(permit) => permit,
-                None => self.runtime.acquire().await?,
-            };
-            context.execute(self, offset).await
-        };
-        tokio::pin!(execution);
         let cancellation = async {
             let mut interval = INPUT_POLL_INTERVAL;
             loop {
@@ -236,8 +235,31 @@ impl AgentSessionHandler {
             }
         };
         tokio::pin!(cancellation);
+        // Waiting for client tools releases the slot. Cancel a resumed round's permit wait before starting work.
+        let _permit = if let Some(permit) = permit {
+            permit
+        } else {
+            tokio::select! {
+                biased;
+                result = &mut cancellation => {
+                    result?;
+                    return Ok(None);
+                },
+                permit = self.runtime.acquire() => permit?,
+            }
+        };
+        let execution = context.execute(self, offset, execution_cancel.clone());
+        tokio::pin!(execution);
         let result = tokio::select! {
-            result = &mut cancellation => { result?; return Ok(None); },
+            result = &mut cancellation => {
+                result?;
+                execution_cancel.cancel();
+                if session.agent.multi_agent.enabled {
+                    // The tree owner joins its children and persists completed public items before cancellation settles.
+                    execution.await?;
+                }
+                return Ok(None);
+            },
             result = &mut execution => result?,
         };
         if result.status == "completed" {
@@ -263,7 +285,11 @@ impl AgentSessionHandler {
         let mut completed = turn.clone();
         completed.status = TurnStatus::Completed;
         completed.completed_at = Some(utcnow_str());
-        if !self.store.finish(tenant, revision, &session, &completed, true).await? {
+        if !self
+            .store
+            .finish(tenant, revision, &session, &completed, true, false)
+            .await?
+        {
             return Ok(false);
         }
         *turn = completed;
@@ -279,7 +305,12 @@ impl AgentSessionHandler {
 }
 
 impl AgentRequestContext {
-    async fn execute(&self, handler: &AgentSessionHandler, offset: usize) -> SessionResult<ResponsePayload> {
+    async fn execute(
+        &self,
+        handler: &AgentSessionHandler,
+        offset: usize,
+        cancellation: CancellationToken,
+    ) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
         let mut request = RequestPayload::try_from(self.request.clone())?;
         if let Some(tools) = self.request.agent.as_ref().and_then(|agent| agent.tools.as_deref()) {
@@ -293,7 +324,7 @@ impl AgentRequestContext {
         );
         Ok(ExecuteRequest::new(request, Arc::clone(&self.exec))
             .with_upstream_headers(self.headers.clone())
-            .run_agent_session(relay, &self.identity)
+            .run_agent_session(relay, &self.identity, cancellation)
             .await?)
     }
 }

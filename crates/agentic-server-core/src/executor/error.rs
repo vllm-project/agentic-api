@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
+use crate::executor::modes::agent_sessions::SessionError;
 use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
@@ -34,6 +35,9 @@ impl std::fmt::Display for ResourceLimit {
 #[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ExecutorError {
+    /// Durable session admission failed while its shared coordinator was running.
+    #[error("session input processing failed")]
+    Session(#[source] Box<SessionError>),
     #[error(transparent)]
     FileSearch(#[from] FileSearchError),
     /// Request-owned streaming orchestration panicked. Never forward panic data.
@@ -133,9 +137,6 @@ pub enum ExecutorError {
     /// The request's `max_tool_calls` is not an integer of at least one.
     #[error(transparent)]
     InvalidMaxToolCalls(#[from] MaxToolCallsError),
-    /// The request's `metadata` breaks a limit or holds a value that is not a string.
-    #[error(transparent)]
-    InvalidMetadata(#[from] crate::types::conversations::InvalidMetadata),
     /// A rejected request parameter value, with its public code and parameter name; `None` is reported as a `null`
     /// parameter.
     #[error("{message}")]
@@ -246,7 +247,6 @@ impl ExecutorError {
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
             | Self::InvalidMaxToolCalls(_)
-            | Self::InvalidMetadata(_)
             | Self::UnsupportedValue { .. }
             | Self::UnsupportedParameter(_)
             | Self::JsonError(_) => StatusCode::BAD_REQUEST,
@@ -295,7 +295,6 @@ impl ExecutorError {
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
             | Self::InvalidMaxToolCalls(_)
-            | Self::InvalidMetadata(_)
             | Self::UnsupportedValue { .. }
             | Self::UnsupportedParameter(_)
             | Self::FileReferencesNotFound { .. }
@@ -346,7 +345,6 @@ impl ExecutorError {
             Self::PayloadTooLarge(_) => "body_too_large",
             Self::ResourceLimitExceeded { .. } => "response_resource_limit_exceeded",
             Self::InvalidMaxToolCalls(error) => error.code(),
-            Self::InvalidMetadata(error) => error.code(),
             Self::InvalidInput(error) => error.error_code().unwrap_or("invalid_request_error"),
             Self::UnsupportedValue { code, .. } => code.unwrap_or("unsupported_value"),
             Self::UnsupportedParameter(error) => error.code(),
@@ -380,7 +378,6 @@ impl ExecutorError {
             Self::Storage(StorageError::ItemReferenceNotFound { .. })
             | Self::Tool(ToolError::MissingOutput { .. } | ToolError::UnknownCallOutput { .. }) => Some("input"),
             Self::InvalidMaxToolCalls(_) => Some(MAX_TOOL_CALLS_PARAM),
-            Self::InvalidMetadata(error) => Some(error.param()),
             Self::InvalidInput(error) => error.error_param(),
             Self::UnsupportedParameter(error) => Some(error.param()),
             Self::McpListToolsFailed(_) => Some("tools"),

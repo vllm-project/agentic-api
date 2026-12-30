@@ -198,6 +198,12 @@ const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}"),
     ("get", "/v1/agents/sessions/{id}/items"),
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}/items"),
+    ("get", "/v1/agents/sessions/{id}/subagents"),
+    ("get", "/v1/agents/sessions/{id}/subagents/{subagent_id}/items"),
+    (
+        "get",
+        "/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items",
+    ),
     ("get", "/v1/files"),
     ("post", "/v1/files"),
     ("get", "/v1/files/{file_id}"),

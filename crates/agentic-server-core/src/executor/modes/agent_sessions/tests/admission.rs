@@ -66,7 +66,7 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
         .apply_pending("owner", &mut session, &turn, &channel)
         .await
         .unwrap();
-    assert!(!result.received);
+    assert!(result.items.is_empty());
     let cancel = CreateSessionEvents {
         events: vec![SessionInputEvent::Cancel],
     };
@@ -97,13 +97,14 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
     let mut terminal = session.clone();
     terminal.status = SessionStatus::Idle;
     terminal.required_actions.clear();
-    assert!(!handler.store.finish("owner", 2, &terminal, &turn, true).await.unwrap());
+    let finished = handler.store.finish("owner", 2, &terminal, &turn, true, false).await;
+    assert!(!finished.unwrap());
     assert_eq!(handler.store.get("owner", &session.id).await.unwrap().unwrap().1, 2);
     let held = handler.store.held(&session.id).await.unwrap();
     assert_eq!(held.len(), 1);
     let row_id = held[0].id.clone();
     let public_id = held[0].item.id.clone();
-    let (_, history) = handler.store.rehydrate(&session.id).await.unwrap();
+    let (_, history, _) = handler.store.rehydrate(&session.id).await.unwrap();
     assert!(
         !history.iter().any(|item| item.id == public_id),
         "queued input must not reach inference early"
@@ -114,7 +115,7 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
         .apply_pending("owner", &mut session, &turn, &channel)
         .await
         .unwrap();
-    assert!(result.cancel && result.received);
+    assert!(result.cancel && !result.items.is_empty());
     let rows = handler.store.items(&session.id, true).await.unwrap();
     let applied: Vec<_> = rows.iter().filter(|row| row.item.id == public_id).collect();
     assert_eq!(applied.len(), 1);

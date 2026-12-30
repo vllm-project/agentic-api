@@ -22,7 +22,7 @@ from validate_agent_history import (
 )
 
 DIRECTORY = Path(__file__).parent / "agent_sessions"
-SCENARIOS = [pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="Multi-agent Sessions remains unsupported; the OpenAI reference run also timed out"))
+SCENARIOS = [pytest.param(name, marks=pytest.mark.xfail(strict=True, reason="Historical multi-agent probe has an incomplete OpenAI reference; use the multi-agent recording group"))
              if name == "history-multi-agent" else name for name in GROUPS["history-stores"]]
 
 

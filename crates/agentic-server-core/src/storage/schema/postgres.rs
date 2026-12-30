@@ -2,7 +2,7 @@
 
 use super::DbResult;
 
-pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 101;
+pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMN_COUNT: i64 = 104;
 pub(super) const REQUIRED_POSTGRES_CONSTRAINT_COUNT: i64 = 30;
 pub(super) const REQUIRED_POSTGRES_INTEGER_COLUMN_COUNT: i64 = 4;
 
@@ -163,6 +163,9 @@ const REQUIRED_COLUMN_QUERY: &str = "WITH required(table_name, column_name, data
                  ('agent_session_turns', 'id', 'text', 'NO'), \
                  ('agent_session_turns', 'session_id', 'text', 'NO'), \
                  ('agent_session_turns', 'created_at', 'bigint', 'NO'), \
+                 ('agent_session_turns', 'checkpoint_seq', 'bigint', 'YES'), \
+                 ('agent_session_turns', 'subagent_id', 'text', 'YES'), \
+                 ('agent_session_turns', 'subagent_details', 'text', 'YES'), \
                  ('agent_session_turns', 'agent_id', 'text', 'NO'), \
                  ('agent_session_turns', 'status', 'text', 'NO'), \
                  ('agent_session_turns', 'started_at', 'bigint', 'YES'), \

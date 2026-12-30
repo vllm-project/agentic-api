@@ -15,6 +15,31 @@ use crate::types::event::MessageStatus;
 use crate::types::io::output::McpListTools;
 use crate::types::io::{InOutItem, OutputItem};
 
+impl InputItem {
+    #[must_use]
+    pub(crate) fn is_compaction_trigger(&self) -> bool {
+        matches!(self, Self::CompactionTrigger)
+    }
+
+    #[must_use]
+    pub(crate) fn is_model_visible(&self) -> bool {
+        // Public collaboration data is opaque. The coordinator owns the separate
+        // canonical plaintext context; never forward these items as model commands.
+        !matches!(
+            self,
+            Self::McpListTools(_)
+                | Self::CompactionTrigger
+                | Self::CreateSubagentCall(_)
+                | Self::SendSubagentInputCall(_)
+                | Self::WaitForSubagentsCall(_)
+                | Self::InterruptSubagentCall(_)
+                | Self::MultiAgentCall(_)
+                | Self::MultiAgentCallOutput(_)
+                | Self::AgentMessage(_)
+        )
+    }
+}
+
 impl ResponsesInput {
     /// Discovery records in the current window, in history order. Compaction invalidates earlier listings;
     /// unlike async calls, they must not be restored from a summarized prefix.
