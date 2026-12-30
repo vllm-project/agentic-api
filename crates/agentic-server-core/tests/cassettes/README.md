@@ -682,7 +682,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_async_tool_cassettes.py` | Async function/custom tool scenarios and probes; each scenario declares its modes | OpenAI reference and gateway (vLLM: unrecorded sampling) |
 | `record_shell_cassettes.sh` | Four two-turn local-shell scenarios (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_computer_cassettes.sh` | Computer-use task loop (JSON, SSE, WebSocket), `tool_choice`, replay, `file_id` screenshot and rejections | gateway and OpenAI reference |
-| `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form against Microsoft Learn MCP (`mcp-approval` items scenario) | gateway and OpenAI reference |
+| `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form and the answers to approval requests and the `tool_choice` they come with, against Microsoft Learn MCP (`mcp-approval`, `mcp-approval-resume` and `mcp-approval-tool-choice` items scenarios) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
 | `record_code_interpreter_cassettes.sh` | One code-interpreter calculation; OpenAI blocking/SSE and gateway blocking/SSE/WebSocket | gateway and OpenAI reference |
@@ -694,6 +694,20 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_sglang_cassettes.sh` | Same shared executor scenarios as Dynamo, staged validation and sanitized provenance | SGLang |
 | `record_tool_search_cassettes.sh` | Four-turn mixed function/namespace client tool-search characterization; gateway blocking, HTTP/SSE, and WebSocket acceptance | gateway and OpenAI reference |
 | `record_hosted_tool_search_cassettes.sh` | Hosted (`execution: "server"`) tool search over deferred functions, namespaces, and MCP servers: validation, output items and streaming events, `query` filtering, `max_tool_calls`, continuation, `store: false` replay (OpenAI reference only), and WebSocket | gateway and OpenAI reference |
+
+### MCP approvals and tool choice
+
+The approval recordings compare OpenAI (`gpt-5.6-sol`) with the gateway serving `Qwen/Qwen3.8-27B-FP8` on vLLM.
+`MCP_RECORD_CASE=approval` records all three scenarios; `MCP_APPROVAL_SCENARIOS=mcp-approval-tool-choice:10` selects
+only the ten-turn tool-choice scenario. Its five pairs cover approval and denial with `none`, approval and denial
+with `required`, and omission after an asking turn with `required` (with tools sent again).
+
+`mcp_approval_test` compares the providers' approval decisions, IDs, statuses and public selectors. Model-generated
+arguments may differ between providers, but each approved call must use the arguments from its own stored request.
+The test also replays the tool-choice gateway capture through current code and checks the actual upstream selectors
+and executed MCP calls. Two differences remain explicit: `mcp-approval` t7 uses the unsupported `read_only` filter;
+`mcp-approval-tool-choice` t6 reaches OpenAI's `incomplete`/`max_messages` limit after executing the approved call,
+while Qwen requests another approval. Both echo `required`; t8 requests another approval on both providers.
 
 ### Messages forced tool choice (vLLM)
 
@@ -1688,8 +1702,10 @@ output directory; use `--proxy-port` to record different providers concurrently.
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.
 
-Use `--group multi-agent` to refresh the delegation pair. These scenarios require actual
-delegation and completed root turns. Mixed-tool scenarios also require a child web-search
+Use `--group multi-agent` to refresh the delegation pair. Delegation scenarios require actual
+subagents and completed root turns. `multi-agent-summary` covers accepted reasoning summaries;
+`multi-agent-subagents` covers non-streaming discovery, pagination, and invalid queries;
+`multi-agent-client-concurrent` covers a root client call after delegation starts and mailbox continuation. Mixed-tool scenarios also require a child web-search
 call, a child MCP call, and a root function call/result; missing execution or failed turns
 fail the recorder rather than producing a successful capture. The corresponding tests in
 `crates/agentic-server/tests/agent_sessions/multi_agent.rs` execute a local HTTP gateway,

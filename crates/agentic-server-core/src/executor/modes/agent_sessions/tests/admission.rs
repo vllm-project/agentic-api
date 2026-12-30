@@ -66,7 +66,7 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
         .apply_pending("owner", &mut session, &turn, &channel)
         .await
         .unwrap();
-    assert!(!result.received);
+    assert!(result.items.is_empty());
     let cancel = CreateSessionEvents {
         events: vec![SessionInputEvent::Cancel],
     };
@@ -115,7 +115,7 @@ async fn admission_preserves_input_keys_cancellation_and_item_identity() {
         .apply_pending("owner", &mut session, &turn, &channel)
         .await
         .unwrap();
-    assert!(result.cancel && result.received);
+    assert!(result.cancel && !result.items.is_empty());
     let rows = handler.store.items(&session.id, true).await.unwrap();
     let applied: Vec<_> = rows.iter().filter(|row| row.item.id == public_id).collect();
     assert_eq!(applied.len(), 1);

@@ -7,8 +7,10 @@ mod stores;
 use crate::types::agent_sessions::history::Enrollment;
 
 use super::models::background::Claim;
+use crate::types::agent_sessions::SessionSubagent;
 use crate::utils::common::uuid7_str;
 
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -158,6 +160,26 @@ impl AgentStore {
             .await?
             .map(TryInto::try_into)
             .transpose()
+    }
+
+    pub(crate) async fn subagents(&self, session: &str) -> StoreResult<Vec<SessionSubagent>> {
+        let mut agents = IndexMap::<String, SessionSubagent>::new();
+        for row in agent_session::subagents(self.pool()?, session).await? {
+            let id = row
+                .subagent_id
+                .as_ref()
+                .ok_or_else(|| StorageError::Validation("child turn has no subagent".into()))?
+                .clone();
+            if let Some(details) = &row.subagent_details {
+                agents.insert(id.clone(), SessionSubagent::try_from(details.as_str())?);
+            }
+            if let Some(usage) = SessionTurn::try_from(row)?.usage
+                && let Some(agent) = agents.get_mut(&id)
+            {
+                agent.usage = Some(agent.usage.unwrap_or_default().saturating_add(usage));
+            }
+        }
+        Ok(agents.into_values().collect())
     }
 
     pub(crate) async fn has_subagent(&self, session: &str, subagent: &str) -> StoreResult<bool> {

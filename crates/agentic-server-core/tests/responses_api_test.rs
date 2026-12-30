@@ -279,6 +279,7 @@ async fn replay_turn(
         );
         return;
     }
+    let recorded = terminal(&turn["response"]);
     if actual["output"].is_array() {
         // Assert the effective setting even when old pass-through captures omit it.
         // Retrieval only returns stored responses; POST defaults store to true.
@@ -287,8 +288,20 @@ async fn replay_turn(
             body.get("store").and_then(Value::as_bool).unwrap_or(true),
             "{location}: store"
         );
+        // The recorded upstream reports the values it used, including its model's default for an omitted `top_p`.
+        for field in [
+            "temperature",
+            "top_p",
+            "presence_penalty",
+            "frequency_penalty",
+            "top_logprobs",
+        ] {
+            if !recorded[field].is_null() {
+                assert_eq!(actual[field], recorded[field], "{location}: {field}");
+            }
+        }
     }
-    assert_exchange(&terminal(&turn["response"]), &actual, ids, location);
+    assert_exchange(&recorded, &actual, ids, location);
 }
 
 async fn spawn_gateway(upstream_url: &str, home: &Path, client: &reqwest::Client) -> (String, Child) {

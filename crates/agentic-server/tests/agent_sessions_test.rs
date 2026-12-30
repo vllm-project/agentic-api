@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use agentic_core::executor::ExecutionContext;
 use agentic_core::storage::{DbPool, create_pool_with_schema};
-use agentic_core::types::agent_sessions::AgentsRequestPayload;
+use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionSubagent};
 use agentic_core::types::io::input::ResolvedFiles;
 use agentic_core::types::request_response::{RequestPayload, UnsupportedParameterError};
 use agentic_server::app::AppState;
@@ -864,6 +864,9 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         }
                         Some("agent.session.turn") => {
                             serde_json::from_value::<SessionTurn>(item.clone()).unwrap();
+                        }
+                        Some("agent.session.subagent") => {
+                            serde_json::from_value::<SessionSubagent>(item.clone()).unwrap();
                         }
                         _ => {
                             let decoded = serde_json::from_value::<SessionItem>(item.clone()).unwrap();

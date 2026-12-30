@@ -91,6 +91,7 @@ impl<'a> Lifecycle<'a> {
             | OutputItem::FileSearchCall(_)
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
             | OutputItem::Unknown => Self::AddedDone,

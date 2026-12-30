@@ -115,6 +115,7 @@ fn emit_item(
     let id = output.id().ok_or_else(missing_item)?.to_owned();
     let function = matches!(output, OutputItem::FunctionCall(_));
     if function && frame.event_type == SSEEventType::OutputItemAdded {
+        addresses.added(source, local, &id)?;
         return Ok(());
     }
     let Some(mut item) = SessionItem::from_output(output, &identity.turn_id)
@@ -123,7 +124,7 @@ fn emit_item(
         return Ok(());
     };
     let added = frame.event_type == SSEEventType::OutputItemAdded || function;
-    let index = if added {
+    let index = if added && !function {
         addresses.added(source, local, &id)?
     } else {
         addresses.index(source, local)?
@@ -309,6 +310,13 @@ fn checked_index(index: usize) -> ExecutorResult<u32> {
 }
 
 impl StreamRelay {
+    pub(in crate::executor) fn session_channel(&self) -> Option<Arc<SessionChannel>> {
+        match &self.sink {
+            RelaySink::Session(session) => Some(Arc::clone(&session.channel)),
+            _ => None,
+        }
+    }
+
     /// Complete a gateway-executed function at its existing output index. Its answer is
     /// an input item, just like an answer submitted by a client.
     pub(in crate::executor) fn complete_function(

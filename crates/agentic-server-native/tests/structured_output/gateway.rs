@@ -47,6 +47,8 @@ pub struct Observations {
     pub cancelled: AtomicUsize,
     pub usage: Mutex<(usize, usize)>,
     pub prompts: Mutex<Vec<Value>>,
+    /// The temperature and top-p of each request, as the engine receives them.
+    pub sampling: Mutex<Vec<[f32; 2]>>,
     pub changed: Notify,
 }
 
@@ -162,6 +164,11 @@ impl Llm for RecordedModel {
             observations: Arc::clone(&self.observations),
             completed: false,
         };
+        self.observations
+            .sampling
+            .lock()
+            .unwrap()
+            .push([req.sampling_params.temperature, req.sampling_params.top_p]);
         let constraint = req.sampling_params.structured_outputs.map(|p| p.params.constraint);
         let output = if let Some(tool) = &step.tool {
             let constraint = constraint.expect("auto tool choice must reach the model");
@@ -261,6 +268,8 @@ pub async fn start(
             "config.json",
             json!({"model_type":"qwen2","vocab_size":128,"eos_token_id":0,"max_position_embeddings":8192}),
         ),
+        // Qwen2.5-0.5B-Instruct's sampling defaults.
+        ("generation_config.json", json!({"temperature":0.7,"top_p":0.8})),
         (
             "tokenizer_config.json",
             json!({"chat_template":"{{ messages | tojson }}"}),

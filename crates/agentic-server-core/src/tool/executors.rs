@@ -6,6 +6,7 @@ use tokio::sync::RwLock;
 use super::code_interpreter::CodeInterpreterHandler;
 use super::declaration::ToolDeclaration;
 use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
+use super::mcp::approval::MCP_APPROVAL_SCOPE;
 use super::mcp::handler::McpServerToolSet;
 use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
 use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
@@ -63,6 +64,9 @@ pub struct GatewayExecutors {
     web_search: Option<Arc<WebSearchExecutor>>,
     file_search: Option<Arc<FileSearchExecutor>>,
     pub(crate) include_file_search_results: bool,
+    /// Whether the caller can end its turn with an `mcp_approval_request`. Without it, a declaration that gates a
+    /// tool it offers is refused.
+    pub(crate) mcp_approvals: bool,
     /// Present unless the operator disabled the built-in `web_fetch` executor.
     web_fetch: Option<Arc<WebFetchExecutor>>,
     /// Present only after an opted-in provider passes startup readiness checks.
@@ -97,6 +101,7 @@ impl GatewayExecutors {
         let executors = Self {
             file_search: None,
             include_file_search_results: false,
+            mcp_approvals: false,
             mcp: HashMap::new(),
             mcp_configs: config.mcp_servers.clone(),
             mcp_clients: Arc::new(RwLock::new(HashMap::new())),
@@ -261,24 +266,25 @@ impl GatewayExecutors {
     ///
     /// # Errors
     ///
-    /// Returns a configuration error for an invalid declaration or for a discovered tool that the declaration's
-    /// `require_approval` gates, since the gateway has no approval step yet, and an execution error when the server
-    /// cannot connect.
+    /// Returns a configuration error for an invalid declaration, or for a discovered tool that the declaration's
+    /// `require_approval` gates when the caller has no approval step ([`Self::mcp_approvals`]), and an execution error
+    /// when the server cannot connect.
     pub(crate) async fn mcp_server_tools(
         &mut self,
         param: &McpToolParam,
         listing: Option<McpListTools>,
     ) -> Result<McpServerToolSet, ToolError> {
         let tool_set = self.discover_mcp_server_tools(param, listing).await?;
-        if let Some(policy) = &param.require_approval
+        if !self.mcp_approvals
+            && let Some(policy) = &param.require_approval
             && let Some(gated) = tool_set
                 .discovered_handlers
                 .iter()
                 .find(|handler| policy.requires_approval(&handler.param.tool_name))
         {
             return Err(ToolError::Config(format!(
-                "MCP server '{}' requires approval for tool '{}'; approval gating is not yet supported, so list the \
-                 tool in require_approval.never.tool_names or leave it out of allowed_tools",
+                "MCP server '{}' requires approval for tool '{}'; {MCP_APPROVAL_SCOPE}. Send stream: false, list the \
+                 tool in require_approval.never.tool_names, or leave it out of allowed_tools",
                 param.server_label.trim(),
                 gated.param.tool_name
             )));
@@ -448,6 +454,7 @@ impl std::fmt::Debug for GatewayExecutors {
         debug.field("file_search", &self.file_search.is_some());
         debug.field("include_file_search_results", &self.include_file_search_results);
         debug.field("code_interpreter", &self.code_interpreter.is_some());
+        debug.field("mcp_approvals", &self.mcp_approvals);
         debug.finish()
     }
 }

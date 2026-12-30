@@ -1,17 +1,17 @@
 //! Apply live input synchronously in the same owner that finalizes the tree.
 
-use super::{MultiAgentRun, registry_error};
-use crate::executor::ExecutorResult;
+use super::{MultiAgentRun, call_error, registry_error};
 use crate::executor::multi_agent::{
     AgentPhase, AgentState, RunControlReceiver,
     control::{OutputCommand, OutputDecision},
 };
 use crate::executor::pipeline::AgentPipeline;
+use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::{
-    agent::{AgentCompletion, AgentTurnKey},
+    agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::CollaborationResult,
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
-    io::{InputItem, MultiAgentAction},
+    io::{InOutItem, InputItem, MultiAgentAction},
 };
 
 pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<OutputCommand> {
@@ -72,6 +72,75 @@ impl MultiAgentRun {
         session
             .synchronize(&self.registry, &mut self.completed_items, &pipeline.tool_failures)
             .await
+    }
+
+    /// Park the owner through shared scheduling, publishing any Sessions action before other agents finish.
+    pub(super) async fn park_client_calls(
+        &mut self,
+        turn: &AgentTurnKey,
+        pipeline: &mut AgentPipeline,
+    ) -> ExecutorResult<()> {
+        // A child spawned in this round has not started its task yet. Publish for queued or running
+        // child work; otherwise the outer lifecycle releases its inference slot before publishing.
+        if turn.agent.is_root()
+            && (!self.tasks.is_empty()
+                || self.registry.agents().any(|agent| {
+                    !agent.identity.is_root() && matches!(agent.state, AgentState::Active(AgentPhase::Runnable))
+                }))
+            && let Some(session) = &mut self.session
+        {
+            session
+                .require_action(
+                    &mut self.completed_items,
+                    &pipeline.tool_failures,
+                    &self.pending,
+                    pipeline.relay().session_channel().expect("session relay"),
+                )
+                .await
+                .map_err(|error| ExecutorError::Session(Box::new(error)))?;
+        }
+        self.registry
+            .set_phase(turn, AgentPhase::WaitingForClientOutputs)
+            .map_err(registry_error)
+    }
+
+    pub(super) async fn accept_session_input(&mut self, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {
+        let Some(session) = &self.session else {
+            return Ok(());
+        };
+        let items = session
+            .client_input(
+                pipeline.relay().session_channel().expect("session relay"),
+                &self.pending,
+            )
+            .await
+            .map_err(|error| ExecutorError::Session(Box::new(error)))?;
+        let mut outputs = Vec::new();
+        let mut messages = Vec::new();
+        for item in items {
+            match item {
+                InOutItem::Input(InputItem::FunctionCallOutput(output)) => {
+                    outputs.push(ClientToolOutput::Function(output));
+                }
+                InOutItem::Input(item) => messages.push(item),
+                InOutItem::Output(_) => unreachable!("session admission produces input items"),
+            }
+        }
+        if !outputs.is_empty() {
+            let decision = self.accept_live_outputs(ClientToolOutputBatch {
+                response_id: self.payload.id.clone(),
+                outputs,
+            });
+            if let OutputDecision::Rejected(rejected) = decision {
+                return Err(call_error(rejected.reason));
+            }
+        }
+        if !messages.is_empty() {
+            let context = self.contexts.get_mut(&AgentIdentity::root()).expect("root exists");
+            context.stored.history.extend(messages);
+            context.generation += 1;
+        }
+        Ok(())
     }
 
     pub(super) fn accept_live_outputs(&mut self, input: ClientToolOutputBatch) -> OutputDecision {

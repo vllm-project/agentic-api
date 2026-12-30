@@ -1,8 +1,6 @@
-//! `OpenAPI` union for the client-facing output item types.
+//! The `OpenAPI` schema of an output item: one tagged variant per item type.
 
-use std::borrow::Cow;
-
-use super::OutputItem;
+use super::{OutputItem, WebSearchAction};
 
 impl utoipa::PartialSchema for OutputItem {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
@@ -39,6 +37,7 @@ impl utoipa::PartialSchema for OutputItem {
             .item(tagged("web_search_call", "WebSearchCall"))
             .item(tagged("mcp_call", "McpCall"))
             .item(tagged("mcp_list_tools", "McpListTools"))
+            .item(tagged("mcp_approval_request", "McpApprovalRequest"))
             .item(tagged("reasoning", "ReasoningOutput"))
             .item(tagged("compaction", "CompactionItem"))
             .item(tagged("multi_agent_call", "MultiAgentCall"))
@@ -51,8 +50,44 @@ impl utoipa::PartialSchema for OutputItem {
             .into()
     }
 }
+
 impl utoipa::ToSchema for OutputItem {
-    fn name() -> Cow<'static, str> {
-        Cow::Borrowed("OutputItem")
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("OutputItem")
+    }
+}
+
+impl utoipa::PartialSchema for WebSearchAction {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::Ref;
+        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type};
+
+        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+            AllOfBuilder::new()
+                .item(
+                    ObjectBuilder::new()
+                        .property(
+                            "type",
+                            ObjectBuilder::new()
+                                .schema_type(SchemaType::new(Type::String))
+                                .enum_values(Some([type_value])),
+                        )
+                        .required("type"),
+                )
+                .item(Ref::from_schema_name(schema))
+                .into()
+        }
+
+        OneOfBuilder::new()
+            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
+            .item(tagged("search", "WebSearchActionSearch"))
+            .item(tagged("open_page", "WebSearchActionOpenPage"))
+            .item(tagged("find_in_page", "WebSearchActionFindInPage"))
+            .into()
+    }
+}
+impl utoipa::ToSchema for WebSearchAction {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("WebSearchAction")
     }
 }

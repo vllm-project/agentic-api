@@ -108,7 +108,7 @@ async fn terminal_queue_contract(pool: Arc<DbPool>) {
             .apply_pending("owner", &mut session, &next, &channel)
             .await
             .unwrap();
-        assert!(applied.received);
+        assert!(!applied.items.is_empty());
         assert!(!applied.cancel);
         assert!(handler.store.pending(&session.id).await.unwrap().is_empty());
         let items = handler.store.items(&session.id, true).await.unwrap();
@@ -153,7 +153,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     let admitted = handler.store.admit("owner", 0, &session, None, "held", &held);
     assert_eq!(admitted.await.unwrap(), Admission::Accepted);
     let applied = handler.apply_pending("owner", &mut session, &turn, &channel);
-    assert!(!applied.await.unwrap().received);
+    assert!(applied.await.unwrap().items.is_empty());
     handler.store.release(&session.id).await.unwrap();
     assert!(!handler.store.recover_session("owner", &session.id).await.unwrap());
 
@@ -171,7 +171,7 @@ async fn held_message_follows_tool_results_and_keeps_the_turn_resumable() {
     let admitted = handler.store.admit("owner", 1, &session, None, "results", &results);
     assert_eq!(admitted.await.unwrap(), Admission::Resumed);
     let applied = handler.apply_pending("owner", &mut session, &turn, &channel);
-    assert!(applied.await.unwrap().received);
+    assert!(!applied.await.unwrap().items.is_empty());
     assert!(session.required_actions.is_empty());
     assert!(handler.store.pending(&session.id).await.unwrap().is_empty());
     let items: Vec<_> = handler
@@ -214,7 +214,11 @@ async fn a_failed_root_hides_the_output_of_subagents_it_left_running() {
         turn_id: turn.id.clone(),
         agent_id: turn.agent_id.clone(),
     };
-    handler.store.start_subagent("owner", &turn.id, &child).await.unwrap();
+    handler
+        .store
+        .start_subagent("owner", &turn.id, &child, None)
+        .await
+        .unwrap();
     let message = serde_json::from_value(json!({"role":"user", "content":"Parked"})).unwrap();
     let parked = Either::Left(SessionItem::from_message(message, &child.id).unwrap());
     handler.store.persist(&root, &child, &[parked], None).await.unwrap();

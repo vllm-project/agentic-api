@@ -2,9 +2,11 @@
 
 #[path = "multi_agent/recovery.rs"]
 mod recovery;
+#[path = "multi_agent/review.rs"]
+mod review;
 
 use super::*;
-use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
+use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionSubagent, SessionTurn};
 use axum::{Json, Router, response::IntoResponse, routing::post};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +37,9 @@ fn recorded_multi_agent_resources_use_the_shared_session_types() {
                 match resource["object"].as_str() {
                     Some("agent.session") => {
                         serde_json::from_value::<SessionResource>(resource.clone()).unwrap();
+                    }
+                    Some("agent.session.subagent") => {
+                        serde_json::from_value::<SessionSubagent>(resource.clone()).unwrap();
                     }
                     Some("agent.session.turn") => {
                         serde_json::from_value::<SessionTurn>(resource.clone()).unwrap();
@@ -136,7 +141,6 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
     {
         let label = text(&turn["request"]["headers"]["x-run-id"]);
         let status = turn["response"]["status_code"].as_u64().unwrap();
-        contract.statuses.entry(label).or_default().insert(status);
         let mut added = BTreeMap::new();
         for line in turn["response"]["sse"].as_array().into_iter().flatten() {
             let Some(event) = text(line)
@@ -152,15 +156,20 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
                 continue;
             }
             match event["type"].as_str() {
-                Some("agent.session.turn.item.added") => drop(added.insert(text(&item["id"]), kind)),
+                Some("agent.session.turn.item.added") => {
+                    added.insert(text(&item["id"]), (kind, event["output_index"].clone()));
+                }
                 Some("agent.session.turn.item.done") => {
-                    added.remove(&text(&item["id"]));
+                    if let Some((_, index)) = added.remove(&text(&item["id"])) {
+                        assert_eq!(index, event["output_index"], "{scenario}: {label}: {}", item["id"]);
+                    }
                     contract.finished.insert((kind, text(&item["status"])));
                 }
                 _ => {}
             }
         }
-        contract.unfinished.extend(added.into_values());
+        contract.statuses.entry(label).or_default().insert(status);
+        contract.unfinished.extend(added.into_values().map(|(kind, _)| kind));
         let path = text(&turn["request"]["path"]);
         let Some(items) = turn["response"]["body"]["data"]
             .as_array()

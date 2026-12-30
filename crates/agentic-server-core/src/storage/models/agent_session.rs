@@ -37,6 +37,8 @@ pub struct AgentSession {
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct AgentSessionTurn {
+    /// Public subagent resource, stored once on its first turn for listing without a live stream.
+    pub subagent_details: Option<String>,
     /// Child agent that owns this turn; null for the root agent.
     pub subagent_id: Option<String>,
     /// Last session item applied when the execution metadata was committed.
@@ -135,7 +137,7 @@ pub(crate) async fn delete(pool: &DbPool, id: &str, tenant: &str) -> DbResult<bo
 }
 
 pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSessionTurn) -> DbResult<()> {
-    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage, subagent_id, history_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (SELECT CASE WHEN active_history_store IS NULL THEN 0 ELSE 1 END FROM agent_sessions WHERE id = $2)) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
+    sqlx::query("INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, started_at, completed_at, error, usage, subagent_id, subagent_details, history_enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, (SELECT CASE WHEN active_history_store IS NULL THEN 0 ELSE 1 END FROM agent_sessions WHERE id = $2)) ON CONFLICT (id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, completed_at = excluded.completed_at, error = excluded.error, usage = excluded.usage")
         .bind(&row.id)
         .bind(&row.session_id)
         .bind(&row.agent_id)
@@ -146,6 +148,7 @@ pub(crate) async fn write_turn_in_tx(tx: &mut DbTransaction<'_>, row: &AgentSess
         .bind(&row.error)
         .bind(&row.usage)
         .bind(&row.subagent_id)
+        .bind(&row.subagent_details)
         .execute(&mut **tx).await?;
     Ok(())
 }
@@ -189,6 +192,15 @@ pub(crate) async fn has_subagent(pool: &DbPool, session: &str, subagent: &str) -
             .fetch_optional(pool)
             .await?;
     Ok(found.is_some())
+}
+
+pub(crate) async fn subagents(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionTurn>> {
+    sqlx::query_as(
+        "SELECT * FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL ORDER BY created_at, id",
+    )
+    .bind(session)
+    .fetch_all(pool)
+    .await
 }
 
 pub(crate) async fn active_subagents(pool: &DbPool, session: &str) -> DbResult<Vec<AgentSessionTurn>> {

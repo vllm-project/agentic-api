@@ -31,7 +31,7 @@ GROUPS = {
     "validation": ("validation",),
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
-    "multi-agent": ("multi-agent-validation", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
+    "multi-agent": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent-client-concurrent", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -138,6 +138,29 @@ def multi_agent_validation(client, direct, model, _stream=False):
             send(client, "multi-" + name + "-delete", "DELETE", path).raise_for_status()
 
 
+def multi_agent_summary(client, direct, model):
+    """Verify that summaries do not make an accepted multi-agent session fail at execution."""
+    body = creation(model, stream=True)
+    body["agent"].update(multi_agent={"enabled": True}, reasoning={"summary": "auto"})
+    body["input"] = "Reply OK. Do not delegate or use tools."
+    events = []
+    with client.stream("POST", PATH, json=body, headers=request_headers(client, "multi-summary-create")) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if line.startswith("data: {"):
+                events.append(json.loads(line[6:]))
+    session = next(event["session"]["id"] for event in events if event["type"] == "agent.session.created")
+    path = f"{PATH}/{session}"
+    try:
+        if any(event["type"] == "agent.session.turn.failed" for event in events):
+            raise RuntimeError("Accepted reasoning summary failed at execution")
+        wait_idle(direct, session)
+        for suffix in ("", "/items", "/turns", "/subagents"):
+            send(client, "multi-summary" + suffix, "GET", path + suffix).raise_for_status()
+    finally:
+        send(client, "multi-summary-delete", "DELETE", path).raise_for_status()
+
+
 def multi_agent_inputs(client, direct, model):
     """Observe whether public coordination items can be supplied as input to each API."""
     items = [
@@ -167,16 +190,20 @@ def multi_agent_inputs(client, direct, model):
 
 def multi_agent(client, direct, model, scenario):
     """Delegate a bounded task and capture the public coordination and child history."""
-    stream = scenario != "multi-agent"
+    stream = scenario not in ("multi-agent", "multi-agent-subagents")
     tools = scenario in ("multi-agent-tools", "multi-agent-tool-error")
     tool_error = scenario == "multi-agent-tool-error"
     body = creation(model, stream)
     body["agent"]["multi_agent"] = {"enabled": True, "max_concurrent_subagents": 2}
     body["agent"]["instructions"] = "Follow the requested delegation. Give each subagent a short task. Wait for its answer, then reply briefly."
     body["input"] = "Create exactly one subagent, then send it an input asking it to compute 17 * 19. Wait for that subagent's answer and report the number. Do not solve it yourself."
+    if scenario == "multi-agent-client-concurrent":
+        body["agent"]["instructions"] = "The main agent must follow the user request. Subagents must follow only their assigned task and must not create other subagents. Keep answers brief."
+        body["agent"]["tools"] = [{"type":"function", "name":"get_weather", "description":"Get the weather for a city", "parameters":{"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"], "additionalProperties":False}}]
+        body["input"] = "First create exactly one worker. Tell it to wait for a message from you before answering. While it waits, call get_weather for Paris yourself. After the client answers, send the weather result to that worker and ask it to reply with a short acknowledgement. Wait for that acknowledgement, then report both results. You must call get_weather after creating the worker."
     if scenario == "multi-agent-limits":
         body["agent"]["multi_agent"]["max_concurrent_subagents"] = 1
-        body["input"] = "Attempt to create two subagents concurrently, each to spell out the numbers 1 through 30. If the second creation fails because of the concurrency limit, wait for the first to finish, then try the second once. Report whether the limit blocked a concurrent child and whether a slot became reusable."
+        body["input"] = "Attempt to create two subagents concurrently, each to spell out the numbers 1 through 30. Give each child only that spelling task, without copying the parent conversation; children must not delegate or wait for other agents. If the second creation fails because of the concurrency limit, wait for the first to finish, then try the second once. Report whether the limit blocked a concurrent child and whether a slot became reusable."
     if scenario == "multi-agent-nested":
         body["input"] = "Create one coordinator subagent. Instruct that subagent to create its own worker subagent to compute 17 * 19, wait for that worker, then return the result. Wait for the coordinator. You must delegate two levels deep, not create both children yourself."
     if scenario == "multi-agent-interrupt":
@@ -199,6 +226,7 @@ def multi_agent(client, direct, model, scenario):
         ]
         body["input"] = "Call get_weather for Paris yourself. Create two subagents: one must use web search to find serde_json's documentation URL; the other must use openai_docs search_openai_docs to find the Responses API documentation URL. Wait for both results. Report all three results briefly. If a tool fails, report the failure without retrying it."
     events = []
+    early_client_call = False
     if stream:
         with client.stream("POST", PATH, json=body, headers=request_headers(client, "multi-create")) as response:
             response.raise_for_status()
@@ -210,6 +238,14 @@ def multi_agent(client, direct, model, scenario):
                 if event["type"] == "agent.session.created":
                     session = event["session"]["id"]
                 elif event["type"] == "agent.session.requires_action":
+                    if scenario == "multi-agent-client-concurrent":
+                        # OpenAI can deliver requires_action before subagent.created even after create_subagent_call starts.
+                        early_client_call |= not any(event.get("item", {}).get("type") == "create_subagent_call" for event in events)
+                        listed = send(client, "multi-subagents-during-client-call", "GET", f"{PATH}/{session}/subagents")
+                        listed.raise_for_status()
+                        children = [child["id"] for child in listed.json()["data"]]
+                        for index, child in enumerate(children):
+                            send(client, f"multi-child-during-client-call-{index}", "GET", f"{PATH}/{session}/subagents/{child}/items").raise_for_status()
                     for action in event["session"]["required_actions"]:
                         result = {"success": False, "error": "weather service unavailable"} if tool_error else {"success": True, "output": "Paris is sunny, 20 C."}
                         send(client, "multi-tool-result", "POST", f"{PATH}/{session}/events", json={"events": [{"type": "agent.session.input.tool_result", "turn_id": action["turn_id"], "call_id": action["call_id"], **result}]}).raise_for_status()
@@ -219,6 +255,8 @@ def multi_agent(client, direct, model, scenario):
         session = response.json()["id"]
     path = f"{PATH}/{session}"
     try:
+        if early_client_call:
+            raise RuntimeError("Root requested a client tool before creating its worker")
         failures = [event["turn"]["error"] for event in events if event["type"] == "agent.session.turn.failed"]
         if failures:
             raise RuntimeError(f"Delegation failed: {failures}")
@@ -228,6 +266,15 @@ def multi_agent(client, direct, model, scenario):
             raise RuntimeError("Model did not create a subagent")
         if scenario == "multi-agent-nested" and not any(event["subagent"]["parent_agent_id"] in subagents for event in events if event["type"] == "agent.session.subagent.created"):
             raise RuntimeError("Model did not delegate to a grandchild")
+        if scenario == "multi-agent-subagents":
+            listed = send(client, "multi-list-subagents", "GET", path + "/subagents")
+            listed.raise_for_status()
+            subagents = {agent["id"] for agent in listed.json()["data"]}
+            if not subagents:
+                raise RuntimeError("Non-streaming session did not expose its subagents")
+            for label, params in (("ascending", {"order":"asc"}), ("page", {"limit":1}), ("after", {"after":next(iter(subagents))}), ("unknown", {"unknown":"x"}), ("bad-cursor", {"after":"subagent_missing"}), ("bad-limit", {"limit":"bad"}), ("zero-limit", {"limit":0}), ("bad-order", {"order":"bad"})):
+                send(client, "multi-list-" + label, "GET", path + "/subagents", params=params)
+            send(client, "multi-list-missing-session", "GET", PATH + "/sess_missing/subagents")
         child_types = set()
         for index, subagent in enumerate(sorted(subagents)):
             child_items = send(client, f"multi-created-child-{index}-items", "GET", path + "/subagents/" + subagent + "/items", params={"order": "asc"})
@@ -1507,6 +1554,8 @@ def main():
                     run_history_scenario(name, client, direct, model)
                 elif name == "multi-agent-validation":
                     multi_agent_validation(client, direct, model)
+                elif name == "multi-agent-summary":
+                    multi_agent_summary(client, direct, model)
                 elif name == "multi-agent-inputs":
                     multi_agent_inputs(client, direct, model)
                 elif name == "multi-agent-history-store":

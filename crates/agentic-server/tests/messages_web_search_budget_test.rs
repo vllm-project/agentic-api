@@ -239,3 +239,16 @@ async fn later_web_search_versions_run_under_the_same_budget_over_http() {
         }
     }
 }
+
+/// Clients such as pydantic-ai send each setting left unset as `null`, which
+/// Anthropic documents as valid.
+#[tokio::test]
+async fn null_settings_leave_the_search_and_its_budget_unchanged_over_http() {
+    let mut tool = basic_search();
+    for name in ["allowed_domains", "blocked_domains", "user_location"] {
+        tool[name] = Value::Null;
+    }
+    for stream in [false, true] {
+        assert_max_uses_limits_searches(&tool, stream).await;
+    }
+}

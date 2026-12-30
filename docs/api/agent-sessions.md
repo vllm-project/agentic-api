@@ -62,6 +62,7 @@ Cancelling a client-tool wait finishes each unanswered `function_call` as `faile
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}` | Retrieve a turn |
 | GET | `/v1/agents/sessions/{id}/items` | List saved items |
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}/items` | List a turn's items |
+| GET | `/v1/agents/sessions/{id}/subagents` | List subagent identities without requiring a live stream |
 | GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | List a child's saved items |
 | GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items` | List one child turn's items |
 
@@ -80,7 +81,8 @@ assistant output is withheld from saved history until the root turn completes.
 
 Function tools use the Responses declaration shape and require `description`. A client-owned
 call pauses the turn at `requires_action`, with a structured `arguments` object in
-`required_actions`. Submit its result using the returned `turn_id` and `call_id`:
+`required_actions`. In a multi-agent session, the root can receive and process a client result
+while subagents continue running. Submit its result using the returned `turn_id` and `call_id`:
 
 ```json
 {

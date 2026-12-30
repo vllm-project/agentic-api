@@ -43,6 +43,8 @@ impl InputItem {
             | Self::ComputerCallOutput(_)
             | Self::Reasoning(_)
             | Self::McpListTools(_)
+            | Self::McpApprovalRequest(_)
+            | Self::McpApprovalResponse(_)
             | Self::Compaction(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
@@ -79,6 +81,8 @@ impl InputItem {
             | Self::ComputerCall(_)
             | Self::Reasoning(_)
             | Self::McpListTools(_)
+            | Self::McpApprovalRequest(_)
+            | Self::McpApprovalResponse(_)
             | Self::Compaction(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
@@ -110,6 +114,8 @@ impl InputItem {
             | Self::ComputerCallOutput(_)
             | Self::Reasoning(_)
             | Self::McpListTools(_)
+            | Self::McpApprovalRequest(_)
+            | Self::McpApprovalResponse(_)
             | Self::Compaction(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger

@@ -16,7 +16,6 @@ fn unsupported_input_item_is_rejected_during_request_deserialization() {
                 "image_generation_call",
                 "file_search_call",
                 "local_shell_call",
-                "mcp_approval_response",
                 "future_item",
                 "unknown",
             ] {

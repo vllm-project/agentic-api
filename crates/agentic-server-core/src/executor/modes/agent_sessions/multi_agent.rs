@@ -4,13 +4,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem;
 
 use super::AgentSessionHandler;
+use super::SessionResult;
+use super::runtime::SessionChannel;
+use crate::executor::multi_agent::PendingClientCalls;
 use crate::executor::multi_agent::collaboration::attribution;
 use crate::executor::multi_agent::{AgentRegistry, AgentState};
 use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::agent::{AgentCompletion, AgentIdentity, AgentTurnKey};
 use crate::types::agent_commands::AgentCommand;
+use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::{
-    SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus, TurnError, TurnStatus,
+    RequiredAction, SessionEventData, SessionItem, SessionStatus, SessionSubagent, SessionTurn, SessionTurnIdentity,
+    SubagentStatus, TurnError, TurnStatus,
 };
 use crate::types::agent_tree::StoredTreeSnapshot;
 use crate::types::io::input::SearchHistory;
@@ -21,6 +26,7 @@ use crate::types::io::{
 use crate::types::request_response::RequestPayload;
 use crate::types::tools::ResponsesTool;
 use crate::utils::common::{utcnow_str, uuid7_str};
+use std::sync::Arc;
 
 pub(crate) struct SessionAgentRun {
     identity: SessionTurnIdentity,
@@ -106,18 +112,20 @@ impl SessionAgentRun {
     ) -> ExecutorResult<SessionSubagent> {
         let id = uuid7_str("subagent_");
         self.agents.insert(child.agent.clone(), id.clone());
-        self.start_turn(child.clone()).await?;
-        Ok(SessionSubagent {
+        let subagent = SessionSubagent {
             id,
             object: "agent.session.subagent".into(),
             session_id: self.identity.session_id.clone(),
-            name,
+            name: Some(name),
             instructions: None,
             parent_agent_id: self.agents[parent].clone(),
             status: SubagentStatus::Active,
             opened_at: utcnow_str(),
             closed_at: None,
-        })
+            usage: None,
+        };
+        self.start_turn(child.clone(), Some(&subagent)).await?;
+        Ok(subagent)
     }
 
     pub(crate) fn start_call(
@@ -223,7 +231,7 @@ impl SessionAgentRun {
         }
     }
 
-    async fn start_turn(&mut self, key: AgentTurnKey) -> ExecutorResult<()> {
+    async fn start_turn(&mut self, key: AgentTurnKey, subagent: Option<&SessionSubagent>) -> ExecutorResult<()> {
         let now = utcnow_str();
         let turn = SessionTurn {
             id: uuid7_str("turn_"),
@@ -241,7 +249,7 @@ impl SessionAgentRun {
         };
         self.handler
             .store
-            .start_subagent(&self.identity.tenant_id, &self.identity.turn_id, &turn)
+            .start_subagent(&self.identity.tenant_id, &self.identity.turn_id, &turn, subagent)
             .await?;
         self.turns.insert(key, turn);
         Ok(())
@@ -291,7 +299,7 @@ impl SessionAgentRun {
                 turn: agent.turn,
             };
             if !self.turns.contains_key(&key) && matches!(agent.state, AgentState::Active(_)) {
-                self.start_turn(key).await?;
+                self.start_turn(key, None).await?;
             }
         }
         let finished = self
@@ -320,6 +328,94 @@ impl SessionAgentRun {
             self.persist(&key, &turn, items, failures).await?;
         }
         Ok(())
+    }
+
+    /// Publish root calls as soon as it parks, while child tasks keep running in the shared coordinator.
+    pub(crate) async fn require_action(
+        &mut self,
+        items: &mut BTreeMap<usize, OutputItem>,
+        failures: &HashMap<String, String>,
+        pending: &PendingClientCalls,
+        channel: Arc<SessionChannel>,
+    ) -> SessionResult<()> {
+        let turn = self.handler.execution_turn(&self.identity).await?;
+        let indexes: Vec<_> = items
+            .iter()
+            .filter_map(|(index, item)| {
+                item.agent()
+                    .is_some_and(|agent| agent.agent_name == "/root")
+                    .then_some(*index)
+            })
+            .collect();
+        let output = indexes
+            .into_iter()
+            .filter_map(|index| items.remove(&index))
+            .map(InOutItem::Output);
+        let output = AgentSessionHandler::session_items(output.collect(), &turn.id, failures)?;
+        let calls: BTreeSet<_> = pending
+            .awaiting_outputs()
+            .map(|call| execution_id(call.call_id.as_str()))
+            .collect();
+        let actions = output
+            .iter()
+            .filter_map(|item| item.as_ref().left().and_then(SessionItem::required_action))
+            .filter(|action| match action {
+                RequiredAction::FunctionCall { call_id, .. } => calls.contains(call_id),
+            })
+            .collect();
+        self.handler.store.persist(&self.identity, &turn, &output, None).await?;
+        let session = self
+            .handler
+            .set_status(
+                &self.identity.tenant_id,
+                &turn,
+                SessionStatus::RequiresAction,
+                actions,
+                None,
+            )
+            .await?;
+        channel.emit(SessionEventData::RequiresAction { session })?;
+        Ok(())
+    }
+
+    /// Apply admitted input through the same durable path as single-agent Sessions.
+    pub(crate) async fn client_input(
+        &self,
+        channel: Arc<SessionChannel>,
+        calls: &PendingClientCalls,
+    ) -> SessionResult<Vec<InOutItem>> {
+        let mut session = self
+            .handler
+            .current(&self.identity.tenant_id, &self.identity.session_id)
+            .await?
+            .0;
+        let turn = self.handler.execution_turn(&self.identity).await?;
+        let pending = self
+            .handler
+            .apply_pending(&self.identity.tenant_id, &mut session, &turn, &channel)
+            .await?;
+        if !pending.items.is_empty() && session.required_actions.is_empty() {
+            let session = self
+                .handler
+                .set_status(
+                    &self.identity.tenant_id,
+                    &turn,
+                    SessionStatus::InProgress,
+                    Vec::new(),
+                    None,
+                )
+                .await?;
+            channel.emit(SessionEventData::InProgress { session })?;
+        }
+        let mut items: Vec<_> = pending.items.into_iter().map(|item| item.data).collect();
+        if !items.is_empty() {
+            let calls: HashMap<_, _> = calls
+                .awaiting_outputs()
+                .map(|call| (execution_id(call.call_id.as_str()), call.call_id.as_str()))
+                .collect();
+            SessionItem::rebind_call_outputs(&mut items, &calls);
+        }
+        Ok(items)
     }
 
     /// Park unfinished child output with its own turn before the root checkpoint is committed.

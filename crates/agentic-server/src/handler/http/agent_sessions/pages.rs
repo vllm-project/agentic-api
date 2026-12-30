@@ -10,7 +10,7 @@ use serde::Serialize;
 use agentic_core::executor::modes::agent_sessions::{SessionError, SessionResult};
 use agentic_core::types::agent_sessions::requests::SessionRequestError;
 #[cfg(feature = "openapi")]
-use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
+use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionSubagent, SessionTurn};
 use agentic_core::types::file_search::ListResponse;
 
 use super::{error_response, owner};
@@ -28,6 +28,7 @@ struct Page {
 enum PageScope {
     Resource(&'static str),
     SubagentItems,
+    Subagents,
 }
 
 impl Page {
@@ -45,7 +46,7 @@ impl Page {
                     let limit: i64 = value.parse().map_err(|_| {
                         let message = match page.scope {
                             PageScope::Resource(_) => "Invalid integer for 'limit'.",
-                            PageScope::SubagentItems => "Invalid type for 'limit': expected an integer, but got a string value that could not be converted into an integer.",
+                            PageScope::SubagentItems | PageScope::Subagents => "Invalid type for 'limit': expected an integer, but got a string value that could not be converted into an integer.",
                         };
                         SessionRequestError::invalid(message, Some("limit"))
                     })?;
@@ -80,7 +81,7 @@ impl Page {
                 key if key.starts_with("metadata[") && key.ends_with(']') => {
                     page.metadata.insert(key[9..key.len() - 1].into(), value.into_owned());
                 }
-                _ if matches!(page.scope, PageScope::SubagentItems) => {}
+                _ if matches!(page.scope, PageScope::SubagentItems | PageScope::Subagents) => {}
                 _ => {
                     return Err(SessionRequestError::invalid(
                         format!("Unsupported query parameter: '{key}'."),
@@ -101,6 +102,7 @@ impl Page {
             let Some(index) = data.iter().position(|value| id(value) == after) else {
                 return error_response(match self.scope {
                     PageScope::Resource(kind) => SessionError::NotFound { kind, id: after },
+                    PageScope::Subagents => SessionRequestError::invalid("Invalid resource ID in `after`", None).into(),
                     PageScope::SubagentItems => {
                         SessionRequestError::invalid("Invalid session item ID in `after`", None).into()
                     }
@@ -282,6 +284,30 @@ async fn list_subagent_items(
         .await
     {
         Ok(items) => page.response(items, |item| &item.id),
+        Err(error) => error_response(error),
+    }
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = "/v1/agents/sessions/{id}/subagents", tag = "Agents sessions", params(("id" = String, Path),("limit" = Option<u32>, Query, minimum = 1, maximum = 100),("order" = Option<String>, Query),("after" = Option<String>, Query)),
+    responses((status = 200, description = "Session subagent page", body = ListResponse<SessionSubagent>)), security(("bearer_auth" = []))
+))]
+pub(crate) async fn subagents(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    req: Request,
+) -> Response {
+    let page = match Page::parse(query.as_deref(), PageScope::Subagents) {
+        Ok(page) => page,
+        Err(error) => return error_response(error),
+    };
+    match state
+        .exec_ctx
+        .agent_sessions
+        .subagents(&owner(req.extensions()), &id)
+        .await
+    {
+        Ok(agents) => page.response(agents, |agent| &agent.id),
         Err(error) => error_response(error),
     }
 }

@@ -71,6 +71,8 @@ pub(super) fn item_has_meaningful_context(item: &InputItem) -> bool {
         | InputItem::MultiAgentCallOutput(_)
         | InputItem::AgentMessage(_)
         | InputItem::McpListTools(_)
+        | InputItem::McpApprovalRequest(_)
+        | InputItem::McpApprovalResponse(_)
         | InputItem::ItemReference { .. }
         | InputItem::CompactionTrigger
         | InputItem::FileSearchCall(_)

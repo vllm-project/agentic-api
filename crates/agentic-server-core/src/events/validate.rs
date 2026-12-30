@@ -5,6 +5,7 @@ use thiserror::Error;
 use super::normalize::output_item_id;
 use super::{EventFrame, EventPayload, SSEEventType, SSEItemType};
 use crate::types::io::OutputItem;
+use crate::types::request_response::ResponseSampling;
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -204,6 +205,8 @@ pub(crate) struct UpstreamResponse {
     /// Decoded only so that a `service_tier` that is not a string or null is rejected.
     #[serde(default, rename = "service_tier")]
     _service_tier: Option<String>,
+    #[serde(flatten)]
+    pub(crate) sampling: ResponseSampling,
 }
 
 impl UpstreamResponse {

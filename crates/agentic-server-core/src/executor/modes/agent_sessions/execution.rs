@@ -103,6 +103,8 @@ impl AgentSessionHandler {
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            // The shared coordinator may have admitted client results while children were running.
+            session = self.current(tenant, id).await?.0;
             // Scheduling uses published history: hosted function calls already have answers and need no client action.
             let items = self.store.items(id, true).await?;
             let answered = SessionItem::answered_calls(items.iter().map(|record| &record.item));
@@ -173,7 +175,7 @@ impl AgentSessionHandler {
                 return Ok(true);
             }
             if session.required_actions.is_empty() {
-                if pending.received {
+                if !pending.items.is_empty() {
                     if turn.status == TurnStatus::Waiting {
                         turn.status = TurnStatus::InProgress;
                         self.store.write_turn(turn).await?;

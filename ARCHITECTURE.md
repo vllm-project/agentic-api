@@ -230,10 +230,10 @@ The native adapter supplies text-only input, disabled logprobs and cache control
 service tiers through this existing table; operator sampling and reasoning restrictions remain effective.
 The deployment cache-options default applies when the selected model has no override.
 WebSocket policy rejection precedes checkpoint acquisition, preserving the parent
-for retry. Unknown effort/tier values and malformed `top_logprobs` fail decoding
+for retry. Unknown effort/tier values and a malformed `top_logprobs` or penalty fail decoding
 instead and follow the existing parse-error checkpoint cleanup.
 
-`reasoning.effort`, `service_tier`, and `top_logprobs` are modeled request fields.
+`reasoning.effort`, `service_tier`, `top_logprobs`, and the presence and frequency penalties are modeled request fields.
 `top_logprobs` preserves omission, explicit null, and signed integers through the
 upstream conversion; its numerical limits remain upstream-owned. Direct Rust
 construction must not place it in `extra`, which would bypass typed validation or
@@ -676,9 +676,17 @@ Multi-agent sessions enter the existing `MultiAgentRun` through canonical `Reque
 through `AgentStore`; the shared registry remains the owner of scheduling, mailbox delivery,
 limits, and continuation. `ResponseMetadata.multi_agent_tree` retains the existing coordinator
 checkpoint; only the latest root turn keeps it. Migration `0017_agent_subagents.sql` adds nullable
-`subagent_id` and `checkpoint_seq` to `agent_session_turns`. The cursor selects only newly admitted
-input after that checkpoint; session admission already owns those item rows, so persistence appends
-only new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
+`subagent_id`, `subagent_details`, and `checkpoint_seq` to `agent_session_turns`.
+The first child turn retains its typed public identity for listing without a live event stream;
+usage is aggregated from its existing turn records. The cursor selects only newly admitted input
+after that checkpoint; session admission already owns those item rows, so persistence appends only
+new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
+When the root parks for a client tool, the Sessions adapter persists its completed items and publishes
+`requires_action` immediately. While child tasks run, admitted results pass through the existing session
+input application and coordinator client-output router. Sessions children whose mailbox waits are
+cleared at a client-tool boundary become runnable on continuation. Responses parents retain their
+existing wait for child mail.
+
 Root history queries filter on the root `agent_id`; child queries use their public subagent ID
 in the same item column. Child completion and its public items commit atomically under the
 root execution lease. The relay presents the Sessions coordination variants and suppresses
@@ -997,7 +1005,8 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   discovery lifecycle output. After stored history and the new request input are
   combined, `pending_calls.rs` validates the complete continuation's function/custom
   call sequence. A request without stored history runs the same check when its input
-  replays search items, since the ledger owns how client search calls and outputs pair;
+  replays search items or MCP approval items, since the ledger owns how client search
+  calls and outputs, and approval requests and answers, pair;
   tool search keeps only the rules it alone sees (item ids, hosted pairs, output status).
   Every call and call output must have a non-empty `call_id`, and each output must resolve
   an earlier call of the same item kind. As on `OpenAI` (the `call-ids` cassettes), a
@@ -1185,7 +1194,7 @@ all persisted data comes from the enriched copy. Use the field-specific rules be
 | Build the model request | `enriched_request.to_upstream_request(stream)` | The model needs resolved history, tools, and the current round's selector. Converting the original copy would omit inherited history and tool results. |
 | Decide storage policy and route persistence | `original_request.store` and `original_request.conversation`, together with `ctx.continuation` | `should_persist` allows connection-local checkpoints for response-scoped sessions; explicit conversations honor `store: false`. Use that helper rather than checking either request's `store` field alone. |
 | Identify the parent response publicly or in stored metadata | `original_request.previous_response_id` | Rehydration clears the enriched copy's parent ID after inlining its history. The public response still identifies its parent. Generated response/conversation IDs come from `RequestContext`. |
-| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. |
+| Populate ordinary request-derived response fields | `original_request` through `StandardResponseFields::apply_request` and `RequestContext::inject_ids` | This covers fields such as `store`, `metadata`, `text`, and `max_output_tokens`; use the existing field-specific defaulting. Upstream-derived fields such as usage and the delivered `service_tier` come from execution results. So do the sampling values in `ResponseSampling`: the request only fills the ones the upstream did not report. |
 | Populate public response `tools` | Active `ToolSearchState::public_response_tools()`, otherwise `enriched_request.tools`, through response metadata sanitization | Use effective public declarations, including inherited tools. Remove private MCP discovery/auth fields. The original list can be absent; the upstream list contains lowered function schemas. |
 | Populate public response `tool_choice` | `RequestContext::public_tool_choice()`: `original_request.tool_choice`, falling back to `enriched_request.tool_choice` when absent | Preserve the submitted or inherited selector across the public lifecycle. Retain an inherited value on the original copy before relaxing the enriched selector; see below. |
 | Store items/history | `new_input_items`, finalized output items, and the existing session/conversation persistence helpers | Neither request's entire `input` is a generic list of new rows to insert. Persisting enriched history wholesale would repeat prior items. |
@@ -1604,6 +1613,8 @@ for item completion and final reconciliation. `slot.rs` charges supplied identit
 index insertion or late binding; IDs shared by a typed item and its indexes count once
 logically, including pending kinds with no typed snapshot yet. `accumulator/details.rs`
 charges retained terminal errors and incomplete reasons under the same JSON/SSE measurement.
+The accumulator also merges the sampling values in each `EventPayload::Response`, so a stream
+that steering cuts before its terminal event, or whose terminal event omits them, still reports them.
 Charges are cumulative without refunds.
 A rejected completion may temporarily allocate its single bounded wire payload before
 ingestion drops the failed round.
@@ -1855,10 +1866,21 @@ The round decision remains in `engine.rs`, after gateway execution:
 
 | Decision | Condition and state transition |
 |---|---|
-| `RequiresClientAction` | At least one synchronous client-owned call exists. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
+| `RequiresClientAction` | At least one synchronous client-owned call or `mcp_approval_request` exists. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
 | `Done` | No gateway result and no client-owned call remains, or only async client calls remain on the last permitted round or after two consecutive async-only continuations. Finalize accumulated output and usage; a multi-agent turn finishes with the calls pending. |
 | `Continue` | Gateway calls ran, or the only client calls are async (`ClientCalls`), and round budget remains. Append the upstream output plus gateway results, set `tool_choice: auto`, and infer again; pending async calls stay in the input, and `tool/async_execution.rs` adds a note after each one in the upstream copy. |
 | `Incomplete` | Gateway calls ran on the tenth round. Record the final calls/results and return `status: incomplete` instead of leaving a dangling call. |
+
+A call to an MCP tool that needs approval becomes an `mcp_approval_request` in one place, before the round looks for
+client-owned calls: `ToolRegistry::request_approvals`, right after `ensure_loaded_calls`. The next request answers it
+with an `mcp_approval_response`. History is the only approval state: `CallLedger` in `pending_calls.rs` tracks a request
+like a client-owned call, whether the items come from a stored response, a conversation or the request itself. It
+refuses a turn that does not answer every open request once, and rehydration keeps the approved requests whose call has
+not run on `RequestContext::approved_mcp_calls`. `AgentTurn::run_approved_calls` runs those before the first inference
+round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`. Answering
+approvals preserves that turn's `tool_choice` for its first inference round: `none` forbids new calls while still
+allowing an approved call to run, and `required` still requires a new model call. The selector is relaxed only after
+an inference round continues into another round.
 
 `parallel_tool_calls` is an upstream model-generation preference, not a gateway
 scheduler switch. It is forwarded to vLLM for all supported declaration mixtures and

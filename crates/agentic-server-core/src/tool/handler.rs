@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use super::mcp::McpApprovalError;
 use super::registry::ToolType;
 
 use crate::types::file_search::FileSearchError;
@@ -231,9 +232,26 @@ pub enum ToolError {
     /// an `mcp` selector, the server's label or the MCP tool's name.
     #[error("{}", .selector.not_found_message(.name))]
     ToolChoiceNotFound { name: String, selector: ToolChoiceSelector },
+    /// A request's answer to an MCP approval request cannot be applied.
+    #[error(transparent)]
+    McpApproval(#[from] McpApprovalError),
 }
 
 impl ToolError {
+    /// Whether the request itself is at fault, so its sender gets a 400 `invalid_request_error`.
+    #[must_use]
+    pub const fn is_request_error(&self) -> bool {
+        matches!(
+            self,
+            Self::Config(_)
+                | Self::MissingOutput { .. }
+                | Self::UnknownCallOutput { .. }
+                | Self::UnknownParameter { .. }
+                | Self::ToolChoiceNotFound { .. }
+                | Self::McpApproval(_)
+        )
+    }
+
     /// The message a failed gateway tool call returns to the model as its output, or this error when it fails the
     /// request instead.
     pub(crate) fn into_call_failure_message(self) -> Result<String, Self> {
@@ -244,6 +262,7 @@ impl ToolError {
             | Self::UnknownCallOutput { .. }
             | Self::UnknownParameter { .. }
             | Self::ToolChoiceNotFound { .. }
+            | Self::McpApproval(_)
             | Self::InvalidUpstreamToolSearch
             | Self::UpstreamWithheldFunctionCall => Err(self),
         }

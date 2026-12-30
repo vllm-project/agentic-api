@@ -2,7 +2,7 @@
 
 use super::slot::SlotMap;
 use super::{ResponseAccumulator, StreamLifecycle, Validation};
-use crate::events::{UpstreamResponse, UpstreamStatus};
+use crate::events::{UpstreamResponse, UpstreamStatus, response_sampling};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RetainedAccount, retained_response_parts_bytes};
 use crate::types::event::ResponseStatus;
@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 ///
 /// # Errors
 /// [`ExecutorError::InvalidRequest`] naming what is missing or invalid.
-pub(super) fn ensure_strict_response(json: &Value) -> ExecutorResult<()> {
+pub(super) fn decode_strict_response(json: &Value) -> ExecutorResult<UpstreamResponse> {
     let invalid = ExecutorError::InvalidRequest;
     let response = UpstreamResponse::decode(json).map_err(|error| invalid(error.to_string()))?;
     if response.status == UpstreamStatus::InProgress {
@@ -44,7 +44,7 @@ pub(super) fn ensure_strict_response(json: &Value) -> ExecutorResult<()> {
             return Err(invalid(format!("upstream response repeats output item '{item_id}'")));
         }
     }
-    Ok(())
+    Ok(response)
 }
 
 impl ResponseAccumulator {
@@ -76,9 +76,10 @@ impl ResponseAccumulator {
 
     fn read_json(body: &str, validation: Validation) -> ExecutorResult<Self> {
         let mut json: serde_json::Value = deserialize_from_str(body).map_err(ExecutorError::JsonError)?;
-        if validation == Validation::Strict {
-            ensure_strict_response(&json)?;
-        }
+        let sampling = match validation {
+            Validation::Strict => decode_strict_response(&json)?.sampling,
+            Validation::Lenient => response_sampling(&json),
+        };
 
         let response_id = json["id"]
             .as_str()
@@ -111,6 +112,7 @@ impl ResponseAccumulator {
             usage,
             service_tier,
             service_tier_account: RetainedAccount::default(),
+            sampling,
             status,
             incomplete_details,
             error,

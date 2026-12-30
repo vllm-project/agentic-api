@@ -9,6 +9,7 @@ fn weather() -> Value {
 }
 
 const ASYNC_POLLING_PROMPT: &str = "keep polling async jobs";
+const ASYNC_SUMMARY_PROMPT: &str = "start an async job and confirm it";
 
 fn travel() -> Value {
     json!({"type":"namespace","name":"travel","tools":[{
@@ -19,6 +20,13 @@ fn travel() -> Value {
 
 pub(super) fn client_tools_output(request: &Value) -> Option<Vec<Value>> {
     let input = request["input"].as_array().unwrap();
+    if input.iter().any(|item| has_message_text(item, ASYNC_SUMMARY_PROMPT)) {
+        return Some(vec![
+            message("Starting the job"),
+            function(&format!("poll_{}", input.len()), "poll_job", json!({})),
+            message("The job was started"),
+        ]);
+    }
     // A model that never answers: every round starts another async job.
     if input.iter().any(|item| item["content"] == ASYNC_POLLING_PROMPT) {
         return Some(vec![function(&format!("poll_{}", input.len()), "poll_job", json!({}))]);
@@ -262,6 +270,34 @@ fn continuation(previous: &str, stream: bool, input: Value) -> RequestPayload {
         previous_response_id: Some(previous.into()),
         input: serde_json::from_value(input).unwrap(),
         ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn async_client_calls_keep_planning_separate_from_the_final_answer() {
+    for stream in [false, true] {
+        let (exec, server) = setup().await;
+        let request = serde_json::from_value(json!({
+            "model":"test", "store":true, "stream":stream, "input":ASYNC_SUMMARY_PROMPT,
+            "multi_agent":{"enabled":true},
+            "tools":[{"type":"function", "name":"poll_job", "async":true, "parameters":{"type":"object"}}]
+        }))
+        .unwrap();
+        let payload = response(request, exec).await;
+        server.abort();
+        let messages: Vec<_> = payload
+            .output
+            .iter()
+            .filter_map(|item| {
+                if let OutputItem::Message(message) = item {
+                    Some(message)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(messages.first().unwrap().phase, Some(MessagePhase::Commentary));
+        assert_eq!(messages.last().unwrap().phase, Some(MessagePhase::FinalAnswer));
     }
 }
 

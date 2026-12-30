@@ -1,4 +1,4 @@
-//! Root inference tier selection across collaboration, streaming, and persistence.
+//! Root inference tier and sampling values across collaboration, streaming, and persistence.
 use super::*;
 use crate::test_support::TestContext;
 use crate::types::ServiceTier;
@@ -52,14 +52,15 @@ async fn tier_model(
             let mut payload = json!({"id":"upstream","object":"response","created_at":0,"model":"test",
             "status":if final_root {status} else {"completed"},"output":output,
             "usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}});
-            if let Some(value) = if child {
-                Some("flex")
+            if let Some((tier, temperature)) = if child {
+                Some(("flex", 0.1))
             } else if final_root {
-                tier
+                tier.map(|tier| (tier, 0.6))
             } else {
-                Some("auto")
+                Some(("auto", 0.2))
             } {
-                payload["service_tier"] = json!(value);
+                payload["service_tier"] = json!(tier);
+                payload["temperature"] = json!(temperature);
             }
             if final_root && status == "incomplete" {
                 payload["incomplete_details"] = json!({"reason":"max_output_tokens"});
@@ -102,7 +103,7 @@ async fn tier_model(
 }
 
 #[tokio::test]
-async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
+async fn final_root_tier_and_sampling_control_json_sse_and_stored_snapshot() {
     for stream in [false, true] {
         for status in ["completed", "failed", "incomplete"] {
             for (tier, cache_options) in [
@@ -145,6 +146,10 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                                 }
                                 let event: Value = serde_json::from_str(data).unwrap();
                                 assert_ne!(event["type"], "error", "{event}");
+                                if event["response"]["status"] == "in_progress" {
+                                    // The gateway opens the stream before any agent runs.
+                                    assert_eq!(event["response"]["temperature"], 0.4);
+                                }
                                 if matches!(
                                     event["type"].as_str(),
                                     Some("response.completed" | "response.failed" | "response.incomplete")
@@ -174,7 +179,9 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                 assert_eq!(payload.standard_fields.prompt_cache_options, expected_options);
                 assert!(payload.standard_fields.store);
                 assert!(payload.standard_fields.parallel_tool_calls);
-                assert!((payload.standard_fields.temperature - 0.4).abs() < f64::EPSILON);
+                // Without an upstream value, the request's.
+                let temperature = Some(if tier.is_some() { 0.6 } else { 0.4 });
+                assert_eq!(payload.standard_fields.sampling.temperature, temperature);
                 assert_eq!(payload.standard_fields.metadata["review"], "multi-agent");
                 assert_eq!(payload.standard_fields.completed_at.is_some(), status == "completed");
                 if status == "failed" {
@@ -186,6 +193,7 @@ async fn final_root_tier_controls_json_sse_and_stored_snapshot() {
                     let stored = exec.resp_handler.get_snapshot(&payload.id).await.unwrap();
                     assert_eq!(stored.standard_fields.prompt_cache_options, expected_options);
                     assert_eq!(stored.service_tier.as_deref(), tier.or(Some("default")));
+                    assert_eq!(stored.standard_fields.sampling.temperature, temperature);
                 }
                 server.abort();
             }
