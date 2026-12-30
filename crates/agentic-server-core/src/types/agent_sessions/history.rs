@@ -1,4 +1,4 @@
-//! Project-owned history stores and their candidate-based pagination.
+//! Project-owned history stores and their candidate-based pagination. Memory stores have the same fields and pages.
 
 pub(crate) mod tool;
 pub use tool::HistoryAccess;
@@ -64,9 +64,9 @@ impl HistoryStoreParams {
         Ok(())
     }
 
-    pub(crate) fn into_store(self) -> HistoryStore {
+    pub(crate) fn into_store(self, id_prefix: &str) -> HistoryStore {
         HistoryStore {
-            id: uuid7_str("histstore_"),
+            id: uuid7_str(id_prefix),
             created_at: utcnow_str(),
             name: self.name.into_option(),
             metadata: self.metadata.into_option(),
@@ -94,6 +94,7 @@ pub struct HistoryPage<T> {
 #[derive(Debug)]
 pub struct HistoryPageRequest {
     pub(crate) limit: ItemLimit,
+    /// The last candidate of the page before, in the order of the collection.
     pub(crate) before: Option<String>,
 }
 
@@ -172,6 +173,9 @@ impl HistoryPageRequest {
 pub(crate) struct Enrollment {
     pub ids: BTreeSet<String>,
     pub created: Vec<HistoryStore>,
+    /// The store of the memory tool: the existing one to check, or the new one to create.
+    pub memory: Option<String>,
+    pub created_memory: Option<HistoryStore>,
 }
 
 impl Enrollment {
@@ -180,12 +184,20 @@ impl Enrollment {
         for tool in tools {
             if let AgentTool::History(history) = tool {
                 let id = history.store_id.get_or_insert_with(|| {
-                    let store = HistoryStoreParams::default().into_store();
+                    let store = HistoryStoreParams::default().into_store("histstore_");
                     let id = store.id.clone();
                     enrollment.created.push(store);
                     id
                 });
                 enrollment.ids.insert(id.clone());
+            } else if let AgentTool::Memory(memory) = tool {
+                enrollment.memory = memory.store_id.take().or(memory.memory_store_id.take());
+                if enrollment.memory.is_none() {
+                    enrollment.created_memory = Some(HistoryStoreParams::default().into_store("memstore_"));
+                }
+                let created = enrollment.created_memory.as_ref().map(|store| store.id.clone());
+                memory.store_id = enrollment.memory.clone().or(created);
+                memory.memory_store_id.clone_from(&memory.store_id);
             }
         }
         enrollment

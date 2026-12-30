@@ -1,5 +1,6 @@
 mod admission;
 mod history_stores;
+mod memory_stores;
 
 use super::*;
 use crate::storage::types::agent_session::Admission;

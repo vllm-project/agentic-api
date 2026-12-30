@@ -2,6 +2,7 @@
 
 mod history;
 mod input;
+mod notes;
 mod stores;
 
 use crate::types::agent_sessions::history::Enrollment;
@@ -93,6 +94,9 @@ impl AgentStore {
         agent_session::discard_in_tx(&mut tx, id, tenant).await?;
         for store in &enrollment.created {
             stores::discard_unused(&mut tx, tenant, &store.id, id).await?;
+        }
+        if let Some(store) = &enrollment.created_memory {
+            stores::discard_memory(&mut tx, tenant, &store.id).await?;
         }
         tx.commit().await?;
         Ok(())

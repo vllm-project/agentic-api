@@ -1215,6 +1215,7 @@ async fn every_v1_route_rejects_missing_credentials() {
 
     for path in [
         "/v1/agents/history_stores",
+        "/v1/agents/memory_stores",
         "/v1/audio/transcriptions",
         "/v1/audio/translations",
         "/v1/chat/completions",

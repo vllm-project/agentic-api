@@ -17,6 +17,7 @@ pub mod function;
 pub mod handler;
 pub(crate) mod history;
 pub mod mcp;
+pub(crate) mod memory;
 pub mod messages;
 pub mod normalize;
 pub mod ownership;

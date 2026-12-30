@@ -620,6 +620,8 @@ the retry hints. Executor errors keep going through `handler/common.rs`.
 ### Managed Agents sessions
 
 `handler/http/agent_sessions` implements the conversation-only Agents Sessions transport.
+Its private `request` module owns typed body decoding and field-error formatting shared by session, history-store
+and memory routes; route handlers retain authentication, admission and delivery.
 `ExecutionContext.agent_sessions` is the mode owner. It schedules independently owned
 root-turn tasks with an owned `AgentRequestContext` containing the session, turn, and
 agent identity. Each round converts the validated `AgentsRequestPayload` to a
@@ -666,10 +668,18 @@ The model-facing `HistoryHandler`, function schemas, and `HistoryProvider` inter
 both API and tool queries reach the same `AgentStore`. The tool handler imports no executor
 or storage implementation, and the mode remains the only caller of the session store.
 
-Future memory support belongs behind the same `AgentStore` boundary. Memory notes are mutable
-resources, not reconstructed chat transcripts; their typed content and ownership will extend the
-shared item model when provider recordings establish the contract. No memory API or additional
-transcript persistence path is implemented here.
+[Memory stores](docs/api/agent-sessions.md#memory-stores) are the third record type in `agent_sessions`, without members.
+Handler, mode, `AgentStore` and SQL are those of history stores and take the `AgentRecordType` as a parameter; only the
+list order differs. Migration 0017 admits the type to the `agent_record_kind` constraint. A memory note is a row in
+`items` whose `session_id` is its store. `note_path` and `note_revision` are its own columns: the primary key derives from
+store and path, and each write is one statement that compares the revision. Queries for session items and item references
+do not see notes, because they select by session or require `session_id IS NULL`.
+The `memory` tool follows `history`: `MemoryHandler` and `MemoryProvider` live in `tool/memory`, `AgentSessionHandler`
+implements the provider, and each turn binds a `MemoryAccess` grant for one store. Both tools attach their functions to the
+registry through the same helper.
+Memory writes and appends share the note revision check; a retry recomputes an append from the latest saved text.
+The model-facing read/list/search/write/append contracts live in `types/agent_sessions/memory/tool`, while tool
+declarations stay in `tool/memory`. API and tool operations use the same persisted notes.
 
 Multi-agent sessions enter the existing `MultiAgentRun` through canonical `RequestPayload`.
 `modes/agent_sessions/multi_agent` assigns public subagent/turn IDs and persists child output

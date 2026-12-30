@@ -3,29 +3,40 @@
 use super::AgentSession;
 use crate::storage::models::item::Item;
 use crate::storage::pool::{DbPool, DbResult, DbTransaction};
+use crate::storage::types::agent_session::AgentRecordType;
 use futures::Stream;
 
 pub(crate) async fn insert(tx: &mut DbTransaction<'_>, row: &AgentSession) -> DbResult<()> {
-    sqlx::query("INSERT INTO agent_sessions (id, tenant_id, created_at, metadata, record_type, store_name, store_members) VALUES ($1, $2, $3, $4, 'history_store', $5, $6)")
+    sqlx::query("INSERT INTO agent_sessions (id, tenant_id, created_at, metadata, record_type, store_name, store_members) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(&row.id).bind(&row.tenant_id).bind(row.created_at).bind(&row.metadata)
-        .bind(&row.store_name).bind(&row.store_members).execute(&mut **tx).await?;
+        .bind(row.record_type.as_str()).bind(&row.store_name).bind(&row.store_members).execute(&mut **tx).await?;
     Ok(())
 }
 
-pub(crate) async fn get(pool: &DbPool, tenant: &str, id: &str) -> DbResult<Option<AgentSession>> {
-    sqlx::query_as("SELECT * FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = 'history_store' AND deleted = 0")
-        .bind(tenant).bind(id).fetch_optional(pool).await
+pub(crate) async fn get(
+    pool: &DbPool,
+    kind: AgentRecordType,
+    tenant: &str,
+    id: &str,
+) -> DbResult<Option<AgentSession>> {
+    sqlx::query_as("SELECT * FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = $3 AND deleted = 0")
+        .bind(tenant)
+        .bind(id)
+        .bind(kind.as_str())
+        .fetch_optional(pool)
+        .await
 }
 
 pub(crate) async fn update(
     pool: &DbPool,
+    kind: AgentRecordType,
     tenant: &str,
     id: &str,
     name: Option<&str>,
     metadata: Option<&str>,
 ) -> DbResult<Option<AgentSession>> {
-    sqlx::query_as("UPDATE agent_sessions SET store_name = COALESCE($1, store_name), metadata = COALESCE($2, metadata), revision = revision + 1 WHERE tenant_id = $3 AND id = $4 AND record_type = 'history_store' AND deleted = 0 RETURNING *")
-        .bind(name).bind(metadata).bind(tenant).bind(id).fetch_optional(pool).await
+    sqlx::query_as("UPDATE agent_sessions SET store_name = COALESCE($1, store_name), metadata = COALESCE($2, metadata), revision = revision + 1 WHERE tenant_id = $3 AND id = $4 AND record_type = $5 AND deleted = 0 RETURNING *")
+        .bind(name).bind(metadata).bind(tenant).bind(id).bind(kind.as_str()).fetch_optional(pool).await
 }
 
 pub(crate) async fn delete(pool: &DbPool, tenant: &str, id: &str) -> DbResult<bool> {
@@ -38,15 +49,40 @@ pub(crate) async fn delete(pool: &DbPool, tenant: &str, id: &str) -> DbResult<bo
     Ok(result.rows_affected() == 1)
 }
 
-pub(crate) async fn list(pool: &DbPool, tenant: &str, before: Option<&str>, limit: i64) -> DbResult<Vec<AgentSession>> {
-    sqlx::query_as("SELECT * FROM agent_sessions WHERE tenant_id = $1 AND record_type = 'history_store' AND deleted = 0 AND (CAST($2 AS TEXT) IS NULL OR id < $2) ORDER BY id DESC LIMIT $3")
-        .bind(tenant).bind(before).bind(limit).fetch_all(pool).await
+/// `OpenAI` lists history stores from the newest on and memory stores from the oldest on.
+pub(crate) async fn list(
+    pool: &DbPool,
+    kind: AgentRecordType,
+    tenant: &str,
+    boundary: Option<&str>,
+    limit: i64,
+) -> DbResult<Vec<AgentSession>> {
+    let (beyond, order) = if kind == AgentRecordType::MemoryStore {
+        (">", "ASC")
+    } else {
+        ("<", "DESC")
+    };
+    let sql = format!(
+        "SELECT * FROM agent_sessions WHERE tenant_id = $1 AND record_type = $2 AND deleted = 0 AND (CAST($3 AS TEXT) IS NULL OR id {beyond} $3) ORDER BY id {order} LIMIT $4"
+    );
+    sqlx::query_as(&sql)
+        .bind(tenant)
+        .bind(kind.as_str())
+        .bind(boundary)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
 }
 
 /// Lock the store before decoding and changing its membership, including concurrent enrollments.
-pub(crate) async fn lock(tx: &mut DbTransaction<'_>, tenant: &str, id: &str) -> DbResult<Option<AgentSession>> {
-    sqlx::query_as("UPDATE agent_sessions SET revision = revision WHERE tenant_id = $1 AND id = $2 AND record_type = 'history_store' AND deleted = 0 RETURNING *")
-        .bind(tenant).bind(id).fetch_optional(&mut **tx).await
+pub(crate) async fn lock(
+    tx: &mut DbTransaction<'_>,
+    kind: AgentRecordType,
+    tenant: &str,
+    id: &str,
+) -> DbResult<Option<AgentSession>> {
+    sqlx::query_as("UPDATE agent_sessions SET revision = revision WHERE tenant_id = $1 AND id = $2 AND record_type = $3 AND deleted = 0 RETURNING *")
+        .bind(tenant).bind(id).bind(kind.as_str()).fetch_optional(&mut **tx).await
 }
 
 pub(crate) async fn set_members(tx: &mut DbTransaction<'_>, tenant: &str, id: &str, members: &str) -> DbResult<()> {
@@ -55,10 +91,11 @@ pub(crate) async fn set_members(tx: &mut DbTransaction<'_>, tenant: &str, id: &s
     Ok(())
 }
 
-pub(crate) async fn discard(tx: &mut DbTransaction<'_>, tenant: &str, id: &str) -> DbResult<()> {
-    sqlx::query("DELETE FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = 'history_store'")
+pub(crate) async fn discard(tx: &mut DbTransaction<'_>, kind: AgentRecordType, tenant: &str, id: &str) -> DbResult<()> {
+    sqlx::query("DELETE FROM agent_sessions WHERE tenant_id = $1 AND id = $2 AND record_type = $3")
         .bind(tenant)
         .bind(id)
+        .bind(kind.as_str())
         .execute(&mut **tx)
         .await?;
     Ok(())

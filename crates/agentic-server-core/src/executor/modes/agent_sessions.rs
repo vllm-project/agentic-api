@@ -3,8 +3,10 @@
 mod execution;
 mod input;
 pub(crate) mod multi_agent;
+mod notes;
 mod runtime;
 mod stores;
+pub use crate::storage::types::agent_session::AgentRecordType;
 use crate::types::agent_sessions::history::Enrollment;
 #[cfg(test)]
 mod tests;
@@ -51,6 +53,8 @@ pub enum SessionError {
     SubagentTurnNotFound,
     #[error("Session changed while the request was being processed")]
     Conflict,
+    #[error("Memory revision changed.")]
+    NoteChanged,
     #[error("This session has failed and cannot accept new events.")]
     Failed,
     #[error(transparent)]
@@ -237,12 +241,18 @@ impl AgentSessionHandler {
                             AgentTool::History(history) => history.store_id.clone(),
                             _ => None,
                         });
+                        let memory = AgentTool::memory(&session.agent.tools).and_then(|tool| tool.store_id.clone());
                         session.agent.tools = tools.iter().cloned().map(AgentTool::with_defaults).collect();
                         for tool in &mut session.agent.tools {
                             if let AgentTool::History(history) = tool
                                 && history.store_id.is_none()
                             {
                                 history.store_id.clone_from(&previous);
+                            } else if let AgentTool::Memory(tool) = tool
+                                && tool.store_id.is_none()
+                                && tool.memory_store_id.is_none()
+                            {
+                                tool.store_id.clone_from(&memory);
                             }
                         }
                     }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 
-use super::{AgentSessionHandler, SessionError, SessionResult};
+use super::{AgentRecordType, AgentSessionHandler, SessionError, SessionResult};
 use crate::storage::StorageError;
 use crate::tool::history::{HistoryHandler, HistoryProvider};
 use crate::tool::{ToolError, ToolRegistry};
@@ -14,23 +14,28 @@ use crate::types::agent_sessions::history::{
 };
 use crate::types::agent_sessions::{SessionResource, requests::SessionRequestError, tools::AgentTool};
 
-fn missing(id: &str) -> SessionError {
+fn missing(kind: AgentRecordType, id: &str) -> SessionError {
     SessionError::NotFound {
-        kind: "history store",
+        kind: kind.label(),
         id: id.to_owned(),
     }
 }
 
 pub(super) fn enrollment_error(error: StorageError, tools: &[AgentTool]) -> SessionError {
     match error {
-        StorageError::NotFound { resource_type, .. } if resource_type == "history store" => {
-            let index = tools
-                .iter()
-                .position(|tool| matches!(tool, AgentTool::History(_)))
-                .unwrap_or(0);
+        StorageError::NotFound { resource_type, .. }
+            if matches!(resource_type.as_str(), "history store" | "memory store") =>
+        {
+            let (name, index) = if resource_type == "memory store" {
+                let index = tools.iter().position(|tool| matches!(tool, AgentTool::Memory(_)));
+                ("Memory", index)
+            } else {
+                let index = tools.iter().position(|tool| matches!(tool, AgentTool::History(_)));
+                ("History", index)
+            };
             SessionRequestError::invalid(
-                "History store not found in this project.",
-                Some(&format!("agent.tools[{index}].store_id")),
+                format!("{name} store not found in this project."),
+                Some(&format!("agent.tools[{}].store_id", index.unwrap_or(0))),
             )
             .into()
         }
@@ -50,10 +55,15 @@ impl AgentSessionHandler {
 
     /// # Errors
     /// Returns a validation error or a persistence error.
-    pub async fn create_store(&self, tenant: &str, request: HistoryStoreParams) -> SessionResult<HistoryStore> {
+    pub async fn create_store(
+        &self,
+        kind: AgentRecordType,
+        tenant: &str,
+        request: HistoryStoreParams,
+    ) -> SessionResult<HistoryStore> {
         request.validate()?;
-        let store = request.into_store();
-        self.store.create_history_store(tenant, &store).await?;
+        let store = request.into_store(kind.id_prefix());
+        self.store.create_store(kind, tenant, &store).await?;
         Ok(store)
     }
 
@@ -61,38 +71,41 @@ impl AgentSessionHandler {
     /// Returns a storage error if the page cannot be read.
     pub async fn list_stores(
         &self,
+        kind: AgentRecordType,
         tenant: &str,
         page: &HistoryPageRequest,
     ) -> SessionResult<HistoryPage<HistoryStore>> {
-        Ok(self.store.history_stores(tenant, page).await?)
+        Ok(self.store.stores(kind, tenant, page).await?)
     }
 
     /// # Errors
     /// Returns the same missing-resource error for absent and foreign stores.
-    pub async fn retrieve_store(&self, tenant: &str, id: &str) -> SessionResult<HistoryStore> {
-        self.store.history_store(tenant, id).await?.ok_or_else(|| missing(id))
+    pub async fn retrieve_store(&self, kind: AgentRecordType, tenant: &str, id: &str) -> SessionResult<HistoryStore> {
+        let store = self.store.store(kind, tenant, id).await?;
+        store.ok_or_else(|| missing(kind, id))
     }
 
     /// # Errors
     /// Returns an error for invalid fields, a missing store or a failed write.
     pub async fn update_store(
         &self,
+        kind: AgentRecordType,
         tenant: &str,
         id: &str,
         request: HistoryStoreParams,
     ) -> SessionResult<HistoryStore> {
         request.validate()?;
         self.store
-            .update_history_store(tenant, id, &request)
+            .update_store(kind, tenant, id, &request)
             .await?
-            .ok_or_else(|| missing(id))
+            .ok_or_else(|| missing(kind, id))
     }
 
     /// # Errors
     /// Returns an error if the store is missing or deletion fails.
     pub async fn delete_store(&self, tenant: &str, id: String) -> SessionResult<HistoryStoreDeleted> {
         if !self.store.delete_history_store(tenant, &id).await? {
-            return Err(missing(&id));
+            return Err(missing(AgentRecordType::HistoryStore, &id));
         }
         Ok(HistoryStoreDeleted { id, deleted: true })
     }
@@ -105,7 +118,7 @@ impl AgentSessionHandler {
         id: &str,
         page: &HistoryPageRequest,
     ) -> SessionResult<HistoryPage<SessionResource>> {
-        self.retrieve_store(tenant, id).await?;
+        self.retrieve_store(AgentRecordType::HistoryStore, tenant, id).await?;
         Ok(self.store.history_members(tenant, id, page).await?)
     }
 }
