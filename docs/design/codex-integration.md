@@ -255,8 +255,9 @@ resolves to text-only. `supports_image_detail_original` stays `false`: the gatew
 writing the isolated home, and take the selected model **and** its modalities from that one response. The client
 version is read from the Codex binary itself (`codex --version`, honoring `AGENTIC_CODEX_BIN`); set
 `AGENTIC_CODEX_CLIENT_VERSION` to skip the probe where it cannot run. Only the modalities are copied — the isolated
-catalog keeps its launcher-specific settings (`shell_type: "local"`, an omitted `apply_patch_tool_type`, and a
-token-based truncation policy), which intentionally differ from the HTTP catalog.
+catalog keeps its launcher-specific settings (`shell_type: "local"` and a token-based truncation policy). Both
+catalogs leave native `apply_patch` disabled. The HTTP catalog serializes `apply_patch_tool_type` as `null` and the
+isolated catalog omits the field.
 
 `scripts/agentic-codex.sh` copies the gateway catalog verbatim, so it inherits the resolved modalities with no change.
 

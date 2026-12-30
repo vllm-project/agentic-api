@@ -101,7 +101,8 @@ struct CodexModelInfo {
     support_verbosity: bool,
     /// Always null: the gateway does not advertise a verbosity default.
     default_verbosity: Option<String>,
-    apply_patch_tool_type: &'static str,
+    /// Always null so Codex uses shell-based editing while custom grammars are unsupported.
+    apply_patch_tool_type: Option<&'static str>,
     web_search_tool_type: &'static str,
     truncation_policy: TruncationPolicy,
     supports_parallel_tool_calls: bool,
@@ -138,7 +139,7 @@ impl Default for CodexModelInfo {
             default_reasoning_summary: "auto",
             support_verbosity: false,
             default_verbosity: None,
-            apply_patch_tool_type: "freeform",
+            apply_patch_tool_type: None,
             web_search_tool_type: "text",
             truncation_policy: TruncationPolicy {
                 mode: TruncationMode::Bytes,
@@ -655,7 +656,7 @@ mod tests {
 
         assert_eq!(model["supports_image_detail_original"], json!(false));
         assert_eq!(model["shell_type"], json!("shell_command"));
-        assert_eq!(model["apply_patch_tool_type"], json!("freeform"));
+        assert_eq!(model.get("apply_patch_tool_type"), Some(&Value::Null));
         assert_eq!(model["web_search_tool_type"], json!("text"));
         assert_eq!(model["truncation_policy"], json!({"mode": "bytes", "limit": 100_000}));
         assert_eq!(model["effective_context_window_percent"], json!(95));
