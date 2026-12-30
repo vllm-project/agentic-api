@@ -231,6 +231,8 @@ impl Supervisor {
                     self.execution.completed_with_status(&payload.status);
                     let mut failed = with_status(self.snapshot.clone(), BackgroundStatus::Failed, None);
                     failed.error = payload.error;
+                    failed.service_tier = payload.service_tier;
+                    failed.standard_fields.sampling = payload.standard_fields.sampling;
                     return self.record(job, failed).await;
                 }
                 Ok(Err(ExecutorError::Storage(StorageError::BackgroundClaimLost { .. }))) => {

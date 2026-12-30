@@ -62,6 +62,7 @@ Cancelling a client-tool wait finishes each unanswered `function_call` as `faile
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}` | Retrieve a turn |
 | GET | `/v1/agents/sessions/{id}/items` | List saved items |
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}/items` | List a turn's items |
+| GET | `/v1/agents/sessions/{id}/subagents` | List subagent identities without requiring a live stream |
 | GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | List a child's saved items |
 | GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items` | List one child turn's items |
 
@@ -80,7 +81,8 @@ assistant output is withheld from saved history until the root turn completes.
 
 Function tools use the Responses declaration shape and require `description`. A client-owned
 call pauses the turn at `requires_action`, with a structured `arguments` object in
-`required_actions`. Submit its result using the returned `turn_id` and `call_id`:
+`required_actions`. In a multi-agent session, the root can receive and process a client result
+while subagents continue running. Submit its result using the returned `turn_id` and `call_id`:
 
 ```json
 {
@@ -149,18 +151,19 @@ as client input. A create rejected by the concurrency limit returns its error to
 as in the OpenAI recording, adds no public item. Only spawned subagents can be interrupted: a
 subagent that targets `/root` receives `root is not a spawned agent`, again with no public item.
 Input sent to a running subagent before it is interrupted still runs afterward, as OpenAI records.
-Close and resume calls are not offered; in OpenAI's recordings the model stops and reuses a
-subagent with an interrupt followed by new input. The root item and turn lists contain the root
-transcript; use the child item routes for each child's transcript. A child turn can also be
+The gateway offers interrupt followed by new input for stopping and reusing a subagent. The root item and
+turn lists contain the root transcript; use the child item routes for each child's transcript. A child turn can also be
 retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
 
 Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
 records with child ownership and a cursor for the items included in the coordinator checkpoint.
 No additional tables or copies of public history are created. The coordinator checkpoint holds every
 agent's inference context, so a multi-agent session stores only public items. Child output and terminal
-turn state commit in the root's checkpoint transaction, under the session's execution lease, when the
-root execution ends or waits for a client tool. A restart therefore never restores a tree that disagrees
-with stored child turns.
+turn state commit in the root's checkpoint transaction, under the session's execution lease, as children
+finish, when the root execution ends, or when it waits for a client tool. A completed child's history is
+available while the root is still generating, matching the OpenAI recording. Early checkpoints also retain completed output from
+still-active children, without duplicating it on completion. A restart therefore never restores a tree
+that disagrees with stored child turns.
 
 `max_concurrent_subagents` accepts OpenAI's range. A session's own inference slot covers its root;
 subagent rounds across all sessions share 256 inference slots and wait for one instead of failing.

@@ -287,6 +287,7 @@ impl MultiAgentRun {
         accumulate_usage(&mut self.payload.usage, payload.usage.take());
         if turn.agent.is_root() {
             self.payload.service_tier = payload.service_tier.take();
+            self.payload.standard_fields.sampling = payload.standard_fields.sampling;
         }
         self.registry
             .set_phase(turn, AgentPhase::Runnable)
@@ -323,9 +324,7 @@ impl MultiAgentRun {
             return Ok(());
         }
         if has_client_calls {
-            self.registry
-                .set_phase(turn, AgentPhase::WaitingForClientOutputs)
-                .map_err(registry_error)?;
+            self.park_client_calls(turn, pipeline).await?;
         } else if matches!(decision, RoundDecision::UpstreamTerminal | RoundDecision::Incomplete(_)) {
             if turn.agent.is_root() {
                 self.payload.status = payload.status;

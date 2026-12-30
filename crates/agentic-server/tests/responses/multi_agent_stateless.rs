@@ -128,6 +128,7 @@ async fn replay_mode(mode: &str) {
         assert_eq!(request["store"], false);
         assert!(request.get("previous_response_id").is_none());
         history = request["input"].as_array().unwrap().clone();
+        model.expect_replayed_phases(&history).await;
         let response = client
             .post(format!("{url}/v1/responses"))
             .bearer_auth("test-key")
@@ -206,6 +207,7 @@ async fn assert_reference_contract(mode: &str, actual_turns: &[Value]) {
                 conversation_id: None,
                 checkpoint: None,
                 continuation: None,
+                approved_mcp_calls: None,
             };
             decode_upstream(context, UpstreamBody::Sse(&stream))
                 .await

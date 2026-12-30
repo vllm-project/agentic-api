@@ -832,3 +832,43 @@ async fn session_child_calls_keep_their_start_order_without_live_public_items() 
     assert!(matches!(&event.data, SessionEventData::ItemAdded { item, .. } if item.id == "wait_root"));
     assert!(poll!(Box::pin(subscription.next())).is_pending());
 }
+
+#[tokio::test]
+async fn session_function_reserves_its_index_before_arguments_finish() {
+    let channel = Arc::new(SessionChannel::new(
+        "sess".into(),
+        DEFAULT_MAX_STREAM_EVENT_BYTES,
+        CancellationToken::new(),
+    ));
+    let mut subscription = channel.subscribe(false);
+    let identity = SessionTurnIdentity {
+        tenant_id: "tenant".into(),
+        session_id: "sess".into(),
+        turn_id: "turn".into(),
+        agent_id: "agent".into(),
+    };
+    let mut presentation = SessionPresentation::new(identity, channel, 3);
+    for line in [
+        r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"weather","arguments":"","status":"in_progress"}}"#,
+        r#"data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}"#,
+        r#"data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"weather","arguments":"{}","status":"completed"}}"#,
+    ] {
+        presentation.present(&normalize_sse_line(line).unwrap()).unwrap();
+    }
+    let message = subscription.next().await.unwrap();
+    assert!(matches!(
+        message.data,
+        SessionEventData::ItemAdded {
+            output_index: Some(4),
+            ..
+        }
+    ));
+    let call = subscription.next().await.unwrap();
+    assert!(matches!(
+        call.data,
+        SessionEventData::ItemAdded {
+            output_index: Some(3),
+            ..
+        }
+    ));
+}

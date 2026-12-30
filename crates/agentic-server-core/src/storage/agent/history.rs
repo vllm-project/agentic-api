@@ -6,7 +6,9 @@ use crate::storage::models::item::{self, Item};
 use crate::storage::pool::DbTransaction;
 use crate::storage::types::item::{encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
-use crate::types::agent_sessions::{SessionItem, SessionTurn, SessionTurnIdentity, SubagentTurnOutput, TurnStatus};
+use crate::types::agent_sessions::{
+    SessionItem, SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentTurnOutput, TurnStatus,
+};
 use crate::types::io::InOutItem;
 use either::Either;
 
@@ -80,13 +82,21 @@ impl AgentStore {
             .collect()
     }
 
-    pub(crate) async fn start_subagent(&self, tenant: &str, root_turn: &str, turn: &SessionTurn) -> StoreResult<()> {
+    pub(crate) async fn start_subagent(
+        &self,
+        tenant: &str,
+        root_turn: &str,
+        turn: &SessionTurn,
+        subagent: Option<&SessionSubagent>,
+    ) -> StoreResult<()> {
         let mut tx = self.pool()?.begin().await?;
         if !agent_session::lock_in_tx(&mut tx, tenant, &turn.session_id).await? {
             return Err(StorageError::not_found("Session", &turn.session_id));
         }
         agent_session::hold_execution_in_tx(&mut tx, &turn.session_id, root_turn, &self.owner).await?;
-        agent_session::write_turn_in_tx(&mut tx, &AgentSessionTurn::try_from(turn)?).await?;
+        let mut row = AgentSessionTurn::try_from(turn)?;
+        row.subagent_details = subagent.map(String::try_from).transpose()?;
+        agent_session::write_turn_in_tx(&mut tx, &row).await?;
         tx.commit().await?;
         Ok(())
     }

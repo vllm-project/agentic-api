@@ -100,6 +100,8 @@ impl utoipa::PartialSchema for RequestPayload {
             .property("text", nullable_ref("ResponseTextConfig"))
             .property("temperature", nullable_num())
             .property("top_p", nullable_num())
+            .property("presence_penalty", nullable_num())
+            .property("frequency_penalty", nullable_num())
             .property("top_logprobs", nullable_int())
             .property("max_output_tokens", nullable_int())
             .property("max_tool_calls", nullable_int())

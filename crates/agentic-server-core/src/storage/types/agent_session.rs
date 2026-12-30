@@ -1,4 +1,5 @@
 //! The conversion boundary for each managed-session JSON column.
+use crate::types::agent_sessions::SessionSubagent;
 
 use crate::types::agent_sessions::events::CreateSessionEvents;
 use crate::types::agent_sessions::tools::AgentTool;
@@ -147,6 +148,7 @@ impl TryFrom<&SessionTurn> for AgentSessionTurn {
         Ok(Self {
             id: turn.id.clone(),
             subagent_id: turn.subagent_id.clone(),
+            subagent_details: None,
             session_id: turn.session_id.clone(),
             agent_id: turn.agent_id.clone(),
             created_at: turn.created_at,
@@ -193,4 +195,18 @@ pub enum Admission {
     Duplicate,
     Retry,
     Full,
+}
+
+impl TryFrom<&SessionSubagent> for String {
+    type Error = StorageError;
+    fn try_from(value: &SessionSubagent) -> Result<Self, Self::Error> {
+        Ok(serialize_to_string(value)?)
+    }
+}
+
+impl TryFrom<&str> for SessionSubagent {
+    type Error = StorageError;
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        deserialize_from_str(value).map_err(invalid_session)
+    }
 }

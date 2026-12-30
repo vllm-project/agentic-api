@@ -3,17 +3,17 @@
 use serde::{Deserialize, Serialize};
 
 /// Which tools of an MCP server need MCP approval before the gateway calls them: `"always"`, `"never"`, or a filter
-/// object, as in the Responses API `mcp` tool. The gateway has no approval step yet, so a request is accepted only
-/// when no tool it can call needs approval. A request-declared server must set a policy; a configured server's
-/// `require_approval = "never"` applies when the request omits it.
+/// object, as in the Responses API `mcp` tool. Only non-streaming, single-agent requests have an approval step, so any
+/// other request is accepted only when no tool it can call needs approval. A request-declared server must set a policy;
+/// a configured server's `require_approval = "never"` applies when the request omits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum McpApprovalPolicy {
     /// Every tool needs approval, or none does.
     Mode(McpApprovalMode),
-    /// Tools matched by `never` run without approval. Tools matched by `always`, and tools that neither filter
-    /// matches, need approval: the Responses API default.
+    /// Tools matched by `never` run without approval. Tools matched by `always`, also when `never` matches them too, and
+    /// tools that neither filter matches need approval: the Responses API default.
     Filter(McpApprovalFilter),
 }
 
@@ -64,8 +64,6 @@ where
 pub enum McpApprovalPolicyError {
     #[error("MCP require_approval filters match tools by tool_names only; read_only is not supported")]
     ReadOnlyFilter,
-    #[error("MCP require_approval lists tool '{0}' under both always and never")]
-    ConflictingTool(String),
 }
 
 impl McpApprovalPolicy {
@@ -85,7 +83,7 @@ impl McpApprovalPolicy {
     ///
     /// # Errors
     ///
-    /// Returns an error for a `read_only` filter, or for a tool listed under both `always` and `never`.
+    /// Returns an error for a `read_only` filter.
     pub fn validate(&self) -> Result<(), McpApprovalPolicyError> {
         let Self::Filter(filter) = self else {
             return Ok(());
@@ -93,21 +91,6 @@ impl McpApprovalPolicy {
         let sides = [filter.always.as_ref(), filter.never.as_ref()];
         if sides.iter().flatten().any(|side| side.read_only.is_some()) {
             return Err(McpApprovalPolicyError::ReadOnlyFilter);
-        }
-        let never = filter
-            .never
-            .as_ref()
-            .and_then(|side| side.tool_names.as_deref())
-            .unwrap_or_default();
-        if let Some(name) = filter
-            .always
-            .as_ref()
-            .and_then(|side| side.tool_names.as_deref())
-            .unwrap_or_default()
-            .iter()
-            .find(|name| never.contains(name))
-        {
-            return Err(McpApprovalPolicyError::ConflictingTool(name.clone()));
         }
         Ok(())
     }
@@ -204,15 +187,15 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_read_only_and_conflicting_filters() {
+    fn validation_rejects_read_only_filters() {
         assert_eq!(
             policy(json!({"never": {"read_only": true}})).validate(),
             Err(McpApprovalPolicyError::ReadOnlyFilter)
         );
-        assert_eq!(
-            policy(json!({"always": {"tool_names": ["read"]}, "never": {"tool_names": ["list", "read"]}})).validate(),
-            Err(McpApprovalPolicyError::ConflictingTool("read".to_owned()))
-        );
+        let both = policy(json!({"always": {"tool_names": ["read"]}, "never": {"tool_names": ["list", "read"]}}));
+        assert_eq!(both.validate(), Ok(()));
+        assert!(both.requires_approval("read"), "always wins, as recorded from OpenAI");
+        assert!(!both.requires_approval("list"));
         assert_eq!(policy(json!({"never": {"tool_names": ["read"]}})).validate(), Ok(()));
         assert_eq!(policy(json!("always")).validate(), Ok(()));
     }

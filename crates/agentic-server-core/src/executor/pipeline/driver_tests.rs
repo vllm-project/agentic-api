@@ -94,7 +94,7 @@ async fn steering_wakes_an_idle_stream_at_a_completed_item_boundary() {
     let item = json!({"type":"function_call", "id":"fc_1", "call_id":"call_1", "name":"lookup",
         "arguments":"{}", "status":"completed"});
     let events = [
-        json!({"type":"response.created", "response":{"id":"upstream", "status":"in_progress"}}),
+        json!({"type":"response.created", "response":{"id":"upstream", "status":"in_progress", "temperature":0.6}}),
         json!({"type":"response.in_progress", "response":{"id":"upstream", "status":"in_progress"}}),
         json!({"type":"response.output_item.added", "output_index":0, "item":item}),
         json!({"type":"response.output_item.done", "output_index":0, "item":item}),
@@ -115,6 +115,7 @@ async fn steering_wakes_an_idle_stream_at_a_completed_item_boundary() {
     assert_eq!(payload.status, "incomplete");
     assert_eq!(payload.incomplete_details.unwrap().reason.as_deref(), Some("steered"));
     assert_eq!(payload.output.len(), 1);
+    assert_eq!(payload.standard_fields.sampling.temperature, Some(0.6));
 }
 
 #[tokio::test]

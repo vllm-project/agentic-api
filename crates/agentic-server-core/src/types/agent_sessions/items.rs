@@ -4,7 +4,7 @@ mod wire;
 
 use serde::{Deserialize, ser::Error as SerError};
 use serde_json::{Error as JsonError, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::RequiredAction;
 use super::requests::SessionRequestError;
@@ -136,6 +136,17 @@ impl SessionItem {
             failed: tool_error.is_some(),
             tool_error,
         }))
+    }
+
+    /// Restore the coordinator's call addresses after admitting public Sessions tool results.
+    pub(crate) fn rebind_call_outputs(items: &mut [InOutItem], calls: &HashMap<String, &str>) {
+        for item in items {
+            if let InOutItem::Input(InputItem::FunctionCallOutput(output)) = item
+                && let Some(call) = calls.get(output.call_id.as_str())
+            {
+                output.call_id = (*call).into();
+            }
+        }
     }
 
     /// The client action this item requires: a function call that has not failed.

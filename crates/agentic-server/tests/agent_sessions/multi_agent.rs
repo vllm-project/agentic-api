@@ -2,19 +2,42 @@
 
 #[path = "multi_agent/recovery.rs"]
 mod recovery;
+#[path = "multi_agent/review.rs"]
+mod review;
 
 use super::*;
-use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionTurn};
+use agentic_core::storage::ResponseMetadata;
+use agentic_core::types::agent_sessions::{SessionItem, SessionResource, SessionSubagent, SessionTurn};
 use axum::{Json, Router, response::IntoResponse, routing::post};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
-const OPENAI: &str =
-    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-openai.yaml");
-const GATEWAY: &str =
-    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-gateway.yaml");
+const OPENAI: [&str; 4] = [
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-lifecycle-openai.yaml"
+    ),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-client-actions-openai.yaml"
+    ),
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-tools-openai.yaml"),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-coordination-openai.yaml"
+    ),
+];
+const GATEWAY: [&str; 4] = [
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-lifecycle-gateway.yaml"
+    ),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-client-actions-gateway.yaml"
+    ),
+    include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-tools-gateway.yaml"),
+    include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-multi-agent-coordination-gateway.yaml"
+    ),
+];
 const COORDINATION: [&str; 4] = [
     "create_subagent_call",
     "send_subagent_input_call",
@@ -22,10 +45,31 @@ const COORDINATION: [&str; 4] = [
     "interrupt_subagent_call",
 ];
 
+fn recorded(fixtures: [&str; 4]) -> Value {
+    let turns: Vec<Value> = fixtures
+        .into_iter()
+        .flat_map(|fixture| {
+            serde_yaml::from_str::<Value>(fixture).unwrap()["turns"]
+                .as_array()
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    json!({"turns": turns})
+}
+
+pub(super) fn recorded_reference(scenario: &str) -> Value {
+    let mut capture = recorded(OPENAI);
+    let turns = capture["turns"].as_array_mut().unwrap();
+    turns.retain(|turn| turn["scenario"] == scenario);
+    assert!(!turns.is_empty(), "missing reference scenario: {scenario}");
+    capture
+}
+
 #[test]
 fn recorded_multi_agent_resources_use_the_shared_session_types() {
     for fixture in [OPENAI, GATEWAY] {
-        let capture: Value = serde_yaml::from_str(fixture).unwrap();
+        let capture: Value = recorded(fixture);
         let mut items = 0;
         for turn in capture["turns"].as_array().unwrap() {
             let body = &turn["response"]["body"];
@@ -36,6 +80,9 @@ fn recorded_multi_agent_resources_use_the_shared_session_types() {
                 match resource["object"].as_str() {
                     Some("agent.session") => {
                         serde_json::from_value::<SessionResource>(resource.clone()).unwrap();
+                    }
+                    Some("agent.session.subagent") => {
+                        serde_json::from_value::<SessionSubagent>(resource.clone()).unwrap();
                     }
                     Some("agent.session.turn") => {
                         serde_json::from_value::<SessionTurn>(resource.clone()).unwrap();
@@ -137,7 +184,6 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
     {
         let label = text(&turn["request"]["headers"]["x-run-id"]);
         let status = turn["response"]["status_code"].as_u64().unwrap();
-        contract.statuses.entry(label).or_default().insert(status);
         let mut added = BTreeMap::new();
         for line in turn["response"]["sse"].as_array().into_iter().flatten() {
             let Some(event) = text(line)
@@ -153,15 +199,20 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
                 continue;
             }
             match event["type"].as_str() {
-                Some("agent.session.turn.item.added") => drop(added.insert(text(&item["id"]), kind)),
+                Some("agent.session.turn.item.added") => {
+                    added.insert(text(&item["id"]), (kind, event["output_index"].clone()));
+                }
                 Some("agent.session.turn.item.done") => {
-                    added.remove(&text(&item["id"]));
+                    if let Some((_, index)) = added.remove(&text(&item["id"])) {
+                        assert_eq!(index, event["output_index"], "{scenario}: {label}: {}", item["id"]);
+                    }
                     contract.finished.insert((kind, text(&item["status"])));
                 }
                 _ => {}
             }
         }
-        contract.unfinished.extend(added.into_values());
+        contract.statuses.entry(label).or_default().insert(status);
+        contract.unfinished.extend(added.into_values().map(|(kind, _)| kind));
         let path = text(&turn["request"]["path"]);
         let Some(items) = turn["response"]["body"]["data"]
             .as_array()
@@ -196,7 +247,7 @@ fn recorded_contract(capture: &Value, scenario: &str) -> RecordedContract {
 
 #[test]
 fn recorded_gateway_multi_agent_sessions_keep_the_openai_contract() {
-    let [openai, gateway] = [OPENAI, GATEWAY].map(|fixture| serde_yaml::from_str::<Value>(fixture).unwrap());
+    let [openai, gateway] = [OPENAI, GATEWAY].map(recorded);
     let scenarios = |capture: &Value| {
         let mut names = Vec::new();
         for turn in capture["turns"].as_array().unwrap() {
@@ -1108,18 +1159,16 @@ async fn a_subagent_cannot_interrupt_the_root() {
 }
 
 #[tokio::test]
-async fn a_finished_subagent_commits_with_the_root_checkpoint() {
+async fn a_finished_subagent_is_published_with_a_checkpoint_while_the_root_runs() {
     let release = Arc::new(tokio::sync::Notify::new());
-    let answered = Arc::new(AtomicUsize::new(0));
-    let (root_release, child_answered) = (Arc::clone(&release), Arc::clone(&answered));
+    let root_release = Arc::clone(&release);
     let model = Router::new().route(
         "/v1/responses",
         post(move |Json(request): Json<Value>| {
-            let (release, answered) = (Arc::clone(&root_release), Arc::clone(&child_answered));
+            let release = Arc::clone(&root_release);
             async move {
                 let input = request["input"].to_string();
                 let reply = if input.contains("You are a subagent") {
-                    answered.fetch_add(1, Ordering::SeqCst);
                     answer("323", "child")
                 } else if input.contains("call_spawn") {
                     // The root's next round is still running when its subagent finishes.
@@ -1159,24 +1208,45 @@ async fn a_finished_subagent_commits_with_the_root_checkpoint() {
         )
         .fetch_one(pool.as_ref())
     };
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while answered.load(Ordering::SeqCst) == 0 {
+    let child = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok((child, status)) = child_turn().await
+                && status == "completed"
+            {
+                break child;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    // A restart now restores the previous tree, so the finished subagent must not be committed yet.
-    let (child, status) = child_turn().await.unwrap();
-    assert_eq!(status, "in_progress");
+    .expect("OpenAI publishes a finished child's history while the root is still generating");
+    let current = read_json(client.get(&path)).await;
+    assert_eq!(current["status"], "in_progress");
     let items = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
-    assert_eq!(items["data"], json!([]), "{items}");
+    assert!(items.to_string().contains("323"), "{items}");
+    let raw: String =
+        sqlx::query_scalar("SELECT execution_metadata FROM agent_session_turns WHERE subagent_id IS NULL")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    let metadata = ResponseMetadata::try_from(raw.as_str()).unwrap();
+    assert!(
+        metadata
+            .multi_agent_tree
+            .unwrap()
+            .agents
+            .iter()
+            .any(|agent| agent.final_answer.as_deref() == Some("323")),
+        "The child history must commit with a tree that retains its completed result"
+    );
     release.notify_one();
     wait_idle(&client, &path).await;
     assert_eq!(child_turn().await.unwrap().1, "completed");
-    let items = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
-    assert!(items.to_string().contains("323"), "{items}");
+    let after = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
+    assert_eq!(
+        after, items,
+        "The final root checkpoint must not duplicate child history"
+    );
     exec.agent_sessions.shutdown().await;
     server.abort();
     model_server.abort();

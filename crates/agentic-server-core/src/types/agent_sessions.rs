@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+use crate::types::io::AgentMessageContent;
 use crate::types::io::ResponseUsage;
 use crate::types::request_response::PromptCacheOptions;
 use crate::utils::common::{utcnow_str, uuid7_str};
@@ -33,12 +34,14 @@ pub struct SessionSubagent {
     pub id: String,
     pub object: String,
     pub session_id: String,
-    pub name: String,
-    pub instructions: Option<String>,
+    pub name: Option<String>,
+    pub instructions: Option<Vec<AgentMessageContent>>,
     pub parent_agent_id: String,
     pub status: SubagentStatus,
     pub opened_at: i64,
     pub closed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ResponseUsage>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -46,6 +49,7 @@ pub struct SessionSubagent {
 #[serde(rename_all = "snake_case")]
 pub enum SubagentStatus {
     Active,
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

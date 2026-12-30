@@ -4,8 +4,10 @@ use super::*;
 use axum::body::Body;
 use axum::response::Response;
 use bytes::Bytes;
+use std::future::pending;
 use std::io;
 use std::sync::atomic::AtomicBool;
+use tokio::sync::Notify;
 
 async fn spawn_model(router: Router) -> (String, JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -300,4 +302,135 @@ async fn responses_child_disconnect_after_public_partial_item_still_fails_respon
     assert!(!events.iter().any(|event| event["type"] == "response.completed"));
     server.abort();
     model_server.abort();
+}
+
+fn early_checkpoint_model(child_rounds: Arc<AtomicUsize>) -> Router {
+    let partial = Arc::new(Notify::new());
+    Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let (child_rounds, partial) = (Arc::clone(&child_rounds), Arc::clone(&partial));
+            async move {
+                let input = request["input"].to_string();
+                let response = if input.contains("You are a subagent") {
+                    child_rounds.fetch_add(1, Ordering::SeqCst);
+                    if input.contains("Hold worker") {
+                        if input.contains("call_spawn_nested") {
+                            partial.notify_one();
+                            pending().await
+                        } else {
+                            collaboration(
+                                "spawn_agent",
+                                &json!({"task_name":"nested", "message":"Hold nested", "fork_turns":"none"}),
+                                "spawn_nested",
+                            )
+                        }
+                    } else if input.contains("Hold nested") {
+                        pending().await
+                    } else {
+                        answer("Finished child answer", "finished")
+                    }
+                } else if !input.contains("call_spawn") {
+                    collaboration(
+                        "spawn_agent",
+                        &json!({"task_name":"worker", "message":"Finish now", "fork_turns":"none"}),
+                        "spawn",
+                    )
+                } else if !input.contains("Finished child answer") {
+                    collaboration("wait_agent", &json!({"timeout_ms":10_000}), "wait")
+                } else if !input.contains("call_spawn_slow") {
+                    collaboration(
+                        "spawn_agent",
+                        &json!({"task_name":"slow", "message":"Hold worker", "fork_turns":"none"}),
+                        "spawn_slow",
+                    )
+                } else if !input.contains("call_weather") {
+                    partial.notified().await;
+                    function_response()
+                } else {
+                    answer("Continued after recovery", "continued")
+                };
+                sse(response)
+            }
+        }),
+    )
+}
+
+#[tokio::test]
+async fn early_checkpoint_keeps_finished_and_partial_child_history() {
+    let child_rounds = Arc::new(AtomicUsize::new(0));
+    let (model, upstream) = spawn_model(early_checkpoint_model(Arc::clone(&child_rounds))).await;
+    let (state, directory) = stored_state(&model).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let mut body = reference("multi-agent-client-wait")["turns"][0]["request"]["body"].clone();
+    body["agent"]["model"] = json!("test-model");
+    body["stream"] = json!(false);
+    body.as_object_mut().unwrap().remove("stream_options");
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
+    let id = session["id"].as_str().unwrap();
+    let path = format!("{url}{PATH}/{id}");
+    wait_action(&client, &path).await;
+    let children = read_json(client.get(format!("{path}/subagents"))).await;
+    let child = |name: &str| {
+        children["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|child| child["name"] == name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+    };
+    let finished = read_json(client.get(format!("{path}/subagents/{}/items", child("worker")))).await;
+    let contexts = context_rows(directory.path(), id).await;
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    let count = child_rounds.load(Ordering::SeqCst);
+    let mut config = test_config(&model);
+    config.db_url = Some(format!("sqlite://{}", directory.path().join("sessions.db").display()));
+    let mut state = test_state(&config).await;
+    state.exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let path = format!("{url}{PATH}/{id}");
+    wait_idle(&client, &path).await;
+    let partial = read_json(client.get(format!("{path}/subagents/{}/items", child("slow")))).await;
+    client
+        .post(format!("{path}/events"))
+        .json(&input("Continue after recovery"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    wait_idle(&client, &path).await;
+    let after = read_json(client.get(format!("{path}/subagents/{}/items", child("worker")))).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+    assert!(finished.to_string().contains("Finished child answer"), "{finished}");
+    assert_eq!(
+        after, finished,
+        "The finished child history survives recovery without duplication"
+    );
+    assert_eq!(
+        partial["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "create_subagent_call")
+            .count(),
+        1,
+        "The checkpoint must preserve public output from the active child's completed round: {partial}"
+    );
+    assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    assert_eq!(
+        child_rounds.load(Ordering::SeqCst),
+        count,
+        "Recovery must not replay child work"
+    );
+    assert_eq!(contexts, 0, "The tree already retains model context");
 }

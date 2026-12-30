@@ -19,6 +19,7 @@ use crate::executor::ExecutorResult;
 use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
 use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
+use crate::types::agent_sessions::SessionSubagent;
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
@@ -301,7 +302,15 @@ impl AgentSessionHandler {
             })
     }
 
-    /// Lists a child's own public history, optionally scoped to one of its turns.
+    /// Lists the session's subagents and their accumulated usage.
+    /// # Errors
+    /// Returns not-found for a foreign or unknown session.
+    pub async fn subagents(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionSubagent>> {
+        self.retrieve(tenant, id).await?;
+        Ok(self.store.subagents(id).await?)
+    }
+
+    /// Retrieve the items owned by a subagent.
     /// # Errors
     /// Returns not-found for a foreign or unknown session, subagent, or turn.
     pub async fn subagent_items(
@@ -397,14 +406,7 @@ impl AgentSessionHandler {
                     .filter(|item| item.output_call_id().is_some_and(|id| calls.contains_key(id)))
                     .map(InOutItem::Input),
             );
-            for item in &mut input {
-                // The public execution ID is a Sessions address; the coordinator retains the original call ID.
-                if let InOutItem::Input(InputItem::FunctionCallOutput(output)) = item
-                    && let Some(call) = calls.get(output.call_id.as_str())
-                {
-                    output.call_id = (*call).into();
-                }
-            }
+            SessionItem::rebind_call_outputs(&mut input, &calls);
             ctx.new_input_items = input;
             return Ok(checkpoint);
         }

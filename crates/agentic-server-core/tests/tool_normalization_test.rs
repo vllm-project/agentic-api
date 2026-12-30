@@ -108,6 +108,7 @@ fn upstream_request_value(payload: RequestPayload, stream: bool) -> Value {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     };
     let upstream_request = ctx
         .enriched_request

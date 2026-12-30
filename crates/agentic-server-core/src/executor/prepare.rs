@@ -137,6 +137,7 @@ mod tests {
             conversation_id: None,
             checkpoint: Some(checkpoint),
             continuation: None,
+            approved_mcp_calls: None,
         };
         let restored = restored_loaded_tools(&mut ctx);
         assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::json!([loaded]));

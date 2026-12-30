@@ -125,7 +125,7 @@ impl TryFrom<&OutputItem> for SSEItemType {
             OutputItem::MultiAgentCall(_) => Ok(Self::MultiAgentCall),
             OutputItem::MultiAgentCallOutput(_) => Ok(Self::MultiAgentCallOutput),
             OutputItem::AgentMessage(_) => Ok(Self::AgentMessage),
-            OutputItem::Unknown => Err(()),
+            OutputItem::McpApprovalRequest(_) | OutputItem::Unknown => Err(()),
         }
     }
 }

@@ -20,13 +20,14 @@ use std::{
     time::Duration,
 };
 use tokio::sync::mpsc;
+use tokio::time::{MissedTickBehavior, interval};
 
 use super::agent_turn::{AgentExecutionState, RoundResult};
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
     gateway::emit_response_start_events,
     multi_agent::{
-        AgentRegistry, AgentState, CheckpointLimits, ClientCallError, CompactionResult, PendingClientCalls,
+        AgentPhase, AgentRegistry, AgentState, CheckpointLimits, ClientCallError, CompactionResult, PendingClientCalls,
         RegistryError, RunControlReceiver, RunOwner, ValidatedTreeCheckpoint,
         collaboration::{TranscriptSealer, attribution},
     },
@@ -42,9 +43,9 @@ use crate::executor::{
 use crate::tool::ToolSearchState;
 use crate::types::{
     agent::{AgentIdentity, AgentTurnKey},
-    agent_commands::{AgentListingStatus, CollaborationResult},
+    agent_commands::AgentListingStatus,
     agent_tree::{StoredAgent, StoredTreeSnapshot},
-    io::{InOutItem, InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
+    io::{InOutItem, InputItem, MultiAgentConfig, OutputItem},
     request_response::{RequestPayload, ResponsePayload},
 };
 use crate::utils::common::utcnow_str;
@@ -250,7 +251,7 @@ impl MultiAgentRun {
             &CheckpointLimits::for_response(self.max_retained_bytes),
         )?;
         pipeline.request.multi_agent_tree = Some(tree);
-        if let Some(session) = self.session.take() {
+        if let Some(mut session) = self.session.take() {
             pipeline.subagent_turns = session.checkpoint(&mut self.completed_items, &pipeline.tool_failures)?;
         }
         self.payload.output = self.completed_items.into_values().collect();
@@ -260,6 +261,8 @@ impl MultiAgentRun {
 
     async fn drive(&mut self, pipeline: &mut AgentPipeline, exec: &ExecutionContext) -> ExecutorResult<()> {
         let cancellation = pipeline.cancellation_token();
+        let mut input_poll = interval(Duration::from_millis(200));
+        input_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         emit_response_start_events(&self.payload, pipeline.relay_mut()).await?;
         let discovery = self
             .contexts
@@ -313,25 +316,15 @@ impl MultiAgentRun {
                         })
                         .collect::<Vec<_>>();
                     for turn in waiters {
-                        let wait = self
-                            .contexts
-                            .get_mut(&turn.agent)
-                            .expect("waiter exists")
-                            .stored
-                            .wait
-                            .take()
-                            .expect("wait exists");
-                        self.finish_action(
-                            &turn,
-                            MultiAgentAction::WaitAgent,
-                            wait.call_id,
-                            Some(CollaborationResult::Wait {
-                                message: "Agents are waiting for client tool outputs.".into(),
-                                timed_out: false,
-                            }),
-                            pipeline,
-                        )
-                        .await?;
+                        self.finish_wait(&turn, "Agents are waiting for client tool outputs.", false, pipeline)
+                            .await?;
+                        // Responses parents still await child mail. Sessions children must resume after
+                        // the root's tool result even when the root ends without sending more mail.
+                        if self.session.is_some() && !turn.agent.is_root() {
+                            self.registry
+                                .set_phase(&turn, AgentPhase::Runnable)
+                                .map_err(registry_error)?;
+                        }
                     }
                     if let Some(control) = &mut self.control {
                         control.finish();
@@ -339,6 +332,8 @@ impl MultiAgentRun {
                     break;
                 }
             }
+            // Quiescent executions use final persistence; ongoing work publishes finished children now.
+            self.publish_finished_session_turns(pipeline).await?;
             let deadline = self
                 .contexts
                 .values()
@@ -355,6 +350,10 @@ impl MultiAgentRun {
                     if let Some(completion) = completion { self.complete(completion, pipeline).await?; }
                 }
                 () = wait_until(deadline), if deadline.is_some() => {}
+                _ = input_poll.tick(),
+                    if self.session.is_some() && self.pending.awaiting_outputs().next().is_some() => {
+                    self.accept_session_input(pipeline).await?;
+                }
                 () = cancellation.cancelled(), if self.session.is_some() => {}
             }
         }

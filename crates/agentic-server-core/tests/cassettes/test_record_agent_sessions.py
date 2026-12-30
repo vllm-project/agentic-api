@@ -13,6 +13,25 @@ from record_agent_sessions import PATH, STORES, history_pages, history_retrieval
 from record_cassette import _append_turn
 
 
+def test_multi_agent_recordings_use_four_complete_provider_pairs():
+    from record_agent_sessions import GROUPS, MULTI_AGENT_SCENARIOS
+
+    directory = Path(__file__).parent / "agent_sessions"
+    groups = {group: scenarios for group, scenarios in GROUPS.items() if group.startswith("multi-agent-")}
+    assert len(groups) == 4
+    for provider in ("openai", "gateway"):
+        seen = []
+        for group, scenarios in groups.items():
+            turns = yaml.safe_load((directory / f"sessions-{group}-{provider}.yaml").read_text())["turns"]
+            recorded = list(dict.fromkeys(turn["scenario"] for turn in turns))
+            assert recorded == list(scenarios)
+            assert not any("scenario_failure" in turn for turn in turns)
+            seen.extend(recorded)
+        assert seen == list(MULTI_AGENT_SCENARIOS)
+        assert len(seen) == len(set(seen))
+        assert not (directory / f"sessions-multi-agent-{provider}.yaml").exists()
+
+
 def test_recorded_history_parity_and_separate_multi_agent_probe():
     from validate_agent_history import verify_pair
 
@@ -333,3 +352,52 @@ def test_cancel_followup_waits_for_a_new_turn_even_when_session_is_still_idle(mo
     with httpx.Client(base_url="https://example.org", transport=httpx.MockTransport(respond)) as client:
         tools(client, client, "model", cancel=True)
     assert polls == 2
+
+
+@pytest.mark.parametrize("provider", ["openai", "gateway"])
+def test_queued_interrupt_checks_order_recipient_and_child_answer(provider):
+    from record_agent_sessions import validate_queued_interrupt
+
+    path = Path(__file__).parent / f"agent_sessions/sessions-multi-agent-coordination-{provider}.yaml"
+    turns = [turn for turn in yaml.safe_load(path.read_text())["turns"]
+             if turn["scenario"] == "multi-agent-interrupt-queued"]
+    root = next(turn["response"]["body"]["data"] for turn in turns
+                if turn["request"]["headers"]["x-run-id"] == "multi-items")
+    children = [item for turn in turns
+                if turn["request"]["headers"]["x-run-id"].startswith("multi-created-child-")
+                and "/subagents/" in turn["request"]["path"] and "/turns/" not in turn["request"]["path"]
+                for item in turn["response"]["body"]["data"]]
+    validate_queued_interrupt(root, children)
+    with pytest.raises(RuntimeError, match="did not answer"):
+        validate_queued_interrupt(root, [])
+    broken = copy.deepcopy(root)
+    send = next(index for index, item in enumerate(broken) if item["type"] == "send_subagent_input_call")
+    interrupt = next(index for index, item in enumerate(broken) if item["type"] == "interrupt_subagent_call")
+    broken[send], broken[interrupt] = broken[interrupt], broken[send]
+    with pytest.raises(RuntimeError, match="must precede"):
+        validate_queued_interrupt(broken, children)
+    broken = copy.deepcopy(root)
+    broken[interrupt]["recipient_agent_id"] = "subagent_unrelated"
+    with pytest.raises(RuntimeError, match="same worker"):
+        validate_queued_interrupt(broken, children)
+
+
+@pytest.mark.parametrize("provider", ["openai", "gateway"])
+def test_child_publication_requires_a_finished_child_and_a_running_parent(provider):
+    from record_agent_sessions import validate_child_publication
+
+    path = Path(__file__).parent / f"agent_sessions/sessions-multi-agent-coordination-{provider}.yaml"
+    bodies = {turn["request"]["headers"]["x-run-id"]: turn["response"]["body"]
+              for turn in yaml.safe_load(path.read_text())["turns"]
+              if turn["scenario"] == "multi-agent-child-publication"}
+    args = [bodies[label] for label in ("publication-parent-before", "publication-child-items",
+                                      "publication-child-turn", "publication-parent-after")]
+    validate_child_publication(*args)
+    broken = copy.deepcopy(args)
+    broken[-1]["status"] = "idle"
+    with pytest.raises(RuntimeError, match="still be generating"):
+        validate_child_publication(*broken)
+    broken = copy.deepcopy(args)
+    broken[1]["data"] = []
+    with pytest.raises(RuntimeError, match="answer must be visible"):
+        validate_child_publication(*broken)

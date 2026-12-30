@@ -5,8 +5,8 @@ use std::fs::read_to_string;
 use std::sync::Arc;
 
 use agentic_core::types::agent_commands::AgentCommand;
-use agentic_core::types::io::MultiAgentAction;
 use agentic_core::types::io::ResponsesInput;
+use agentic_core::types::io::{InOutItem, InputItem, MessagePhase, MultiAgentAction};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -48,6 +48,24 @@ struct RecordedResponse {
 struct Replay {
     turns: Vec<Option<Exchange>>,
     errors: Vec<String>,
+    replayed_phases: HashMap<String, MessagePhase>,
+}
+
+impl Replay {
+    fn expected_model_request(&self, expected: &mut Value) {
+        // The trace predates explicit storage forwarding and commentary phases on public output.
+        expected.as_object_mut().unwrap().entry("store").or_insert(json!(false));
+        let input: ResponsesInput = serde_json::from_value(expected["input"].take()).unwrap();
+        let mut items = input.into_canonical_items();
+        for item in &mut items {
+            if let InOutItem::Input(InputItem::Message(message)) = item
+                && let Some(phase) = message.id.as_ref().and_then(|id| self.replayed_phases.get(id))
+            {
+                message.phase = Some(*phase);
+            }
+        }
+        expected["input"] = serde_json::to_value(items).unwrap();
+    }
 }
 
 pub struct Dependencies {
@@ -93,6 +111,7 @@ impl Dependencies {
         let state = Arc::new(Mutex::new(Replay {
             turns,
             errors: Vec::new(),
+            replayed_phases: HashMap::new(),
         }));
         let router = Router::new().fallback(replay).with_state(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -116,6 +135,19 @@ impl Dependencies {
     pub async fn assert_no_errors(&self) {
         let state = self.state.lock().await;
         assert!(state.errors.is_empty(), "dependency mismatches: {:?}", state.errors);
+    }
+
+    /// Continuation must retain the phase sent by the client, even when the old trace omitted it.
+    pub async fn expect_replayed_phases(&self, history: &[Value]) {
+        let input: ResponsesInput = serde_json::from_value(json!(history)).unwrap();
+        self.state.lock().await.replayed_phases = input
+            .into_canonical_items()
+            .into_iter()
+            .filter_map(|item| match item {
+                InOutItem::Input(InputItem::Message(message)) => message.id.zip(message.phase),
+                _ => None,
+            })
+            .collect();
     }
 
     pub async fn max_output_tokens(&self) -> Option<u64> {
@@ -337,6 +369,44 @@ fn full_history_normalization_preserves_client_call_identity() {
 }
 
 #[test]
+fn replayed_message_phases_remain_required_and_exact() {
+    for phase in [MessagePhase::Commentary, MessagePhase::FinalAnswer] {
+        let replay = Replay {
+            turns: Vec::new(),
+            errors: Vec::new(),
+            replayed_phases: HashMap::from([("msg_replayed".into(), phase)]),
+        };
+        let mut expected = json!({"input":[
+            {"type":"message", "id":"msg_replayed", "role":"assistant", "content":"Client history"},
+            {"type":"message", "id":"msg_internal", "role":"assistant", "content":"Internal history"}
+        ]});
+        replay.expected_model_request(&mut expected);
+        assert_eq!(expected["input"][0]["phase"], json!(phase));
+        assert!(expected["input"][1].get("phase").is_none());
+        let actual = expected.clone();
+        normalize_request(&mut expected);
+        let wrong = match phase {
+            MessagePhase::Commentary => MessagePhase::FinalAnswer,
+            MessagePhase::FinalAnswer => MessagePhase::Commentary,
+        };
+        for value in [None, Some(Value::Null), Some(json!(wrong))] {
+            let mut changed = actual.clone();
+            let message = changed["input"][0].as_object_mut().unwrap();
+            if let Some(value) = value {
+                message.insert("phase".into(), value);
+            } else {
+                message.remove("phase");
+            }
+            normalize_request(&mut changed);
+            assert_ne!(expected, changed, "a lost or changed client phase must fail replay");
+        }
+        let mut actual = actual;
+        normalize_request(&mut actual);
+        assert_eq!(expected, actual);
+    }
+}
+
+#[test]
 fn canonical_expected_status_does_not_mask_missing_or_changed_actual_status() {
     let recorded = json!([{"type":"function_call_output", "call_id":"call_1", "output":"result"}]);
     let input: ResponsesInput = serde_json::from_value(recorded.clone()).unwrap();
@@ -407,13 +477,7 @@ async fn replay(State(state): State<Arc<Mutex<Replay>>>, method: Method, uri: Ur
     let mut expected = turn.request.body;
     let mut actual = body.clone();
     if uri.path() == "/v1/responses" {
-        // These captures predate explicit upstream storage forwarding. Require
-        // store:false on every live model round rather than ignoring the field.
-        expected.as_object_mut().unwrap().entry("store").or_insert(json!(false));
-        // Upgrade legacy expected history through the existing canonical input
-        // contract. Actual requests must supply the resulting statuses themselves.
-        let input: ResponsesInput = serde_json::from_value(expected["input"].take()).unwrap();
-        expected["input"] = serde_json::to_value(input.into_canonical_items()).unwrap();
+        state.expected_model_request(&mut expected);
     }
     normalize_request(&mut expected);
     normalize_request(&mut actual);

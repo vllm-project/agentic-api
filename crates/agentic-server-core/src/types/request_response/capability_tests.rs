@@ -85,6 +85,25 @@ fn typed_top_logprobs_survives_mapping_round_trip_and_upstream_serialization() {
 }
 
 #[test]
+fn typed_penalties_survive_mapping_round_trip_and_upstream_serialization() {
+    let wire = json!({"model": "test", "input": "hello", "presence_penalty": 0.5, "frequency_penalty": -0.25});
+    let raw: RequestPayload<RawValue> = serde_json::from_value(wire.clone()).unwrap();
+    let request = raw
+        .try_map_text(|text| serde_json::from_str::<ResponseTextConfig>(text.get()).map(Box::new))
+        .unwrap();
+    assert!(request.extra.is_empty());
+    let restored: RequestPayload = serde_json::from_str(&serde_json::to_string(&request).unwrap()).unwrap();
+    let upstream =
+        serde_json::to_value(restored.to_upstream_request(false, &ResolvedFiles::default()).unwrap()).unwrap();
+    for field in ["presence_penalty", "frequency_penalty"] {
+        assert_eq!(upstream[field], wire[field], "{field}");
+        let mut malformed = wire.clone();
+        malformed[field] = json!("0.5");
+        assert!(serde_json::from_value::<RequestPayload>(malformed).is_err(), "{field}");
+    }
+}
+
+#[test]
 fn display_defaults_do_not_restrict_requests_but_explicit_reasoning_levels_do() {
     let caps = ModelCapabilities::new(BTreeMap::from([(
         "configured".to_owned(),

@@ -53,7 +53,7 @@ fn answer(text: &str) -> Value {
 /// A complete upstream body, as the model backend returns it.
 fn upstream_json(text: &str) -> String {
     json!({"id": "resp_upstream", "object": "response", "created_at": 1_700_000_000,
-           "model": "test-model", "status": "completed", "output": answer(text)})
+           "model": "test-model", "status": "completed", "temperature": 0.6, "output": answer(text)})
     .to_string()
 }
 
@@ -74,7 +74,7 @@ fn upstream_sse(text: &str) -> String {
                "item_id": "msg_1", "part": answer(text)[0]["content"][0]}),
         json!({"type": "response.output_item.done", "output_index": 0, "item": answer(text)[0]}),
         json!({"type": "response.completed",
-               "response": {"id": "resp_upstream", "status": "completed", "output": answer(text)}}),
+               "response": {"id": "resp_upstream", "status": "completed", "temperature": 0.6, "output": answer(text)}}),
     ]
     .iter()
     .map(|frame| format!("data: {frame}\n\n"))
@@ -812,6 +812,7 @@ async fn capability_parameters_survive_hydrate_seal_rebuild_and_persist() {
                 serde_json::to_value(snapshot.standard_fields.prompt_cache_options).unwrap(),
                 wire["prompt_cache_options"],
             );
+            assert_eq!(snapshot.standard_fields.sampling.temperature, Some(0.6));
             let next = turn("follow-up", Some(&persisted.id), &ctx).await;
             assert_eq!(replayed(&next).0, 3, "the split turn remains continuable");
             let next_request: Value = serde_json::from_str(next.request.get()).unwrap();
@@ -837,6 +838,8 @@ async fn forwarded_capability_fields_survive_hydrate_seal_rebuild() {
         "cache_salt",
         "temperature",
         "top_p",
+        "presence_penalty",
+        "frequency_penalty",
         "max_output_tokens",
         "ignore_eos",
         "parallel_tool_calls",
@@ -854,6 +857,8 @@ async fn forwarded_capability_fields_survive_hydrate_seal_rebuild() {
             "cache_salt": "tenant-a",
             "temperature": 0.5,
             "top_p": 0.9,
+            "presence_penalty": 0.5,
+            "frequency_penalty": -0.25,
             "max_output_tokens": 128,
             "ignore_eos": true,
             "parallel_tool_calls": false,

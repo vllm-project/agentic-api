@@ -103,9 +103,12 @@ impl AgentSessionHandler {
             if let Some(usage) = response.usage {
                 turn.usage = Some(turn.usage.unwrap_or_default().saturating_add(usage));
             }
+            // The shared coordinator may have admitted client results while children were running.
+            session = self.current(tenant, id).await?.0;
             // Scheduling uses published history: hosted function calls already have answers and need no client action.
             let items = self.store.items(id, true).await?;
             let answered = SessionItem::answered_calls(items.iter().map(|record| &record.item));
+            let previous_actions = session.required_actions.len();
             let mut failed_calls = false;
             for output in response.output {
                 if let Some(item) = SessionItem::from_output(output, &turn.id)? {
@@ -126,16 +129,20 @@ impl AgentSessionHandler {
             if !session.required_actions.is_empty() {
                 turn.status = TurnStatus::Waiting;
                 self.store.write_turn(turn).await?;
-                let current = self
-                    .set_status(
-                        tenant,
-                        turn,
-                        SessionStatus::RequiresAction,
-                        session.required_actions.clone(),
-                        None,
-                    )
-                    .await?;
-                channel.emit(SessionEventData::RequiresAction { session: current })?;
+                // The loop only appends new actions, so equal lengths mean the early published set is unchanged.
+                if session.status != SessionStatus::RequiresAction || previous_actions != session.required_actions.len()
+                {
+                    let current = self
+                        .set_status(
+                            tenant,
+                            turn,
+                            SessionStatus::RequiresAction,
+                            session.required_actions.clone(),
+                            None,
+                        )
+                        .await?;
+                    channel.emit(SessionEventData::RequiresAction { session: current })?;
+                }
             }
             if self.wait_for_input(context, &mut session, turn).await? {
                 return Ok(());
@@ -173,7 +180,7 @@ impl AgentSessionHandler {
                 return Ok(true);
             }
             if session.required_actions.is_empty() {
-                if pending.received {
+                if !pending.items.is_empty() {
                     if turn.status == TurnStatus::Waiting {
                         turn.status = TurnStatus::InProgress;
                         self.store.write_turn(turn).await?;

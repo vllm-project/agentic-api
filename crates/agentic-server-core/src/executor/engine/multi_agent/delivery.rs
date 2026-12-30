@@ -31,10 +31,13 @@ impl MultiAgentRun {
         final_round: bool,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<(bool, Option<String>)> {
+        let last_call = output
+            .iter()
+            .rposition(|item| matches!(item, OutputItem::FunctionCall(_)));
         let mut collaboration = false;
         let mut final_answer = String::new();
         let mut has_final_answer = false;
-        for mut item in output {
+        for (position, mut item) in output.into_iter().enumerate() {
             if let OutputItem::FunctionCall(call) = &item
                 && let Some(action) = MultiAgentAction::from_tool_name(&call.name)
             {
@@ -43,9 +46,13 @@ impl MultiAgentRun {
                 continue;
             }
             if let OutputItem::Message(message) = &mut item {
-                if final_round && !collaboration {
-                    message.phase = Some(MessagePhase::FinalAnswer);
-                }
+                message.phase = Some(
+                    if final_round && !collaboration && last_call.is_none_or(|index| position > index) {
+                        MessagePhase::FinalAnswer
+                    } else {
+                        MessagePhase::Commentary
+                    },
+                );
                 if message.phase == Some(MessagePhase::FinalAnswer) {
                     has_final_answer = true;
                     final_answer.extend(message.content.iter().map(OutputMessageContent::text));
@@ -137,27 +144,14 @@ impl MultiAgentRun {
             })
             .collect::<Vec<_>>();
         for (turn, timed_out) in ready {
-            let wait = self
-                .contexts
-                .get_mut(&turn.agent)
-                .expect("waiter exists")
-                .stored
-                .wait
-                .take()
-                .expect("waiter has wait");
-            self.finish_action(
+            self.finish_wait(
                 &turn,
-                MultiAgentAction::WaitAgent,
-                wait.call_id,
-                Some(CollaborationResult::Wait {
-                    message: if timed_out {
-                        "Wait timed out."
-                    } else {
-                        "Agent mailbox updated."
-                    }
-                    .into(),
-                    timed_out,
-                }),
+                if timed_out {
+                    "Wait timed out."
+                } else {
+                    "Agent mailbox updated."
+                },
+                timed_out,
                 pipeline,
             )
             .await?;
@@ -166,6 +160,35 @@ impl MultiAgentRun {
                 .map_err(registry_error)?;
         }
         Ok(())
+    }
+
+    /// Complete the wait's call; the scheduler decides whether to resume now or await another agent's mail.
+    pub(super) async fn finish_wait(
+        &mut self,
+        turn: &AgentTurnKey,
+        message: &str,
+        timed_out: bool,
+        pipeline: &mut AgentPipeline,
+    ) -> ExecutorResult<()> {
+        let wait = self
+            .contexts
+            .get_mut(&turn.agent)
+            .expect("waiter exists")
+            .stored
+            .wait
+            .take()
+            .expect("wait exists");
+        self.finish_action(
+            turn,
+            MultiAgentAction::WaitAgent,
+            wait.call_id,
+            Some(CollaborationResult::Wait {
+                message: message.into(),
+                timed_out,
+            }),
+            pipeline,
+        )
+        .await
     }
 
     pub(super) fn settle_turn(

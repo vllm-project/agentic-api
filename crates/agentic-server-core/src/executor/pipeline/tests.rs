@@ -55,6 +55,20 @@ fn normalized_frame(event: &Value) -> EventFrame {
 }
 
 #[test]
+fn the_final_payload_keeps_sampling_values_its_terminal_event_omits() {
+    let mut round = pipeline(Validation::Strict, &[]);
+    for event in [
+        json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress","temperature":0.6,"top_p":0.9}}),
+        json!({"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress","temperature":0.7,"top_p":null}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}),
+    ] {
+        push(&mut round, &event);
+    }
+    let sampling = round.finish("test", None).unwrap().standard_fields.sampling;
+    assert_eq!((sampling.temperature, sampling.top_p), (Some(0.7), Some(0.9)));
+}
+
+#[test]
 fn normalized_frames_preserve_assembly_translation_and_gateway_ordering() {
     let events = [
         json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),

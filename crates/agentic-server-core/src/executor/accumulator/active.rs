@@ -250,6 +250,7 @@ impl ActiveItem {
             | OutputItem::WaitForSubagentsCall(_)
             | OutputItem::InterruptSubagentCall(_)
             | OutputItem::ToolSearchOutput(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Unknown => return None,
         })
     }

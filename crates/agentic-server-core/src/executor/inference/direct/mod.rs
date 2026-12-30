@@ -40,7 +40,11 @@ pub type EventStream = BoxStream<'static, ExecutorResult<EventFrame>>;
 /// Preparation consumes the existing model-visible request projection. An
 /// implementation must reject unsupported settings before engine submission,
 /// preserve event payload/wire consistency, and make both admission and the
-/// returned stream cancellation-safe. Runtime tasks remain owned by the backend.
+/// returned stream cancellation-safe. The `response` of its lifecycle events
+/// reports the resolved sampling values, or leaves unknown ones out. A
+/// serialized `ResponsePayload` shows the API default for a value it does not
+/// hold, so remove that field from the event. Runtime tasks remain owned by the
+/// backend.
 pub trait DirectInferenceBackend: Debug + Send + Sync {
     fn generate<'a>(
         &'a self,

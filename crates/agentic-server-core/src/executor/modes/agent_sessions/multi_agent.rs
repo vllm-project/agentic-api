@@ -1,20 +1,26 @@
 //! Sessions ownership and wire presentation around the shared multi-agent coordinator.
 
+mod checkpoint;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem;
 use std::sync::Arc;
 
-use either::Either;
 use tokio::sync::Semaphore;
 
 use super::AgentSessionHandler;
+use super::SessionResult;
+use super::runtime::SessionChannel;
+use crate::executor::multi_agent::PendingClientCalls;
 use crate::executor::multi_agent::collaboration::attribution;
 use crate::executor::multi_agent::{AgentRegistry, AgentState};
 use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::agent::{AgentCompletion, AgentIdentity, AgentTurnKey};
 use crate::types::agent_commands::AgentCommand;
+use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::{
-    SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus, SubagentTurnOutput, TurnError, TurnStatus,
+    SessionEventData, SessionItem, SessionStatus, SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus,
+    SubagentTurnOutput, TurnError, TurnStatus,
 };
 use crate::types::agent_tree::StoredTreeSnapshot;
 use crate::types::io::input::SearchHistory;
@@ -117,18 +123,20 @@ impl SessionAgentRun {
     ) -> ExecutorResult<SessionSubagent> {
         let id = uuid7_str("subagent_");
         self.agents.insert(child.agent.clone(), id.clone());
-        self.start_turn(child.clone()).await?;
-        Ok(SessionSubagent {
+        let subagent = SessionSubagent {
             id,
             object: "agent.session.subagent".into(),
             session_id: self.identity.session_id.clone(),
-            name,
+            name: Some(name),
             instructions: None,
             parent_agent_id: self.agents[parent].clone(),
             status: SubagentStatus::Active,
             opened_at: utcnow_str(),
             closed_at: None,
-        })
+            usage: None,
+        };
+        self.start_turn(child.clone(), Some(&subagent)).await?;
+        Ok(subagent)
     }
 
     pub(crate) fn start_call(
@@ -234,7 +242,7 @@ impl SessionAgentRun {
         }
     }
 
-    async fn start_turn(&mut self, key: AgentTurnKey) -> ExecutorResult<()> {
+    async fn start_turn(&mut self, key: AgentTurnKey, subagent: Option<&SessionSubagent>) -> ExecutorResult<()> {
         let now = utcnow_str();
         let turn = SessionTurn {
             id: uuid7_str("turn_"),
@@ -252,7 +260,7 @@ impl SessionAgentRun {
         };
         self.handler
             .store
-            .start_subagent(&self.identity.tenant_id, &self.identity.turn_id, &turn)
+            .start_subagent(&self.identity.tenant_id, &self.identity.turn_id, &turn, subagent)
             .await?;
         self.turns.insert(key, turn);
         Ok(())
@@ -302,7 +310,7 @@ impl SessionAgentRun {
                 turn: agent.turn,
             };
             if !self.turns.contains_key(&key) && matches!(agent.state, AgentState::Active(_)) {
-                self.start_turn(key).await?;
+                self.start_turn(key, None).await?;
             }
         }
         let finished = self
@@ -334,40 +342,44 @@ impl SessionAgentRun {
         Ok(())
     }
 
-    /// Finished child turns, then unfinished ones parked with their output, for the root checkpoint transaction.
-    pub(crate) fn checkpoint(
-        mut self,
-        items: &mut BTreeMap<usize, OutputItem>,
-        failures: &HashMap<String, String>,
-    ) -> ExecutorResult<Vec<SubagentTurnOutput>> {
-        for (key, turn) in mem::take(&mut self.turns) {
-            let output = self.output(&key, turn, items, failures)?;
-            self.finished.push(output);
+    /// Apply admitted input through the same durable path as single-agent Sessions.
+    pub(crate) async fn client_input(
+        &self,
+        channel: Arc<SessionChannel>,
+        calls: &PendingClientCalls,
+    ) -> SessionResult<Vec<InOutItem>> {
+        let mut session = self
+            .handler
+            .current(&self.identity.tenant_id, &self.identity.session_id)
+            .await?
+            .0;
+        let turn = self.handler.execution_turn(&self.identity).await?;
+        let pending = self
+            .handler
+            .apply_pending(&self.identity.tenant_id, &mut session, &turn, &channel)
+            .await?;
+        if !pending.items.is_empty() && session.required_actions.is_empty() {
+            let session = self
+                .handler
+                .set_status(
+                    &self.identity.tenant_id,
+                    &turn,
+                    SessionStatus::InProgress,
+                    Vec::new(),
+                    None,
+                )
+                .await?;
+            channel.emit(SessionEventData::InProgress { session })?;
         }
-        Ok(self.finished)
-    }
-
-    fn output(
-        &mut self,
-        key: &AgentTurnKey,
-        turn: SessionTurn,
-        items: &mut BTreeMap<usize, OutputItem>,
-        failures: &HashMap<String, String>,
-    ) -> ExecutorResult<SubagentTurnOutput> {
-        let mut output = self.tool_outputs.remove(key).unwrap_or_default();
-        output.extend(
-            self.items
-                .remove(key)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|index| items.remove(&index).map(InOutItem::Output)),
-        );
-        let items = AgentSessionHandler::session_items(output, &turn.id, failures)?
-            .into_iter()
-            // Child inference context lives in the tree checkpoint; only its public transcript needs rows.
-            .filter_map(Either::left)
-            .collect();
-        Ok(SubagentTurnOutput { turn, items })
+        let mut items: Vec<_> = pending.items.into_iter().map(|item| item.data).collect();
+        if !items.is_empty() {
+            let calls: HashMap<_, _> = calls
+                .awaiting_outputs()
+                .map(|call| (execution_id(call.call_id.as_str()), call.call_id.as_str()))
+                .collect();
+            SessionItem::rebind_call_outputs(&mut items, &calls);
+        }
+        Ok(items)
     }
 }
 

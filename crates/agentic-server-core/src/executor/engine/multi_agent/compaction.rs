@@ -1,6 +1,7 @@
 //! Explicit root compaction uses the same safe-prefix plan as automatic compaction.
 use super::{MultiAgentRun, invalid, registry_error, restore_agents};
 use crate::executor::{
+    compaction::SummaryInference,
     error::ExecutorResult,
     multi_agent::{CheckpointLimits, CompactionPlan, ValidatedTreeCheckpoint, collaboration::attribution},
     pipeline::AgentPipeline,
@@ -10,7 +11,7 @@ use crate::executor::{
 };
 use crate::types::{
     agent_tree::StoredTreeSnapshot,
-    io::{CompactionItem, InOutItem, InputItem, ResponseUsage},
+    io::{CompactionItem, InOutItem, InputItem},
 };
 impl MultiAgentRun {
     // No agent tasks are running during this operation: the restored snapshot is
@@ -18,7 +19,7 @@ impl MultiAgentRun {
     pub(crate) async fn compact_root(
         pipeline: &mut AgentPipeline,
         exec: &ExecutionContext,
-    ) -> ExecutorResult<(CompactionItem, ResponseUsage, Option<String>)> {
+    ) -> ExecutorResult<(CompactionItem, SummaryInference)> {
         let auth = pipeline.upstream_headers().cloned();
         let ctx = &mut pipeline.request;
         let budget = ExecutorResponseBudget::with_limit(exec.responses_config.max_retained_bytes);
@@ -43,8 +44,7 @@ impl MultiAgentRun {
         )?
         .ok_or_else(|| invalid("no resolved root context available for compaction"))?;
         let mut result = plan.execute(exec, auth).await?;
-        let usage = result.usage();
-        let service_tier = result.window.service_tier.take();
+        let inference = std::mem::take(&mut result.window.inference);
         result.window.compaction.agent = Some(attribution(&root.identity));
         let compaction = result
             .commit(0, &mut root.history)
@@ -66,6 +66,6 @@ impl MultiAgentRun {
             },
             &CheckpointLimits::for_response(exec.responses_config.max_retained_bytes),
         )?);
-        Ok((compaction, usage, service_tier))
+        Ok((compaction, inference))
     }
 }

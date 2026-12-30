@@ -469,6 +469,15 @@ mod tests {
 
     #[tokio::test]
     async fn hidden_subagent_rounds_wait_for_a_shared_inference_slot() {
+        assert_subagent_round_capacity(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_subagent_waiting_for_capacity_does_not_start_inference() {
+        assert_subagent_round_capacity(true).await;
+    }
+
+    async fn assert_subagent_round_capacity(cancel: bool) {
         let children = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&children);
         let (url, server) = serve_model(Router::new().route(
@@ -525,12 +534,36 @@ mod tests {
         .await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(children.load(Ordering::SeqCst), 0, "the subagent waits for a slot");
+        if cancel {
+            handler
+                .submit(
+                    "owner".into(),
+                    &session.id,
+                    CreateSessionEvents {
+                        events: vec![SessionInputEvent::Cancel],
+                    },
+                    Arc::clone(&exec),
+                    HeaderMap::new(),
+                    None,
+                )
+                .await
+                .unwrap();
+            subscription = until(subscription, |data| {
+                matches!(data, SessionEventData::TurnCancelled { .. })
+            })
+            .await;
+        }
         drop(occupied);
         until(subscription, |data| matches!(data, SessionEventData::Idle { .. })).await;
-        assert_eq!(children.load(Ordering::SeqCst), 1);
+        assert_eq!(children.load(Ordering::SeqCst), usize::from(!cancel));
+        assert_eq!(handler.runtime.subagent_rounds.available_permits(), 1);
         assert_eq!(
             handler.store.turns(&session.id).await.unwrap()[0].status,
-            TurnStatus::Completed
+            if cancel {
+                TurnStatus::Cancelled
+            } else {
+                TurnStatus::Completed
+            }
         );
         handler.shutdown().await;
         server.abort();
