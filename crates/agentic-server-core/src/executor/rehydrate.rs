@@ -148,10 +148,31 @@ pub(crate) async fn rehydrate_with_continuation(
 /// Use the submitted Responses history without accessing response or conversation storage.
 fn from_responses(ctx: &mut RequestContext) -> ExecutorResult<()> {
     let items = InOutItem::into_input_items(ctx.new_input_items.clone());
-    if items.iter().any(is_search_item) {
-        CallLedger::scan(&items)?.require_answered()?;
+    if items
+        .iter()
+        .any(|item| is_search_item(item) || is_mcp_approval_item(item))
+    {
+        settle_calls(ctx, &items, items.len())?;
     }
     ctx.enriched_request.input = ResponsesInput::from(items);
+    Ok(())
+}
+
+fn is_mcp_approval_item(item: &InputItem) -> bool {
+    matches!(
+        item,
+        InputItem::McpApprovalRequest(_) | InputItem::McpApprovalResponse(_)
+    )
+}
+
+/// Refuses `items`, the turn's model input, while the client owes an answer to a synchronous call or an MCP approval
+/// request in them, and keeps the MCP calls that the last `sent` of them, this request's own, approve.
+fn settle_calls(ctx: &mut RequestContext, items: &[InputItem], sent: usize) -> ExecutorResult<()> {
+    let ledger = CallLedger::scan(items)?;
+    ledger.require_answered()?;
+    if ctx.original_request.input.has_mcp_approval_response() {
+        ctx.approved_mcp_calls = Some(ledger.approved_since(items.len().saturating_sub(sent)));
+    }
     Ok(())
 }
 
@@ -291,7 +312,8 @@ fn from_conversation(
     ctx.conversation_id.clone_from(&ctx.original_request.conversation);
     let history = mem::take(&mut checkpoint.history);
     if !restore_agent_tree(ctx, &checkpoint.metadata, exec_ctx.responses_config.max_retained_bytes)? {
-        // A turn is admitted only if it answers the history's pending call, so another turn may have answered it first.
+        // A turn is admitted only if it answers the history's pending call or approval request, so another turn may have
+        // answered it first.
         checkpoint.requires_latest = CallLedger::scan(&history)?.awaits_output();
         set_model_input(ctx, history, identity)?;
     }
@@ -303,18 +325,20 @@ fn from_conversation(
 }
 
 /// Makes the continued `history` followed by this request's own items the turn's model input, once no synchronous call
-/// in them is left unanswered. A stored computer call without actions is left out, since it asks for nothing; one this
-/// request sends is refused. `window` keeps what the turn continues: a session keeps the window after the latest
-/// compaction, which this request's items can move.
+/// and no MCP approval request in them is left unanswered. A stored computer call without actions is left out, since it
+/// asks for nothing; one this request sends is refused. `window` keeps what the turn continues: a session keeps the
+/// window after the latest compaction, which this request's items can move.
 fn set_model_input(
     ctx: &mut RequestContext,
     mut history: Vec<InputItem>,
     window: fn(Vec<InputItem>) -> Vec<InputItem>,
 ) -> ExecutorResult<()> {
     history.retain(|item| !matches!(item, InputItem::ComputerCall(call) if call.lacks_actions()));
-    history.extend(InOutItem::into_input_items(ctx.new_input_items.clone()));
+    let own = InOutItem::into_input_items(ctx.new_input_items.clone());
+    let sent = own.len();
+    history.extend(own);
     let items = window(history);
-    CallLedger::scan(&items)?.require_answered()?;
+    settle_calls(ctx, &items, sent)?;
     ctx.enriched_request.previous_response_id = None;
     ctx.enriched_request.input = ResponsesInput::from(items);
     Ok(())

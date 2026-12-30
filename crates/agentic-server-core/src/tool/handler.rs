@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use super::mcp::McpApprovalError;
 use super::registry::ToolType;
 
 use crate::types::file_search::FileSearchError;
@@ -231,6 +232,9 @@ pub enum ToolError {
     /// an `mcp` selector, the server's label or the MCP tool's name.
     #[error("{}", .selector.not_found_message(.name))]
     ToolChoiceNotFound { name: String, selector: ToolChoiceSelector },
+    /// A request's answer to an MCP approval request cannot be applied.
+    #[error(transparent)]
+    McpApproval(#[from] McpApprovalError),
 }
 
 impl ToolError {
@@ -244,6 +248,7 @@ impl ToolError {
                 | Self::UnknownCallOutput { .. }
                 | Self::UnknownParameter { .. }
                 | Self::ToolChoiceNotFound { .. }
+                | Self::McpApproval(_)
         )
     }
 
@@ -257,6 +262,7 @@ impl ToolError {
             | Self::UnknownCallOutput { .. }
             | Self::UnknownParameter { .. }
             | Self::ToolChoiceNotFound { .. }
+            | Self::McpApproval(_)
             | Self::InvalidUpstreamToolSearch
             | Self::UpstreamWithheldFunctionCall => Err(self),
         }

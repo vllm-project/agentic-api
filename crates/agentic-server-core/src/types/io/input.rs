@@ -34,6 +34,7 @@ use crate::types::event::MessageStatus;
 use crate::types::tools::names::SHELL_FUNCTION_NAME;
 
 use super::computer::{ComputerCall, ComputerCallOutputMessage};
+use super::mcp_approval::{McpApprovalRequest, McpApprovalResponse};
 use super::multi_agent::{AgentAttribution, InputAgentMessage, InputMultiAgentCall, InputMultiAgentCallOutput};
 use super::output::{
     CustomToolCall, FileSearchCall, FunctionToolCall, McpCall, McpListTools, MessagePhase, ReasoningOutput,
@@ -195,7 +196,7 @@ impl From<CustomToolCall> for InputFunctionToolCall {
     fn from(call: CustomToolCall) -> Self {
         Self {
             agent: call.agent,
-            id: function_call_item_id(&call.id),
+            id: conversions::function_call_item_id(&call.id),
             call_id: call.call_id,
             name: call.name,
             namespace: None,
@@ -210,7 +211,7 @@ impl From<ShellCall> for InputFunctionToolCall {
     fn from(call: ShellCall) -> Self {
         Self {
             agent: call.agent,
-            id: call.id.as_deref().and_then(function_call_item_id),
+            id: call.id.as_deref().and_then(conversions::function_call_item_id),
             call_id: call.call_id,
             name: SHELL_FUNCTION_NAME.to_owned(),
             namespace: None,
@@ -327,6 +328,13 @@ pub enum InputItem {
     /// an MCP server's tools were already listed. It is never sent to the model.
     #[serde(rename = "mcp_list_tools")]
     McpListTools(McpListTools),
+    /// A gated MCP call from the history. The model sees it only once it is answered: as the `mcp_call` that ran, or
+    /// as a call whose output says it was refused.
+    #[serde(rename = "mcp_approval_request")]
+    McpApprovalRequest(McpApprovalRequest),
+    /// The client's answer to an `mcp_approval_request`. The model sees the request as this answers it.
+    #[serde(rename = "mcp_approval_response")]
+    McpApprovalResponse(McpApprovalResponse),
     #[serde(rename = "compaction")]
     Compaction(CompactionItem),
     /// Codex CLI's remote-compaction V2 marker. Signals the server to run its
@@ -479,21 +487,6 @@ impl ResponsesInput {
         };
         Cow::Owned(Self::from(model))
     }
-}
-
-fn function_call_item_id(item_id: &str) -> Option<String> {
-    if item_id.is_empty() {
-        return None;
-    }
-    if let Some(suffix) = item_id
-        .strip_prefix("ctc_")
-        .or_else(|| item_id.strip_prefix("sh_"))
-        .or_else(|| item_id.strip_prefix("cu_"))
-        .filter(|suffix| !suffix.is_empty())
-    {
-        return Some(format!("fc_{suffix}"));
-    }
-    Some(item_id.to_owned())
 }
 
 #[cfg(test)]
@@ -796,12 +789,7 @@ mod tests {
 
     #[test]
     fn unmodeled_input_item_types_fail_deserialization() {
-        for kind in [
-            "image_generation_call",
-            "file_search_call",
-            "local_shell_call",
-            "mcp_approval_response",
-        ] {
+        for kind in ["image_generation_call", "file_search_call", "local_shell_call"] {
             assert!(
                 serde_json::from_value::<InputItem>(serde_json::json!({"type": kind, "id": "x"})).is_err(),
                 "{kind} must be rejected"

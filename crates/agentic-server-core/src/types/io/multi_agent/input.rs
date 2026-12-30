@@ -103,12 +103,14 @@ impl InputItem {
             Self::WebSearchCall(item) => item.agent.as_ref(),
             Self::McpCall(item) => item.agent.as_ref(),
             Self::McpListTools(item) => item.agent.as_ref(),
+            Self::McpApprovalRequest(item) => item.agent.as_ref(),
             Self::Reasoning(item) => item.agent.as_ref(),
             Self::Compaction(item) => item.agent.as_ref(),
             Self::FunctionCallOutput(_)
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::McpApprovalResponse(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
@@ -132,12 +134,14 @@ impl InputItem {
             Self::WebSearchCall(item) => item.agent.take(),
             Self::McpCall(item) => item.agent.take(),
             Self::McpListTools(item) => item.agent.take(),
+            Self::McpApprovalRequest(item) => item.agent.take(),
             Self::Reasoning(item) => item.agent.take(),
             Self::Compaction(item) => item.agent.take(),
             Self::FunctionCallOutput(_)
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::McpApprovalResponse(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }

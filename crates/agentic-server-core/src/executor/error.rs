@@ -4,7 +4,6 @@ use thiserror::Error;
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
 use crate::tool::{ToolError, UpstreamRequestError};
-use crate::types::conversations::InvalidMetadata;
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
 use crate::types::io::ClientItemError;
@@ -136,7 +135,7 @@ pub enum ExecutorError {
     InvalidMaxToolCalls(#[from] MaxToolCallsError),
     /// The request's `metadata` breaks a limit or holds a value that is not a string.
     #[error(transparent)]
-    InvalidMetadata(#[from] InvalidMetadata),
+    InvalidMetadata(#[from] crate::types::conversations::InvalidMetadata),
     /// A rejected request parameter value, with its public code and parameter name; `None` is reported as a `null`
     /// parameter.
     #[error("{message}")]
@@ -411,7 +410,8 @@ impl ExecutorError {
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
                 | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. }),
+                | ToolError::ToolChoiceNotFound { .. }
+                | ToolError::McpApproval(_)),
             ) => error.to_string(),
             other => other.to_string(),
         }
@@ -424,6 +424,7 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
+                    | ToolError::McpApproval(_)
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
@@ -449,7 +450,10 @@ impl ExecutorError {
                 | Self::UnsupportedValue { param: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileRejected { param: None, .. })
-                | Self::Tool(ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. }))
+                | Self::Tool(
+                    ToolError::McpApproval(_)
+                        | ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. })
+                )
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
         OpenAiErrorBody {

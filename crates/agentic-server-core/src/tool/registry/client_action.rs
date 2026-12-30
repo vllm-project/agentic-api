@@ -1,8 +1,11 @@
 //! Which output items end a round and wait for the client.
 
 use super::{ToolEntry, ToolRegistry};
+use crate::tool::ToolOwnership;
+use crate::types::io::McpApprovalRequest;
 use crate::types::io::output::{FunctionToolCall, OutputItem};
 use crate::types::tools::ToolSearchExecution;
+use crate::utils::uuid7_str;
 
 impl ToolRegistry {
     /// The entry that a call restored to its public form has under its bare name. A call with a namespace is the
@@ -14,14 +17,39 @@ impl ToolRegistry {
         self.lookup(&call.name)
     }
 
-    /// Whether an output item waits for the client: a function call no gateway executor owns, a client-executed
-    /// tool search, or a custom, shell or computer call.
+    /// Turns each call of a round to an MCP tool that needs approval into the `mcp_approval_request` that asks for it.
+    /// This is the only gate: a call the client approved later runs like any other. A request's ID is new, so it never
+    /// repeats an ID the model server reused.
+    pub(crate) fn request_approvals(&self, output: &mut [OutputItem]) {
+        for item in output {
+            if let OutputItem::FunctionCall(call) = item
+                && let Some(entry) = self.lookup_call(call)
+                && let ToolOwnership::Gateway(Some(binding)) = &entry.ownership
+                && binding.needs_approval
+                && let Some(tool) = binding.mcp_tool()
+            {
+                *item = OutputItem::McpApprovalRequest(McpApprovalRequest {
+                    agent: call.agent.clone(),
+                    id: uuid7_str("mcpr_"),
+                    server_label: tool.server_label.clone(),
+                    name: tool.tool_name.clone(),
+                    arguments: call.arguments.clone(),
+                });
+            }
+        }
+    }
+
+    /// Whether an output item waits for the client: a function call no gateway executor owns, an MCP approval request,
+    /// a client-executed tool search, or a custom, shell or computer call.
     #[must_use]
     pub fn requires_client_action(&self, item: &OutputItem) -> bool {
         match item {
             OutputItem::FunctionCall(call) => self.lookup_call(call).is_none_or(|entry| !entry.ownership.is_gateway()),
             OutputItem::ToolSearchCall(call) => call.execution == ToolSearchExecution::Client,
-            OutputItem::CustomToolCall(_) | OutputItem::ShellCall(_) | OutputItem::ComputerCall(_) => true,
+            OutputItem::CustomToolCall(_)
+            | OutputItem::ShellCall(_)
+            | OutputItem::ComputerCall(_)
+            | OutputItem::McpApprovalRequest(_) => true,
             OutputItem::Message(_)
             | OutputItem::ToolSearchOutput(_)
             | OutputItem::CodeInterpreterCall(_)

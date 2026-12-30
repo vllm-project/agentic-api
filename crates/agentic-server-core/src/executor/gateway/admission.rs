@@ -93,6 +93,7 @@ pub(super) fn refused_output(started: &OutputItem) -> Option<OutputItem> {
         })),
         OutputItem::McpCall(_)
         | OutputItem::McpListTools(_)
+        | OutputItem::McpApprovalRequest(_)
         | OutputItem::Message(_)
         | OutputItem::FunctionCall(_)
         | OutputItem::ToolSearchCall(_)

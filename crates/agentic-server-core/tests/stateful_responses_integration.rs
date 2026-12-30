@@ -1054,6 +1054,7 @@ async fn tool_search_store_false_manual_replay_completes_without_reusable_respon
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     };
     let error = fixture
         .exec_ctx
@@ -1126,6 +1127,7 @@ async fn test_previous_response_id_persists_inherited_tools_and_choice() {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     };
 
     let stored = fixture
@@ -1592,6 +1594,7 @@ fn lookup_context(previous_response_id: Option<String>, conversation_id: Option<
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     }
 }
 

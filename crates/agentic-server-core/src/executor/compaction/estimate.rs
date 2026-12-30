@@ -201,6 +201,12 @@ impl InputTokenEstimate {
                 self.add_text(&call.arguments);
                 self.add_optional_text(call.output.as_deref());
             }
+            InputItem::McpApprovalRequest(request) => {
+                self.add_text(&request.server_label);
+                self.add_text(&request.name);
+                self.add_text(&request.arguments);
+            }
+            InputItem::McpApprovalResponse(answer) => self.add_optional_text(answer.reason.as_deref()),
             InputItem::Compaction(compaction) => {
                 // `model_input` presents the checkpoint as one assistant output-text message.
                 self.add_text("assistant");

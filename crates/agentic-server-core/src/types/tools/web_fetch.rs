@@ -48,12 +48,14 @@ impl WebFetchToolParam {
     ///
     /// Domain lists must be arrays of strings and `max_content_tokens` a
     /// positive integer that fits 32 bits; whether the entries are usable
-    /// hosts is the handler's `validate`.
+    /// hosts is the handler's `validate`. Anthropic documents all three as
+    /// nullable, so `null` is read as omitted.
     ///
     /// # Errors
     ///
     /// Returns the field name and the shape it must have.
     pub fn from_declaration<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Result<Self, String> {
+        let field = |name: &str| field(name).filter(|value| !value.is_null());
         let domains = |name: &str| {
             field(name)
                 .map(|value| DomainFilters::list(value).ok_or_else(|| format!("{name} must be an array of strings")))
@@ -99,6 +101,14 @@ mod tests {
         let bare = WebFetchToolParam::from_declaration(|_| None).unwrap();
         assert!(bare.filters.is_none());
         assert!(bare.max_content_tokens.is_none());
+    }
+
+    #[test]
+    fn null_fields_are_read_as_omitted() {
+        let declaration = json!({"allowed_domains": null, "blocked_domains": null, "max_content_tokens": null});
+        let param = WebFetchToolParam::from_declaration(|field| declaration.get(field)).unwrap();
+        assert!(param.filters.is_none());
+        assert!(param.max_content_tokens.is_none());
     }
 
     #[test]

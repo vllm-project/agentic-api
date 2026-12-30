@@ -241,7 +241,7 @@ impl ActiveItem {
             OutputItem::MultiAgentCall(item) => Self::MultiAgentCall { item },
             OutputItem::MultiAgentCallOutput(item) => Self::MultiAgentCallOutput { item },
             OutputItem::AgentMessage(item) => Self::AgentMessage(AgentMessageState::new(item)),
-            OutputItem::ToolSearchOutput(_) | OutputItem::Unknown => return None,
+            OutputItem::ToolSearchOutput(_) | OutputItem::McpApprovalRequest(_) | OutputItem::Unknown => return None,
         })
     }
 
