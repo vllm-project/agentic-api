@@ -26,7 +26,7 @@ use crate::types::io::ResponseUsage;
 use crate::utils::common::utcnow_str;
 
 const MAX_ACTIVE_TURNS: usize = 128;
-/// Hidden subagent rounds across all sessions; each round waits for a slot instead of failing.
+/// Hidden subagent inference, including automatic compaction; work waits for a slot instead of failing.
 const MAX_SUBAGENT_ROUNDS: usize = 256;
 
 #[derive(Debug)]
@@ -425,9 +425,11 @@ mod tests {
     use crate::test_support::TestContext;
     use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
     use crate::types::io::{InOutItem, OutputItem};
+    use axum::response::IntoResponse;
     use axum::{Json, Router, routing::post};
     use serde_json::{Value, json};
     use std::fmt::Write;
+    use std::future::ready;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::task::JoinHandle;
 
@@ -469,36 +471,74 @@ mod tests {
 
     #[tokio::test]
     async fn hidden_subagent_rounds_wait_for_a_shared_inference_slot() {
-        assert_subagent_round_capacity(false).await;
+        assert_subagent_round_capacity(false, false).await;
     }
 
     #[tokio::test]
     async fn cancelling_a_subagent_waiting_for_capacity_does_not_start_inference() {
-        assert_subagent_round_capacity(true).await;
+        assert_subagent_round_capacity(true, false).await;
     }
 
-    async fn assert_subagent_round_capacity(cancel: bool) {
-        let children = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&children);
-        let (url, server) = serve_model(Router::new().route(
+    #[tokio::test]
+    async fn hidden_subagent_compaction_waits_for_a_shared_inference_slot() {
+        assert_subagent_round_capacity(false, true).await;
+    }
+
+    #[tokio::test]
+    async fn cancelling_subagent_compaction_waiting_for_capacity_does_not_start_inference() {
+        assert_subagent_round_capacity(true, true).await;
+    }
+
+    async fn subagent_capacity_model(
+        compact: bool,
+        counted: Arc<AtomicUsize>,
+        counted_summaries: Arc<AtomicUsize>,
+    ) -> (String, JoinHandle<()>) {
+        serve_model(Router::new().route(
             "/v1/responses",
             post(move |Json(request): Json<Value>| {
                 let input = request["input"].to_string();
+                if request["stream"] == false {
+                    // The root's long spawn arguments can also compact. Only the child's summary takes a child slot.
+                    let child = !input.contains("call_spawn");
+                    if child {
+                        counted_summaries.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let text = if child { "CHILD_COMPACTED" } else { "ROOT_COMPACTED call_spawn" };
+                    let response = Json(json!({
+                        "id":"resp_summary", "object":"response", "created_at":0,
+                        "model":"test-model", "status":"completed",
+                        "output":[{"type":"message", "id":"msg_summary", "role":"assistant", "status":"completed",
+                            "content":[{"type":"output_text", "text":text, "annotations":[]}]}],
+                        "usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}
+                    }))
+                    .into_response();
+                    return ready(response);
+                }
                 if input.contains("You are a subagent") {
                     counted.fetch_add(1, Ordering::SeqCst);
+                    if compact {
+                        assert!(input.contains("CHILD_COMPACTED"), "the child resumes from its summary");
+                    }
                 }
                 let item = if input.contains("You are a subagent") || input.contains("call_spawn") {
                     json!({"type":"message", "id":"msg_test", "role":"assistant", "status":"completed",
                         "content":[{"type":"output_text", "text":"Done", "annotations":[]}]})
                 } else {
                     json!({"type":"function_call", "id":"fc_spawn", "call_id":"call_spawn", "name":"spawn_agent",
-                        "arguments":json!({"task_name":"worker", "message":"Reply", "fork_turns":"none"}).to_string(),
+                        "arguments":json!({"task_name":"worker", "message":if compact { "x".repeat(500_000) } else { "Reply".into() }, "fork_turns":"none"}).to_string(),
                         "status":"completed"})
                 };
-                async move { single_item_response(&item) }
+                ready(single_item_response(&item).into_response())
             }),
         ))
-        .await;
+        .await
+    }
+
+    async fn assert_subagent_round_capacity(cancel: bool, compact: bool) {
+        let children = Arc::new(AtomicUsize::new(0));
+        let summaries = Arc::new(AtomicUsize::new(0));
+        let (url, server) = subagent_capacity_model(compact, Arc::clone(&children), Arc::clone(&summaries)).await;
         let mut exec = TestContext::new(url).build().await;
         exec.agent_sessions.runtime = Arc::new(SessionRuntime {
             subagent_rounds: Arc::new(Semaphore::new(1)),
@@ -534,6 +574,11 @@ mod tests {
         .await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(children.load(Ordering::SeqCst), 0, "the subagent waits for a slot");
+        assert_eq!(
+            summaries.load(Ordering::SeqCst),
+            0,
+            "child compaction waits for the same slot"
+        );
         if cancel {
             handler
                 .submit(
@@ -556,6 +601,7 @@ mod tests {
         drop(occupied);
         until(subscription, |data| matches!(data, SessionEventData::Idle { .. })).await;
         assert_eq!(children.load(Ordering::SeqCst), usize::from(!cancel));
+        assert_eq!(summaries.load(Ordering::SeqCst), usize::from(compact && !cancel));
         assert_eq!(handler.runtime.subagent_rounds.available_permits(), 1);
         assert_eq!(
             handler.store.turns(&session.id).await.unwrap()[0].status,

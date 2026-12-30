@@ -84,10 +84,20 @@ impl MultiAgentRun {
                 )?
             {
                 context.compacting = true;
+                // Automatic summaries perform inference and share the same child-only limit as normal rounds.
+                let slots = self
+                    .session
+                    .as_ref()
+                    .filter(|_| !turn.agent.is_root())
+                    .map(SessionAgentRun::subagent_rounds);
                 let exec = exec.clone();
                 let auth = pipeline.upstream_headers().cloned();
                 self.tasks
                     .spawn_turn(turn.clone(), async move {
+                        let _slot = match slots {
+                            Some(slots) => Some(slots.acquire_owned().await.map_err(|_| invalid("session shutdown"))?),
+                            None => None,
+                        };
                         plan.execute(&exec, auth).await.map(CompletedWork::Compaction)
                     })
                     .map_err(|error| invalid(&error.to_string()))?;

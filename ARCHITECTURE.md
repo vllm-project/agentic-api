@@ -710,7 +710,8 @@ no internal context rows; compaction is not emitted or listed as a public Sessio
 Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
 it joins child tasks and preserves completed items before the session mode settles the root turn.
 Interrupting a hidden child cancels its round at once; the root is not an interrupt target.
-Hidden child rounds share a process-wide pool of inference slots beside the per-session permit.
+Hidden child rounds and their automatic compaction share a process-wide pool of inference slots beside the per-session
+permit. Each owned task acquires its slot before inference; cancellation drops a waiting acquisition or its held permit.
 A root turn that ends without completing, through cancellation, failure, or recovery, closes the child
 turns it left running; their pending items take the visibility chosen for the root turn's items.
 Rehydration reconciles the saved tree with its owning turn's terminal status before

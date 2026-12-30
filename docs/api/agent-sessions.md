@@ -166,7 +166,8 @@ still-active children, without duplicating it on completion. A restart therefore
 that disagrees with stored child turns.
 
 `max_concurrent_subagents` accepts OpenAI's range. A session's own inference slot covers its root;
-subagent rounds across all sessions share 256 inference slots and wait for one instead of failing.
+subagent inference across all sessions, including automatic compaction, shares 256 inference slots and waits for
+one instead of failing.
 Subagent streams are never presented, so their rounds deliver no live frames.
 
 Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;

@@ -44,7 +44,7 @@ pub(crate) struct SessionAgentRun {
 }
 
 impl SessionAgentRun {
-    /// The process-wide inference slots that hidden subagent rounds share.
+    /// The process-wide inference slots shared by hidden child rounds and automatic compaction.
     pub(crate) fn subagent_rounds(&self) -> Arc<Semaphore> {
         Arc::clone(&self.handler.runtime.subagent_rounds)
     }
