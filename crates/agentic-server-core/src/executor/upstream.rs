@@ -690,6 +690,7 @@ pub(super) mod tests {
             conversation_id: None,
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         }
     }
 

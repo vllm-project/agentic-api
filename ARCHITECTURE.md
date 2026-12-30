@@ -972,7 +972,8 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   discovery lifecycle output. After stored history and the new request input are
   combined, `pending_calls.rs` validates the complete continuation's function/custom
   call sequence. A request without stored history runs the same check when its input
-  replays search items, since the ledger owns how client search calls and outputs pair;
+  replays search items or MCP approval items, since the ledger owns how client search
+  calls and outputs, and approval requests and answers, pair;
   tool search keeps only the rules it alone sees (item ids, hosted pairs, output status).
   Every call and call output must have a non-empty `call_id`, and each output must resolve
   an earlier call of the same item kind. As on `OpenAI` (the `call-ids` cassettes), a
@@ -1832,10 +1833,21 @@ The round decision remains in `engine.rs`, after gateway execution:
 
 | Decision | Condition and state transition |
 |---|---|
-| `RequiresClientAction` | At least one synchronous client-owned call exists. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
+| `RequiresClientAction` | At least one synchronous client-owned call or `mcp_approval_request` exists. Any gateway calls from the mixed round have already executed; their internal calls/results are recorded before returning. |
 | `Done` | No gateway result and no client-owned call remains, or only async client calls remain on the last permitted round or after two consecutive async-only continuations. Finalize accumulated output and usage; a multi-agent turn finishes with the calls pending. |
 | `Continue` | Gateway calls ran, or the only client calls are async (`ClientCalls`), and round budget remains. Append the upstream output plus gateway results, set `tool_choice: auto`, and infer again; pending async calls stay in the input, and `tool/async_execution.rs` adds a note after each one in the upstream copy. |
 | `Incomplete` | Gateway calls ran on the tenth round. Record the final calls/results and return `status: incomplete` instead of leaving a dangling call. |
+
+A call to an MCP tool that needs approval becomes an `mcp_approval_request` in one place, before the round looks for
+client-owned calls: `ToolRegistry::request_approvals`, right after `ensure_loaded_calls`. The next request answers it
+with an `mcp_approval_response`. History is the only approval state: `CallLedger` in `pending_calls.rs` tracks a request
+like a client-owned call, whether the items come from a stored response, a conversation or the request itself. It
+refuses a turn that does not answer every open request once, and rehydration keeps the approved requests whose call has
+not run on `RequestContext::approved_mcp_calls`. `AgentTurn::run_approved_calls` runs those before the first inference
+round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`. Answering
+approvals preserves that turn's `tool_choice` for its first inference round: `none` forbids new calls while still
+allowing an approved call to run, and `required` still requires a new model call. The selector is relaxed only after
+an inference round continues into another round.
 
 `parallel_tool_calls` is an upstream model-generation preference, not a gateway
 scheduler switch. It is forwarded to vLLM for all supported declaration mixtures and

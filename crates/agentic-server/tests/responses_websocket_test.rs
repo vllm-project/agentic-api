@@ -2426,6 +2426,7 @@ async fn test_websocket_generate_false_prewarm_redacts_mcp_runtime_credentials()
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     };
     let stored = fixture
         .state

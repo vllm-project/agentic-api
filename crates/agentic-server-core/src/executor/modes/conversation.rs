@@ -291,6 +291,7 @@ mod tests {
             conversation_id: conversation_id.map(str::to_string),
             checkpoint: None,
             continuation: None,
+            approved_mcp_calls: None,
         }
     }
 

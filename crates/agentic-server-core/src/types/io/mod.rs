@@ -6,6 +6,7 @@ pub use item::{
     ApplyInclude, ClientItemError, DeletedResponse, InOutItem, InvalidItemLimit, ItemInclude, ItemLimit, ItemOrder,
     ItemPage, ListItemsResponse,
 };
+pub mod mcp_approval;
 pub mod multi_agent;
 pub mod output;
 pub mod reasoning;
@@ -26,6 +27,7 @@ pub use input::{
     InputFunctionToolCall, InputImageContent, InputItem, InputMessage, InputMessageContent, InputTextContent,
     InputToolSearchCall, RefusalContent, ResponsesInput, ToolCallOutput, ToolOutputContent, ToolSearchOutputMessage,
 };
+pub use mcp_approval::{McpApprovalRequest, McpApprovalResponse};
 pub use multi_agent::{
     AgentAttribution, AgentMessage, AgentMessageContent, InputAgentMessage, InputMultiAgentCall,
     InputMultiAgentCallOutput, MultiAgentAction, MultiAgentCall, MultiAgentCallOutput, MultiAgentCallOutputContent,

@@ -660,6 +660,7 @@ async fn composed_upstream_request_cannot_bypass_file_validation() {
         conversation_id: None,
         checkpoint: None,
         continuation: None,
+        approved_mcp_calls: None,
     };
     let exec_ctx = TestContext::new("http://localhost:8000").build().await;
     for stream in [false, true] {
