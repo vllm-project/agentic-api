@@ -682,7 +682,8 @@ usage is aggregated from its existing turn records. The cursor selects only newl
 after that checkpoint; session admission already owns those item rows, so persistence appends only
 new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
 When the root parks for a client tool, the Sessions adapter persists its completed items and publishes
-`requires_action` immediately. While child tasks run, admitted results pass through the existing session
+`requires_action` immediately. Pending coordination items remain owned by the coordinator until completion,
+with their original relay indexes. While child tasks run, admitted results pass through the existing session
 input application and coordinator client-output router. Sessions children whose mailbox waits are
 cleared at a client-tool boundary become runnable on continuation. Responses parents retain their
 existing wait for child mail.

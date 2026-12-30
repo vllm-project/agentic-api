@@ -341,6 +341,8 @@ impl SessionAgentRun {
         let turn = self.handler.execution_turn(&self.identity).await?;
         let indexes: Vec<_> = items
             .iter()
+            // Unfinished calls still belong to the coordinator until it publishes their completion.
+            .filter(|(_, item)| !call_started(item))
             .filter_map(|(index, item)| {
                 item.agent()
                     .is_some_and(|agent| agent.agent_name == "/root")

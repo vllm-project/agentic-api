@@ -1705,7 +1705,20 @@ client-tool/history fixtures while executing against a mock Responses upstream.
 Use `--group multi-agent` to refresh the delegation pair. Delegation scenarios require actual
 subagents and completed root turns. `multi-agent-summary` covers accepted reasoning summaries;
 `multi-agent-subagents` covers non-streaming discovery, pagination, and invalid queries;
-`multi-agent-client-concurrent` covers a root client call after delegation starts and mailbox continuation. Mixed-tool scenarios also require a child web-search
+`multi-agent-client-concurrent` covers a root client call after delegation starts and mailbox continuation.
+`multi-agent-client-wait` requests parallel coordination and client calls, checks each wait's completed
+history and single completion event at its original index, then continues the session. OpenAI's recorded
+wait completes before `requires_action`; the live scripted HTTP regression also forces the overlapping
+case where the wait completes after early client-action publication. Run the scenario live with:
+
+```bash
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model YOUR_SERVED_MODEL \
+  --scenario multi-agent-client-wait
+cargo test -p agentic-server --test agent_sessions_test multi_agent::review
+```
+
+Mixed-tool scenarios also require a child web-search
 call, a child MCP call, and a root function call/result; missing execution or failed turns
 fail the recorder rather than producing a successful capture. The corresponding tests in
 `crates/agentic-server/tests/agent_sessions/multi_agent.rs` execute a local HTTP gateway,

@@ -3890,8 +3890,2938 @@ turns:
       id: sess_0b413e7aa1440a7b806b348729a47481928cdd6a79af381698
       object: agent.session.deleted
       deleted: true
-- scenario: multi-agent
+- scenario: multi-agent-client-wait
   filename: t83
+  request:
+    method: POST
+    path: /v1/agents/sessions
+    query_params: {}
+    body:
+      agent:
+        model: gpt-6-astra
+        instructions: The main agent must follow the user request. Subagents must
+          follow only their assigned task and must not create other subagents. Keep
+          answers brief.
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+        tools:
+        - type: function
+          name: get_weather
+          description: Get the weather for a city
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+      environment:
+        type: none
+      input: 'Use two separate tool-calling rounds. In the first round, only create
+        exactly one worker and give it this task: spell out the integers from 1 through
+        200 in English, without delegating or waiting for messages. Wait for the create
+        tool''s result before the second round. In that second round, emit the wait-for-subagent
+        tool and get_weather for Paris together in one parallel tool-call batch while
+        the worker runs. Do not wait for either result before emitting the other call.
+        After both finish, report the weather and confirm that the worker finished,
+        without repeating its list.'
+      metadata:
+        suite: agentic-api-sessions-parity
+      stream: true
+      stream_options:
+        include_obfuscation: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-create
+      content-type: application/json
+  response:
+    status_code: 201
+    headers:
+      content-type: text/event-stream
+    sse:
+    - 'event: agent.session.created
+
+      '
+    - 'data: {"type":"agent.session.created","event_id":"evt_563bb4ad1253445683db9cedde06f49c486fead60844427984","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","object":"agent.session","created_at":1798607545,"last_active_at":1798607545,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"The
+      main agent must follow the user request. Subagents must follow only their assigned
+      task and must not create other subagents. Keep answers brief.","tools":[{"type":"function","name":"get_weather","description":"Get
+      the weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.created
+
+      '
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_95c282a22dee1a9886ad91acb97554208c00121e2d12715a28","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","turn":{"prompt_cache_options":null,"id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","object":"agent.session.turn","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","subagent_id":null,"status":"queued","created_at":1798607545,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_44a890231de8b2353ca927cc28ede0ee2512f9dbc96e01027c","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":null,"item":{"type":"message","id":"msg_9a3a258b2f727bcd18322cdb480cc5584663f14166d85a7217","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","role":"user","content":[{"type":"input_text","text":"Use
+      two separate tool-calling rounds. In the first round, only create exactly one
+      worker and give it this task: spell out the integers from 1 through 200 in English,
+      without delegating or waiting for messages. Wait for the create tool''s result
+      before the second round. In that second round, emit the wait-for-subagent tool
+      and get_weather for Paris together in one parallel tool-call batch while the
+      worker runs. Do not wait for either result before emitting the other call. After
+      both finish, report the weather and confirm that the worker finished, without
+      repeating its list."}],"status":"completed","phase":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_26f995a721ca220c4cec9e2f938e9ac65a544c7f86368bf3df","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","object":"agent.session","created_at":1798607545,"last_active_at":1798607545,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"The
+      main agent must follow the user request. Subagents must follow only their assigned
+      task and must not create other subagents. Keep answers brief.","tools":[{"type":"function","name":"get_weather","description":"Get
+      the weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.in_progress
+
+      '
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_4f3c40040328c663f34ae5f042a457d399845903fa1d9ddeef","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","turn":{"prompt_cache_options":null,"id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","object":"agent.session.turn","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","subagent_id":null,"status":"in_progress","created_at":1798607545,"started_at":1798607547,"completed_at":null,"error":null,"usage":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1984209280ec6c355a0b37c436e266526bc524bfcb59010f62","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":0,"item":{"type":"message","id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_57934c91c3f457fd8fd690be8d266c4e87aba572b47d7bde50","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ca17fa3197f69a10bd798b6fb2f3feee5a310ccc31c8c19fb0","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"delta":"I’ll
+      create one worker, then call"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_e911c4ee13d5115a438d4137083fd24222b911fc6fa1e3e740","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"delta":"
+      the worker"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_9f49ec1d59267e8ef208d438d58de878e3bfd5aa3574465029","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"delta":"
+      wait and Paris weather tools in"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_5723c835e7dc642bf104a2469ac86e26cf643fd197a4ff3eb2","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"delta":"
+      parallel"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_9e991c963a9ea349342eea671678b36404048d712114a8f1d6","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"delta":".\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_2fc03d83846a6a483d18971bce37dc2b54f41cf6b472e2a145","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"text":"I’ll
+      create one worker, then call the worker wait and Paris weather tools in parallel.\n"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_f12788eae4d570dd7426d2b758ae329aabf7abb1475e0a25c6","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      create one worker, then call the worker wait and Paris weather tools in parallel.\n"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_6cd0258f89b292ca7269d1172d2ba126772b5bbb963cb1153c","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":0,"item":{"type":"message","id":"msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      create one worker, then call the worker wait and Paris weather tools in parallel.\n"}],"phase":"commentary"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_17907fdec58790dec72192ec7a583242c03f95ce20fb6cfdfe","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":1,"item":{"type":"create_subagent_call","id":"call_HqZA3H47pUyZWb2O7cGShK7h","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","status":"in_progress","agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_db6a7fbd021aa471a8da0107ba5bb9fd7a6924f6d43d1e25cf","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":2,"item":{"type":"wait_for_subagents_call","id":"call_fgtEScpaRhL32phrhF6zNw27","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","status":"in_progress","sender_agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.subagent.created
+
+      '
+    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_135764025acebaffa4017d81e65bc2911c0d9b98494be1987f","subagent":{"id":"subagent_2b44bf69ec2c8163feedf00bafb5ee3e","object":"agent.session.subagent","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","name":"Leibniz","instructions":null,"parent_agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","status":"active","opened_at":1798607550,"closed_at":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_14eb82a2f880064cc07bab2b5b9096cd65666dc06de10e6e3a","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":1,"item":{"type":"create_subagent_call","id":"call_HqZA3H47pUyZWb2O7cGShK7h","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","status":"completed","agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_46f70872a62bb2c2eb9c4f2383eb2370add4f83b14ee4c57c0","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":2,"item":{"type":"wait_for_subagents_call","id":"call_fgtEScpaRhL32phrhF6zNw27","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","status":"completed","sender_agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","recipient_agent_ids":[]}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_824bd1c784c01b2fa1d80cf3a432d62cdef48fcda05debfad0","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":3,"item":{"type":"function_call","id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","call_id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","name":"get_weather","arguments":{"city":"Paris"},"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.requires_action
+
+      '
+    - 'data: {"type":"agent.session.requires_action","event_id":"evt_c28a928b45b8fd662af30f3da165a48febe65f6142793d1645","session":{"spend_control":{"limit":null,"consumed":12},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","object":"agent.session","created_at":1798607545,"last_active_at":1798607559,"status":"requires_action","required_actions":[{"type":"function_call","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","call_id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","name":"get_weather","arguments":{"city":"Paris"}}],"error":null,"agent":{"id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"The
+      main agent must follow the user request. Subagents must follow only their assigned
+      task and must not create other subagents. Keep answers brief.","tools":[{"type":"function","name":"get_weather","description":"Get
+      the weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_917dad394938322d3d8738c944abac4ac9a83495587354f1b7","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":3,"item":{"type":"function_call","id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","call_id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","name":"get_weather","arguments":{"city":"Paris"},"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_2a7d5050ba3bc03da15dbd8facbf1c4c93b78cb6191f016279","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":null,"item":{"id":"fco_be2cb0049293eb924200d8785f87e76766746b4f0c8593997f","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","type":"function_call_output","call_id":"exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9","status":"completed","output":[{"type":"input_text","text":"Paris
+      is sunny, 20 C."}],"error":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_5c088139f288df22dd49b035bb6a108b1f96684e4dafe5a021","session":{"spend_control":{"limit":null,"consumed":12},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","object":"agent.session","created_at":1798607545,"last_active_at":1798607566,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"The
+      main agent must follow the user request. Subagents must follow only their assigned
+      task and must not create other subagents. Keep answers brief.","tools":[{"type":"function","name":"get_weather","description":"Get
+      the weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_602f4aa9dea17eb3aa28c983d17382ac846312611cbacaed1c","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":4,"item":{"type":"reasoning","id":"rs_0481f2236f3da82a016b3492cee20487d2aec15e2caa1c642d","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","summary":[],"status":"in_progress"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_27b2fd7241067b0945ca7149f58b3ec8be09f3e90e97bebe1d","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":4,"item":{"type":"reasoning","id":"rs_0481f2236f3da82a016b3492cee20487d2aec15e2caa1c642d","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","summary":[],"status":"completed"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.added
+
+      '
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_3a729e5d3aa0cdc8bd3515e8ca507155be69e6739b0ac61064","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":5,"item":{"type":"message","id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.added
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_b63da6a3905e6352fbb5fdcdf5ba70623eb61902539640bd82","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"part":{"type":"output_text","text":""}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_b77e8860d98c4acd0eaf4fb2b85d69aad74f319eb13d885afc","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"delta":"Paris
+      is sunny, 20°C. The worker finished spelling out 1 through 200.\n\nI called"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_43fd366a5144092432ca64afcba86ad055e49338bae6e74843","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"delta":"
+      the wait and weather tools sequentially, so I didn’t meet your parallel"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_6393682e492b41bef3b650377f1afb01dde0344f8e1cb2f96a","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"delta":"-batch
+      requirement"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_12e82d88cf01f315e5250c634cce86c49a96721e9584b4d7d9","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"delta":"."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.done
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_fca113bcf67c5804d5c217d9eb8c0630004821665bf548d8c4","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"text":"Paris
+      is sunny, 20°C. The worker finished spelling out 1 through 200.\n\nI called
+      the wait and weather tools sequentially, so I didn’t meet your parallel-batch
+      requirement."}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.content_part.done
+
+      '
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_ec3f7977028fd3e632b96173b38c396e72d7b31e1db1c9bf08","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","item_id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","output_index":5,"content_index":0,"part":{"type":"output_text","text":"Paris
+      is sunny, 20°C. The worker finished spelling out 1 through 200.\n\nI called
+      the wait and weather tools sequentially, so I didn’t meet your parallel-batch
+      requirement."}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.item.done
+
+      '
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_b804a810f48676cf4c057159df40b8bd224f0a2ec57737b273","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","output_index":5,"item":{"type":"message","id":"msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Paris
+      is sunny, 20°C. The worker finished spelling out 1 through 200.\n\nI called
+      the wait and weather tools sequentially, so I didn’t meet your parallel-batch
+      requirement."}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.completed
+
+      '
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_05a0a68ef02bcb908ebd9ef7caab5a27d0b6a59ee1098f69c7","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","turn_id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","turn":{"prompt_cache_options":null,"id":"turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b","object":"agent.session.turn","session_id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","agent_id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","subagent_id":null,"status":"completed","created_at":1798607545,"started_at":1798607547,"completed_at":1798607567,"error":null,"usage":null},"usage":null}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.idle
+
+      '
+    - 'data: {"type":"agent.session.idle","event_id":"evt_90e55b1497c361232db3868ced5a463f4c770c65a2584b63bc","session":{"spend_control":{"limit":null,"consumed":15},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6","object":"agent.session","created_at":1798607545,"last_active_at":1798607567,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"The
+      main agent must follow the user request. Subagents must follow only their assigned
+      task and must not create other subagents. Keep answers brief.","tools":[{"type":"function","name":"get_weather","description":"Get
+      the weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+
+      '
+    - '
+
+      '
+- scenario: multi-agent-client-wait
+  filename: t84
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-subagents-during-client-call
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - usage:
+          input_tokens: 10049
+          input_tokens_details:
+            cached_tokens: 9214
+          output_tokens: 1147
+          output_tokens_details:
+            reasoning_tokens: 0
+          total_tokens: 11196
+        id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+        object: agent.session.subagent
+        session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+        name: Leibniz
+        instructions: null
+        parent_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        status: active
+        opened_at: 1798607550
+        closed_at: null
+      first_id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+      last_id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t85
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_2b44bf69ec2c8163feedf00bafb5ee3e/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-child-during-client-call-0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+        turn_id: turn_597de2dd8bec2c23f7c9985edffd3ba9
+        role: assistant
+        content:
+        - type: output_text
+          text: '1. one
+
+            2. two
+
+            3. three
+
+            4. four
+
+            5. five
+
+            6. six
+
+            7. seven
+
+            8. eight
+
+            9. nine
+
+            10. ten
+
+            11. eleven
+
+            12. twelve
+
+            13. thirteen
+
+            14. fourteen
+
+            15. fifteen
+
+            16. sixteen
+
+            17. seventeen
+
+            18. eighteen
+
+            19. nineteen
+
+            20. twenty
+
+            21. twenty-one
+
+            22. twenty-two
+
+            23. twenty-three
+
+            24. twenty-four
+
+            25. twenty-five
+
+            26. twenty-six
+
+            27. twenty-seven
+
+            28. twenty-eight
+
+            29. twenty-nine
+
+            30. thirty
+
+            31. thirty-one
+
+            32. thirty-two
+
+            33. thirty-three
+
+            34. thirty-four
+
+            35. thirty-five
+
+            36. thirty-six
+
+            37. thirty-seven
+
+            38. thirty-eight
+
+            39. thirty-nine
+
+            40. forty
+
+            41. forty-one
+
+            42. forty-two
+
+            43. forty-three
+
+            44. forty-four
+
+            45. forty-five
+
+            46. forty-six
+
+            47. forty-seven
+
+            48. forty-eight
+
+            49. forty-nine
+
+            50. fifty
+
+            51. fifty-one
+
+            52. fifty-two
+
+            53. fifty-three
+
+            54. fifty-four
+
+            55. fifty-five
+
+            56. fifty-six
+
+            57. fifty-seven
+
+            58. fifty-eight
+
+            59. fifty-nine
+
+            60. sixty
+
+            61. sixty-one
+
+            62. sixty-two
+
+            63. sixty-three
+
+            64. sixty-four
+
+            65. sixty-five
+
+            66. sixty-six
+
+            67. sixty-seven
+
+            68. sixty-eight
+
+            69. sixty-nine
+
+            70. seventy
+
+            71. seventy-one
+
+            72. seventy-two
+
+            73. seventy-three
+
+            74. seventy-four
+
+            75. seventy-five
+
+            76. seventy-six
+
+            77. seventy-seven
+
+            78. seventy-eight
+
+            79. seventy-nine
+
+            80. eighty
+
+            81. eighty-one
+
+            82. eighty-two
+
+            83. eighty-three
+
+            84. eighty-four
+
+            85. eighty-five
+
+            86. eighty-six
+
+            87. eighty-seven
+
+            88. eighty-eight
+
+            89. eighty-nine
+
+            90. ninety
+
+            91. ninety-one
+
+            92. ninety-two
+
+            93. ninety-three
+
+            94. ninety-four
+
+            95. ninety-five
+
+            96. ninety-six
+
+            97. ninety-seven
+
+            98. ninety-eight
+
+            99. ninety-nine
+
+            100. one hundred
+
+            101. one hundred one
+
+            102. one hundred two
+
+            103. one hundred three
+
+            104. one hundred four
+
+            105. one hundred five
+
+            106. one hundred six
+
+            107. one hundred seven
+
+            108. one hundred eight
+
+            109. one hundred nine
+
+            110. one hundred ten
+
+            111. one hundred eleven
+
+            112. one hundred twelve
+
+            113. one hundred thirteen
+
+            114. one hundred fourteen
+
+            115. one hundred fifteen
+
+            116. one hundred sixteen
+
+            117. one hundred seventeen
+
+            118. one hundred eighteen
+
+            119. one hundred nineteen
+
+            120. one hundred twenty
+
+            121. one hundred twenty-one
+
+            122. one hundred twenty-two
+
+            123. one hundred twenty-three
+
+            124. one hundred twenty-four
+
+            125. one hundred twenty-five
+
+            126. one hundred twenty-six
+
+            127. one hundred twenty-seven
+
+            128. one hundred twenty-eight
+
+            129. one hundred twenty-nine
+
+            130. one hundred thirty
+
+            131. one hundred thirty-one
+
+            132. one hundred thirty-two
+
+            133. one hundred thirty-three
+
+            134. one hundred thirty-four
+
+            135. one hundred thirty-five
+
+            136. one hundred thirty-six
+
+            137. one hundred thirty-seven
+
+            138. one hundred thirty-eight
+
+            139. one hundred thirty-nine
+
+            140. one hundred forty
+
+            141. one hundred forty-one
+
+            142. one hundred forty-two
+
+            143. one hundred forty-three
+
+            144. one hundred forty-four
+
+            145. one hundred forty-five
+
+            146. one hundred forty-six
+
+            147. one hundred forty-seven
+
+            148. one hundred forty-eight
+
+            149. one hundred forty-nine
+
+            150. one hundred fifty
+
+            151. one hundred fifty-one
+
+            152. one hundred fifty-two
+
+            153. one hundred fifty-three
+
+            154. one hundred fifty-four
+
+            155. one hundred fifty-five
+
+            156. one hundred fifty-six
+
+            157. one hundred fifty-seven
+
+            158. one hundred fifty-eight
+
+            159. one hundred fifty-nine
+
+            160. one hundred sixty
+
+            161. one hundred sixty-one
+
+            162. one hundred sixty-two
+
+            163. one hundred sixty-three
+
+            164. one hundred sixty-four
+
+            165. one hundred sixty-five
+
+            166. one hundred sixty-six
+
+            167. one hundred sixty-seven
+
+            168. one hundred sixty-eight
+
+            169. one hundred sixty-nine
+
+            170. one hundred seventy
+
+            171. one hundred seventy-one
+
+            172. one hundred seventy-two
+
+            173. one hundred seventy-three
+
+            174. one hundred seventy-four
+
+            175. one hundred seventy-five
+
+            176. one hundred seventy-six
+
+            177. one hundred seventy-seven
+
+            178. one hundred seventy-eight
+
+            179. one hundred seventy-nine
+
+            180. one hundred eighty
+
+            181. one hundred eighty-one
+
+            182. one hundred eighty-two
+
+            183. one hundred eighty-three
+
+            184. one hundred eighty-four
+
+            185. one hundred eighty-five
+
+            186. one hundred eighty-six
+
+            187. one hundred eighty-seven
+
+            188. one hundred eighty-eight
+
+            189. one hundred eighty-nine
+
+            190. one hundred ninety
+
+            191. one hundred ninety-one
+
+            192. one hundred ninety-two
+
+            193. one hundred ninety-three
+
+            194. one hundred ninety-four
+
+            195. one hundred ninety-five
+
+            196. one hundred ninety-six
+
+            197. one hundred ninety-seven
+
+            198. one hundred ninety-eight
+
+            199. one hundred ninety-nine
+
+            200. two hundred'
+        status: completed
+        phase: final_answer
+      first_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      last_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t86
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.tool_result
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        call_id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        success: true
+        output: Paris is sunny, 20 C.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-tool-result
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: multi-agent-client-wait
+  filename: t87
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_2b44bf69ec2c8163feedf00bafb5ee3e/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+        turn_id: turn_597de2dd8bec2c23f7c9985edffd3ba9
+        role: assistant
+        content:
+        - type: output_text
+          text: '1. one
+
+            2. two
+
+            3. three
+
+            4. four
+
+            5. five
+
+            6. six
+
+            7. seven
+
+            8. eight
+
+            9. nine
+
+            10. ten
+
+            11. eleven
+
+            12. twelve
+
+            13. thirteen
+
+            14. fourteen
+
+            15. fifteen
+
+            16. sixteen
+
+            17. seventeen
+
+            18. eighteen
+
+            19. nineteen
+
+            20. twenty
+
+            21. twenty-one
+
+            22. twenty-two
+
+            23. twenty-three
+
+            24. twenty-four
+
+            25. twenty-five
+
+            26. twenty-six
+
+            27. twenty-seven
+
+            28. twenty-eight
+
+            29. twenty-nine
+
+            30. thirty
+
+            31. thirty-one
+
+            32. thirty-two
+
+            33. thirty-three
+
+            34. thirty-four
+
+            35. thirty-five
+
+            36. thirty-six
+
+            37. thirty-seven
+
+            38. thirty-eight
+
+            39. thirty-nine
+
+            40. forty
+
+            41. forty-one
+
+            42. forty-two
+
+            43. forty-three
+
+            44. forty-four
+
+            45. forty-five
+
+            46. forty-six
+
+            47. forty-seven
+
+            48. forty-eight
+
+            49. forty-nine
+
+            50. fifty
+
+            51. fifty-one
+
+            52. fifty-two
+
+            53. fifty-three
+
+            54. fifty-four
+
+            55. fifty-five
+
+            56. fifty-six
+
+            57. fifty-seven
+
+            58. fifty-eight
+
+            59. fifty-nine
+
+            60. sixty
+
+            61. sixty-one
+
+            62. sixty-two
+
+            63. sixty-three
+
+            64. sixty-four
+
+            65. sixty-five
+
+            66. sixty-six
+
+            67. sixty-seven
+
+            68. sixty-eight
+
+            69. sixty-nine
+
+            70. seventy
+
+            71. seventy-one
+
+            72. seventy-two
+
+            73. seventy-three
+
+            74. seventy-four
+
+            75. seventy-five
+
+            76. seventy-six
+
+            77. seventy-seven
+
+            78. seventy-eight
+
+            79. seventy-nine
+
+            80. eighty
+
+            81. eighty-one
+
+            82. eighty-two
+
+            83. eighty-three
+
+            84. eighty-four
+
+            85. eighty-five
+
+            86. eighty-six
+
+            87. eighty-seven
+
+            88. eighty-eight
+
+            89. eighty-nine
+
+            90. ninety
+
+            91. ninety-one
+
+            92. ninety-two
+
+            93. ninety-three
+
+            94. ninety-four
+
+            95. ninety-five
+
+            96. ninety-six
+
+            97. ninety-seven
+
+            98. ninety-eight
+
+            99. ninety-nine
+
+            100. one hundred
+
+            101. one hundred one
+
+            102. one hundred two
+
+            103. one hundred three
+
+            104. one hundred four
+
+            105. one hundred five
+
+            106. one hundred six
+
+            107. one hundred seven
+
+            108. one hundred eight
+
+            109. one hundred nine
+
+            110. one hundred ten
+
+            111. one hundred eleven
+
+            112. one hundred twelve
+
+            113. one hundred thirteen
+
+            114. one hundred fourteen
+
+            115. one hundred fifteen
+
+            116. one hundred sixteen
+
+            117. one hundred seventeen
+
+            118. one hundred eighteen
+
+            119. one hundred nineteen
+
+            120. one hundred twenty
+
+            121. one hundred twenty-one
+
+            122. one hundred twenty-two
+
+            123. one hundred twenty-three
+
+            124. one hundred twenty-four
+
+            125. one hundred twenty-five
+
+            126. one hundred twenty-six
+
+            127. one hundred twenty-seven
+
+            128. one hundred twenty-eight
+
+            129. one hundred twenty-nine
+
+            130. one hundred thirty
+
+            131. one hundred thirty-one
+
+            132. one hundred thirty-two
+
+            133. one hundred thirty-three
+
+            134. one hundred thirty-four
+
+            135. one hundred thirty-five
+
+            136. one hundred thirty-six
+
+            137. one hundred thirty-seven
+
+            138. one hundred thirty-eight
+
+            139. one hundred thirty-nine
+
+            140. one hundred forty
+
+            141. one hundred forty-one
+
+            142. one hundred forty-two
+
+            143. one hundred forty-three
+
+            144. one hundred forty-four
+
+            145. one hundred forty-five
+
+            146. one hundred forty-six
+
+            147. one hundred forty-seven
+
+            148. one hundred forty-eight
+
+            149. one hundred forty-nine
+
+            150. one hundred fifty
+
+            151. one hundred fifty-one
+
+            152. one hundred fifty-two
+
+            153. one hundred fifty-three
+
+            154. one hundred fifty-four
+
+            155. one hundred fifty-five
+
+            156. one hundred fifty-six
+
+            157. one hundred fifty-seven
+
+            158. one hundred fifty-eight
+
+            159. one hundred fifty-nine
+
+            160. one hundred sixty
+
+            161. one hundred sixty-one
+
+            162. one hundred sixty-two
+
+            163. one hundred sixty-three
+
+            164. one hundred sixty-four
+
+            165. one hundred sixty-five
+
+            166. one hundred sixty-six
+
+            167. one hundred sixty-seven
+
+            168. one hundred sixty-eight
+
+            169. one hundred sixty-nine
+
+            170. one hundred seventy
+
+            171. one hundred seventy-one
+
+            172. one hundred seventy-two
+
+            173. one hundred seventy-three
+
+            174. one hundred seventy-four
+
+            175. one hundred seventy-five
+
+            176. one hundred seventy-six
+
+            177. one hundred seventy-seven
+
+            178. one hundred seventy-eight
+
+            179. one hundred seventy-nine
+
+            180. one hundred eighty
+
+            181. one hundred eighty-one
+
+            182. one hundred eighty-two
+
+            183. one hundred eighty-three
+
+            184. one hundred eighty-four
+
+            185. one hundred eighty-five
+
+            186. one hundred eighty-six
+
+            187. one hundred eighty-seven
+
+            188. one hundred eighty-eight
+
+            189. one hundred eighty-nine
+
+            190. one hundred ninety
+
+            191. one hundred ninety-one
+
+            192. one hundred ninety-two
+
+            193. one hundred ninety-three
+
+            194. one hundred ninety-four
+
+            195. one hundred ninety-five
+
+            196. one hundred ninety-six
+
+            197. one hundred ninety-seven
+
+            198. one hundred ninety-eight
+
+            199. one hundred ninety-nine
+
+            200. two hundred'
+        status: completed
+        phase: final_answer
+      first_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      last_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t88
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_597de2dd8bec2c23f7c9985edffd3ba9
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_597de2dd8bec2c23f7c9985edffd3ba9
+      object: agent.session.turn
+      session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+      agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+      subagent_id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+      status: completed
+      created_at: 1798607551
+      started_at: 1798607551
+      completed_at: 1798607559
+      error: null
+      usage:
+        input_tokens: 10049
+        input_tokens_details:
+          cached_tokens: 9214
+        output_tokens: 1147
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 11196
+- scenario: multi-agent-client-wait
+  filename: t89
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_597de2dd8bec2c23f7c9985edffd3ba9/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-root-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: 'No managed agent resource found: turn_597de2dd8bec2c23f7c9985edffd3ba9'
+        param: null
+- scenario: multi-agent-client-wait
+  filename: t90
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_2b44bf69ec2c8163feedf00bafb5ee3e/turns/turn_597de2dd8bec2c23f7c9985edffd3ba9/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-created-child-0-turn-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+        turn_id: turn_597de2dd8bec2c23f7c9985edffd3ba9
+        role: assistant
+        content:
+        - type: output_text
+          text: '1. one
+
+            2. two
+
+            3. three
+
+            4. four
+
+            5. five
+
+            6. six
+
+            7. seven
+
+            8. eight
+
+            9. nine
+
+            10. ten
+
+            11. eleven
+
+            12. twelve
+
+            13. thirteen
+
+            14. fourteen
+
+            15. fifteen
+
+            16. sixteen
+
+            17. seventeen
+
+            18. eighteen
+
+            19. nineteen
+
+            20. twenty
+
+            21. twenty-one
+
+            22. twenty-two
+
+            23. twenty-three
+
+            24. twenty-four
+
+            25. twenty-five
+
+            26. twenty-six
+
+            27. twenty-seven
+
+            28. twenty-eight
+
+            29. twenty-nine
+
+            30. thirty
+
+            31. thirty-one
+
+            32. thirty-two
+
+            33. thirty-three
+
+            34. thirty-four
+
+            35. thirty-five
+
+            36. thirty-six
+
+            37. thirty-seven
+
+            38. thirty-eight
+
+            39. thirty-nine
+
+            40. forty
+
+            41. forty-one
+
+            42. forty-two
+
+            43. forty-three
+
+            44. forty-four
+
+            45. forty-five
+
+            46. forty-six
+
+            47. forty-seven
+
+            48. forty-eight
+
+            49. forty-nine
+
+            50. fifty
+
+            51. fifty-one
+
+            52. fifty-two
+
+            53. fifty-three
+
+            54. fifty-four
+
+            55. fifty-five
+
+            56. fifty-six
+
+            57. fifty-seven
+
+            58. fifty-eight
+
+            59. fifty-nine
+
+            60. sixty
+
+            61. sixty-one
+
+            62. sixty-two
+
+            63. sixty-three
+
+            64. sixty-four
+
+            65. sixty-five
+
+            66. sixty-six
+
+            67. sixty-seven
+
+            68. sixty-eight
+
+            69. sixty-nine
+
+            70. seventy
+
+            71. seventy-one
+
+            72. seventy-two
+
+            73. seventy-three
+
+            74. seventy-four
+
+            75. seventy-five
+
+            76. seventy-six
+
+            77. seventy-seven
+
+            78. seventy-eight
+
+            79. seventy-nine
+
+            80. eighty
+
+            81. eighty-one
+
+            82. eighty-two
+
+            83. eighty-three
+
+            84. eighty-four
+
+            85. eighty-five
+
+            86. eighty-six
+
+            87. eighty-seven
+
+            88. eighty-eight
+
+            89. eighty-nine
+
+            90. ninety
+
+            91. ninety-one
+
+            92. ninety-two
+
+            93. ninety-three
+
+            94. ninety-four
+
+            95. ninety-five
+
+            96. ninety-six
+
+            97. ninety-seven
+
+            98. ninety-eight
+
+            99. ninety-nine
+
+            100. one hundred
+
+            101. one hundred one
+
+            102. one hundred two
+
+            103. one hundred three
+
+            104. one hundred four
+
+            105. one hundred five
+
+            106. one hundred six
+
+            107. one hundred seven
+
+            108. one hundred eight
+
+            109. one hundred nine
+
+            110. one hundred ten
+
+            111. one hundred eleven
+
+            112. one hundred twelve
+
+            113. one hundred thirteen
+
+            114. one hundred fourteen
+
+            115. one hundred fifteen
+
+            116. one hundred sixteen
+
+            117. one hundred seventeen
+
+            118. one hundred eighteen
+
+            119. one hundred nineteen
+
+            120. one hundred twenty
+
+            121. one hundred twenty-one
+
+            122. one hundred twenty-two
+
+            123. one hundred twenty-three
+
+            124. one hundred twenty-four
+
+            125. one hundred twenty-five
+
+            126. one hundred twenty-six
+
+            127. one hundred twenty-seven
+
+            128. one hundred twenty-eight
+
+            129. one hundred twenty-nine
+
+            130. one hundred thirty
+
+            131. one hundred thirty-one
+
+            132. one hundred thirty-two
+
+            133. one hundred thirty-three
+
+            134. one hundred thirty-four
+
+            135. one hundred thirty-five
+
+            136. one hundred thirty-six
+
+            137. one hundred thirty-seven
+
+            138. one hundred thirty-eight
+
+            139. one hundred thirty-nine
+
+            140. one hundred forty
+
+            141. one hundred forty-one
+
+            142. one hundred forty-two
+
+            143. one hundred forty-three
+
+            144. one hundred forty-four
+
+            145. one hundred forty-five
+
+            146. one hundred forty-six
+
+            147. one hundred forty-seven
+
+            148. one hundred forty-eight
+
+            149. one hundred forty-nine
+
+            150. one hundred fifty
+
+            151. one hundred fifty-one
+
+            152. one hundred fifty-two
+
+            153. one hundred fifty-three
+
+            154. one hundred fifty-four
+
+            155. one hundred fifty-five
+
+            156. one hundred fifty-six
+
+            157. one hundred fifty-seven
+
+            158. one hundred fifty-eight
+
+            159. one hundred fifty-nine
+
+            160. one hundred sixty
+
+            161. one hundred sixty-one
+
+            162. one hundred sixty-two
+
+            163. one hundred sixty-three
+
+            164. one hundred sixty-four
+
+            165. one hundred sixty-five
+
+            166. one hundred sixty-six
+
+            167. one hundred sixty-seven
+
+            168. one hundred sixty-eight
+
+            169. one hundred sixty-nine
+
+            170. one hundred seventy
+
+            171. one hundred seventy-one
+
+            172. one hundred seventy-two
+
+            173. one hundred seventy-three
+
+            174. one hundred seventy-four
+
+            175. one hundred seventy-five
+
+            176. one hundred seventy-six
+
+            177. one hundred seventy-seven
+
+            178. one hundred seventy-eight
+
+            179. one hundred seventy-nine
+
+            180. one hundred eighty
+
+            181. one hundred eighty-one
+
+            182. one hundred eighty-two
+
+            183. one hundred eighty-three
+
+            184. one hundred eighty-four
+
+            185. one hundred eighty-five
+
+            186. one hundred eighty-six
+
+            187. one hundred eighty-seven
+
+            188. one hundred eighty-eight
+
+            189. one hundred eighty-nine
+
+            190. one hundred ninety
+
+            191. one hundred ninety-one
+
+            192. one hundred ninety-two
+
+            193. one hundred ninety-three
+
+            194. one hundred ninety-four
+
+            195. one hundred ninety-five
+
+            196. one hundred ninety-six
+
+            197. one hundred ninety-seven
+
+            198. one hundred ninety-eight
+
+            199. one hundred ninety-nine
+
+            200. two hundred'
+        status: completed
+        phase: final_answer
+      first_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      last_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t91
+  request:
+    method: POST
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/events
+    query_params: {}
+    body:
+      events:
+      - type: agent.session.input.message
+        input:
+        - role: user
+          content:
+          - type: input_text
+            text: Send an input to the same subagent asking for 23 * 29. Wait until
+              that subagent replies. Report its answer. Do not create a new subagent
+              or compute it yourself.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup
+      content-type: application/json
+  response:
+    status_code: 202
+    headers:
+      content-type: application/json
+    body: ''
+- scenario: multi-agent-client-wait
+  filename: t92
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_2b44bf69ec2c8163feedf00bafb5ee3e/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-followup-child-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+        turn_id: turn_597de2dd8bec2c23f7c9985edffd3ba9
+        role: assistant
+        content:
+        - type: output_text
+          text: '1. one
+
+            2. two
+
+            3. three
+
+            4. four
+
+            5. five
+
+            6. six
+
+            7. seven
+
+            8. eight
+
+            9. nine
+
+            10. ten
+
+            11. eleven
+
+            12. twelve
+
+            13. thirteen
+
+            14. fourteen
+
+            15. fifteen
+
+            16. sixteen
+
+            17. seventeen
+
+            18. eighteen
+
+            19. nineteen
+
+            20. twenty
+
+            21. twenty-one
+
+            22. twenty-two
+
+            23. twenty-three
+
+            24. twenty-four
+
+            25. twenty-five
+
+            26. twenty-six
+
+            27. twenty-seven
+
+            28. twenty-eight
+
+            29. twenty-nine
+
+            30. thirty
+
+            31. thirty-one
+
+            32. thirty-two
+
+            33. thirty-three
+
+            34. thirty-four
+
+            35. thirty-five
+
+            36. thirty-six
+
+            37. thirty-seven
+
+            38. thirty-eight
+
+            39. thirty-nine
+
+            40. forty
+
+            41. forty-one
+
+            42. forty-two
+
+            43. forty-three
+
+            44. forty-four
+
+            45. forty-five
+
+            46. forty-six
+
+            47. forty-seven
+
+            48. forty-eight
+
+            49. forty-nine
+
+            50. fifty
+
+            51. fifty-one
+
+            52. fifty-two
+
+            53. fifty-three
+
+            54. fifty-four
+
+            55. fifty-five
+
+            56. fifty-six
+
+            57. fifty-seven
+
+            58. fifty-eight
+
+            59. fifty-nine
+
+            60. sixty
+
+            61. sixty-one
+
+            62. sixty-two
+
+            63. sixty-three
+
+            64. sixty-four
+
+            65. sixty-five
+
+            66. sixty-six
+
+            67. sixty-seven
+
+            68. sixty-eight
+
+            69. sixty-nine
+
+            70. seventy
+
+            71. seventy-one
+
+            72. seventy-two
+
+            73. seventy-three
+
+            74. seventy-four
+
+            75. seventy-five
+
+            76. seventy-six
+
+            77. seventy-seven
+
+            78. seventy-eight
+
+            79. seventy-nine
+
+            80. eighty
+
+            81. eighty-one
+
+            82. eighty-two
+
+            83. eighty-three
+
+            84. eighty-four
+
+            85. eighty-five
+
+            86. eighty-six
+
+            87. eighty-seven
+
+            88. eighty-eight
+
+            89. eighty-nine
+
+            90. ninety
+
+            91. ninety-one
+
+            92. ninety-two
+
+            93. ninety-three
+
+            94. ninety-four
+
+            95. ninety-five
+
+            96. ninety-six
+
+            97. ninety-seven
+
+            98. ninety-eight
+
+            99. ninety-nine
+
+            100. one hundred
+
+            101. one hundred one
+
+            102. one hundred two
+
+            103. one hundred three
+
+            104. one hundred four
+
+            105. one hundred five
+
+            106. one hundred six
+
+            107. one hundred seven
+
+            108. one hundred eight
+
+            109. one hundred nine
+
+            110. one hundred ten
+
+            111. one hundred eleven
+
+            112. one hundred twelve
+
+            113. one hundred thirteen
+
+            114. one hundred fourteen
+
+            115. one hundred fifteen
+
+            116. one hundred sixteen
+
+            117. one hundred seventeen
+
+            118. one hundred eighteen
+
+            119. one hundred nineteen
+
+            120. one hundred twenty
+
+            121. one hundred twenty-one
+
+            122. one hundred twenty-two
+
+            123. one hundred twenty-three
+
+            124. one hundred twenty-four
+
+            125. one hundred twenty-five
+
+            126. one hundred twenty-six
+
+            127. one hundred twenty-seven
+
+            128. one hundred twenty-eight
+
+            129. one hundred twenty-nine
+
+            130. one hundred thirty
+
+            131. one hundred thirty-one
+
+            132. one hundred thirty-two
+
+            133. one hundred thirty-three
+
+            134. one hundred thirty-four
+
+            135. one hundred thirty-five
+
+            136. one hundred thirty-six
+
+            137. one hundred thirty-seven
+
+            138. one hundred thirty-eight
+
+            139. one hundred thirty-nine
+
+            140. one hundred forty
+
+            141. one hundred forty-one
+
+            142. one hundred forty-two
+
+            143. one hundred forty-three
+
+            144. one hundred forty-four
+
+            145. one hundred forty-five
+
+            146. one hundred forty-six
+
+            147. one hundred forty-seven
+
+            148. one hundred forty-eight
+
+            149. one hundred forty-nine
+
+            150. one hundred fifty
+
+            151. one hundred fifty-one
+
+            152. one hundred fifty-two
+
+            153. one hundred fifty-three
+
+            154. one hundred fifty-four
+
+            155. one hundred fifty-five
+
+            156. one hundred fifty-six
+
+            157. one hundred fifty-seven
+
+            158. one hundred fifty-eight
+
+            159. one hundred fifty-nine
+
+            160. one hundred sixty
+
+            161. one hundred sixty-one
+
+            162. one hundred sixty-two
+
+            163. one hundred sixty-three
+
+            164. one hundred sixty-four
+
+            165. one hundred sixty-five
+
+            166. one hundred sixty-six
+
+            167. one hundred sixty-seven
+
+            168. one hundred sixty-eight
+
+            169. one hundred sixty-nine
+
+            170. one hundred seventy
+
+            171. one hundred seventy-one
+
+            172. one hundred seventy-two
+
+            173. one hundred seventy-three
+
+            174. one hundred seventy-four
+
+            175. one hundred seventy-five
+
+            176. one hundred seventy-six
+
+            177. one hundred seventy-seven
+
+            178. one hundred seventy-eight
+
+            179. one hundred seventy-nine
+
+            180. one hundred eighty
+
+            181. one hundred eighty-one
+
+            182. one hundred eighty-two
+
+            183. one hundred eighty-three
+
+            184. one hundred eighty-four
+
+            185. one hundred eighty-five
+
+            186. one hundred eighty-six
+
+            187. one hundred eighty-seven
+
+            188. one hundred eighty-eight
+
+            189. one hundred eighty-nine
+
+            190. one hundred ninety
+
+            191. one hundred ninety-one
+
+            192. one hundred ninety-two
+
+            193. one hundred ninety-three
+
+            194. one hundred ninety-four
+
+            195. one hundred ninety-five
+
+            196. one hundred ninety-six
+
+            197. one hundred ninety-seven
+
+            198. one hundred ninety-eight
+
+            199. one hundred ninety-nine
+
+            200. two hundred'
+        status: completed
+        phase: final_answer
+      - type: reasoning
+        id: rs_046158ed55c32f81016b3492dcb6b087d2b8b782e768f9a221
+        turn_id: turn_da9e4a1289ad81e41604aab4f35f3cef
+        summary: []
+        status: completed
+      - type: message
+        id: msg_046158ed55c32f81016b3492dccca887d29090fb7cd9cb87e1
+        turn_id: turn_da9e4a1289ad81e41604aab4f35f3cef
+        role: assistant
+        content:
+        - type: output_text
+          text: '667'
+        status: completed
+        phase: final_answer
+      first_id: msg_046158ed55c32f81016b3492c16c6c87d2a0659e4a0881340a
+      last_id: msg_046158ed55c32f81016b3492dccca887d29090fb7cd9cb87e1
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t93
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-completed
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      spend_control:
+        limit: null
+        consumed: 22
+      metadata:
+        suite: agentic-api-sessions-parity
+      id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+      object: agent.session
+      created_at: 1798607545
+      last_active_at: 1798607583
+      expires_after: null
+      status: idle
+      required_actions: []
+      error: null
+      agent:
+        id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        name: null
+        model: gpt-6-astra
+        reasoning:
+          effort: medium
+          summary: null
+        text:
+          format:
+            type: text
+          verbosity: medium
+        service_tier: auto
+        instructions: The main agent must follow the user request. Subagents must
+          follow only their assigned task and must not create other subagents. Keep
+          answers brief.
+        tools:
+        - type: function
+          name: get_weather
+          description: Get the weather for a city
+          parameters:
+            type: object
+            properties:
+              city:
+                type: string
+            required:
+            - city
+            additionalProperties: false
+          defer_loading: false
+          async: false
+        multi_agent:
+          enabled: true
+          max_concurrent_subagents: 2
+        compaction:
+          async: false
+        experimental:
+          time_awareness: false
+      environment:
+        type: none
+      vault_ids: []
+      usage:
+        input_tokens: 93346
+        input_tokens_details:
+          cached_tokens: 87507
+        output_tokens: 1442
+        output_tokens_details:
+          reasoning_tokens: 22
+        total_tokens: 94788
+      review: none
+- scenario: multi-agent-client-wait
+  filename: t94
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/items
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_9a3a258b2f727bcd18322cdb480cc5584663f14166d85a7217
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: user
+        content:
+        - type: input_text
+          text: 'Use two separate tool-calling rounds. In the first round, only create
+            exactly one worker and give it this task: spell out the integers from
+            1 through 200 in English, without delegating or waiting for messages.
+            Wait for the create tool''s result before the second round. In that second
+            round, emit the wait-for-subagent tool and get_weather for Paris together
+            in one parallel tool-call batch while the worker runs. Do not wait for
+            either result before emitting the other call. After both finish, report
+            the weather and confirm that the worker finished, without repeating its
+            list.'
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll create one worker, then call the worker wait and Paris weather
+            tools in parallel.
+
+            '
+        status: completed
+        phase: commentary
+      - type: create_subagent_call
+        id: call_HqZA3H47pUyZWb2O7cGShK7h
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        status: completed
+        agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: wait_for_subagents_call
+        id: call_fgtEScpaRhL32phrhF6zNw27
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_ids: []
+      - type: function_call
+        id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        call_id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        name: get_weather
+        arguments:
+          city: Paris
+        status: completed
+      - id: fco_be2cb0049293eb924200d8785f87e76766746b4f0c8593997f
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        type: function_call_output
+        call_id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        status: completed
+        output:
+        - type: input_text
+          text: Paris is sunny, 20 C.
+        error: null
+      - type: reasoning
+        id: rs_0481f2236f3da82a016b3492cee20487d2aec15e2caa1c642d
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        summary: []
+        status: completed
+      - type: message
+        id: msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: assistant
+        content:
+        - type: output_text
+          text: 'Paris is sunny, 20°C. The worker finished spelling out 1 through
+            200.
+
+
+            I called the wait and weather tools sequentially, so I didn’t meet your
+            parallel-batch requirement.'
+        status: completed
+        phase: final_answer
+      - type: message
+        id: msg_33006489347debc817f5ad36857c92039accb8c9e792db9cb9
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0481f2236f3da82a016b3492db825087d29c5b2c152141d595
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll ask the same worker and wait for its reply.
+
+            '
+        status: completed
+        phase: commentary
+      - type: send_subagent_input_call
+        id: call_PoulBMKCE70rF8RMPOsqHKKw
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+        content: []
+      - type: wait_for_subagents_call
+        id: call_rwMQtfxtXP4bd4DmqiXPLapW
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0481f2236f3da82a016b3492de6f8087d28d2a3558d93587a5
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: assistant
+        content:
+        - type: output_text
+          text: The worker’s answer is **667**.
+        status: completed
+        phase: final_answer
+      first_id: msg_9a3a258b2f727bcd18322cdb480cc5584663f14166d85a7217
+      last_id: msg_0481f2236f3da82a016b3492de6f8087d28d2a3558d93587a5
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t95
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns
+    query_params:
+      order: asc
+      limit: '100'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turns
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - prompt_cache_options: null
+        id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        object: agent.session.turn
+        session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+        agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        subagent_id: null
+        status: completed
+        created_at: 1798607545
+        started_at: 1798607547
+        completed_at: 1798607567
+        error: null
+        usage:
+          input_tokens: 49736
+          input_tokens_details:
+            cached_tokens: 46200
+          output_tokens: 1326
+          output_tokens_details:
+            reasoning_tokens: 12
+          total_tokens: 51062
+      - prompt_cache_options: null
+        id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        object: agent.session.turn
+        session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+        agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        subagent_id: null
+        status: completed
+        created_at: 1798607577
+        started_at: 1798607578
+        completed_at: 1798607583
+        error: null
+        usage:
+          input_tokens: 43610
+          input_tokens_details:
+            cached_tokens: 41307
+          output_tokens: 116
+          output_tokens_details:
+            reasoning_tokens: 10
+          total_tokens: 43726
+      first_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+      last_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t96
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+      object: agent.session.turn
+      session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+      agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+      subagent_id: null
+      status: completed
+      created_at: 1798607545
+      started_at: 1798607547
+      completed_at: 1798607567
+      error: null
+      usage:
+        input_tokens: 49736
+        input_tokens_details:
+          cached_tokens: 46200
+        output_tokens: 1326
+        output_tokens_details:
+          reasoning_tokens: 12
+        total_tokens: 51062
+- scenario: multi-agent-client-wait
+  filename: t97
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-0-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_9a3a258b2f727bcd18322cdb480cc5584663f14166d85a7217
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: user
+        content:
+        - type: input_text
+          text: 'Use two separate tool-calling rounds. In the first round, only create
+            exactly one worker and give it this task: spell out the integers from
+            1 through 200 in English, without delegating or waiting for messages.
+            Wait for the create tool''s result before the second round. In that second
+            round, emit the wait-for-subagent tool and get_weather for Paris together
+            in one parallel tool-call batch while the worker runs. Do not wait for
+            either result before emitting the other call. After both finish, report
+            the weather and confirm that the worker finished, without repeating its
+            list.'
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0481f2236f3da82a016b3492bcb96887d2bc4ba157034101a0
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll create one worker, then call the worker wait and Paris weather
+            tools in parallel.
+
+            '
+        status: completed
+        phase: commentary
+      - type: create_subagent_call
+        id: call_HqZA3H47pUyZWb2O7cGShK7h
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        status: completed
+        agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        reasoning_effort: medium
+        model: gpt-6-astra
+        content: []
+      - type: wait_for_subagents_call
+        id: call_fgtEScpaRhL32phrhF6zNw27
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_ids: []
+      - type: function_call
+        id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        call_id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        name: get_weather
+        arguments:
+          city: Paris
+        status: completed
+      - id: fco_be2cb0049293eb924200d8785f87e76766746b4f0c8593997f
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        type: function_call_output
+        call_id: exec_d89772a4020527934a5aa8587c75885242b6d4afedebda36b9
+        status: completed
+        output:
+        - type: input_text
+          text: Paris is sunny, 20 C.
+        error: null
+      - type: reasoning
+        id: rs_0481f2236f3da82a016b3492cee20487d2aec15e2caa1c642d
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        summary: []
+        status: completed
+      - type: message
+        id: msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06
+        turn_id: turn_0082af79111b784a806b3492b9ca20819f8d0bbd783297a16b
+        role: assistant
+        content:
+        - type: output_text
+          text: 'Paris is sunny, 20°C. The worker finished spelling out 1 through
+            200.
+
+
+            I called the wait and weather tools sequentially, so I didn’t meet your
+            parallel-batch requirement.'
+        status: completed
+        phase: final_answer
+      first_id: msg_9a3a258b2f727bcd18322cdb480cc5584663f14166d85a7217
+      last_id: msg_0481f2236f3da82a016b3492cf0d8c87d283222eff9d226a06
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t98
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      prompt_cache_options: null
+      id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+      object: agent.session.turn
+      session_id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+      agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+      subagent_id: null
+      status: completed
+      created_at: 1798607577
+      started_at: 1798607578
+      completed_at: 1798607583
+      error: null
+      usage:
+        input_tokens: 43610
+        input_tokens_details:
+          cached_tokens: 41307
+        output_tokens: 116
+        output_tokens_details:
+          reasoning_tokens: 10
+        total_tokens: 43726
+- scenario: multi-agent-client-wait
+  filename: t99
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/turns/turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98/items
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-turn-1-items
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_33006489347debc817f5ad36857c92039accb8c9e792db9cb9
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: user
+        content:
+        - type: input_text
+          text: Send an input to the same subagent asking for 23 * 29. Wait until
+            that subagent replies. Report its answer. Do not create a new subagent
+            or compute it yourself.
+        status: completed
+        phase: null
+      - type: message
+        id: msg_0481f2236f3da82a016b3492db825087d29c5b2c152141d595
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: assistant
+        content:
+        - type: output_text
+          text: 'I’ll ask the same worker and wait for its reply.
+
+            '
+        status: completed
+        phase: commentary
+      - type: send_subagent_input_call
+        id: call_PoulBMKCE70rF8RMPOsqHKKw
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_id: subagent_2b44bf69ec2c8163feedf00bafb5ee3e
+        content: []
+      - type: wait_for_subagents_call
+        id: call_rwMQtfxtXP4bd4DmqiXPLapW
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        status: completed
+        sender_agent_id: agent_1bd54fd21fe34325a63b31459424162133ed471ca4fb40cfbc
+        recipient_agent_ids: []
+      - type: message
+        id: msg_0481f2236f3da82a016b3492de6f8087d28d2a3558d93587a5
+        turn_id: turn_0082af79111b784a806b3492d9e734819f900cc34e32f2df98
+        role: assistant
+        content:
+        - type: output_text
+          text: The worker’s answer is **667**.
+        status: completed
+        phase: final_answer
+      first_id: msg_33006489347debc817f5ad36857c92039accb8c9e792db9cb9
+      last_id: msg_0481f2236f3da82a016b3492de6f8087d28d2a3558d93587a5
+      has_more: false
+- scenario: multi-agent-client-wait
+  filename: t100
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-client-wait
+  filename: t101
+  request:
+    method: GET
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6/subagents/subagent_missing/turns/turn_missing/items
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-missing-child-turn-items
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: No subagent found in this session
+        param: null
+- scenario: multi-agent-client-wait
+  filename: t102
+  request:
+    method: DELETE
+    path: /v1/agents/sessions/sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: multi-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: sess_0082af79111b784a806b3492b9ca14819f838d13703faf5ea6
+      object: agent.session.deleted
+      deleted: true
+- scenario: multi-agent
+  filename: t103
   request:
     method: POST
     path: /v1/agents/sessions
@@ -3965,7 +6895,7 @@ turns:
       usage: null
       review: none
 - scenario: multi-agent
-  filename: t84
+  filename: t104
   request:
     method: POST
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/events
@@ -3993,7 +6923,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent
-  filename: t85
+  filename: t105
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7
@@ -4058,7 +6988,7 @@ turns:
         total_tokens: 74113
       review: none
 - scenario: multi-agent
-  filename: t86
+  filename: t106
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/items
@@ -4168,7 +7098,7 @@ turns:
       last_id: msg_076da2786eebf267016b32491aa9e887d293b30ec15775ea90
       has_more: false
 - scenario: multi-agent
-  filename: t87
+  filename: t107
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/turns
@@ -4231,7 +7161,7 @@ turns:
       last_id: turn_0aea2d419f8a190f806b3249152450819c9eddbee3aebcf787
       has_more: false
 - scenario: multi-agent
-  filename: t88
+  filename: t108
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/turns/turn_0aea2d419f8a190f806b32490b82b8819cbf3f2a45859baee3
@@ -4268,7 +7198,7 @@ turns:
           reasoning_tokens: 10
         total_tokens: 36720
 - scenario: multi-agent
-  filename: t89
+  filename: t109
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/turns/turn_0aea2d419f8a190f806b32490b82b8819cbf3f2a45859baee3/items
@@ -4335,7 +7265,7 @@ turns:
       last_id: msg_076da2786eebf267016b324912eb4487d28c6139c6fe618133
       has_more: false
 - scenario: multi-agent
-  filename: t90
+  filename: t110
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/turns/turn_0aea2d419f8a190f806b3249152450819c9eddbee3aebcf787
@@ -4372,7 +7302,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 37393
 - scenario: multi-agent
-  filename: t91
+  filename: t111
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/turns/turn_0aea2d419f8a190f806b3249152450819c9eddbee3aebcf787/items
@@ -4438,7 +7368,7 @@ turns:
       last_id: msg_076da2786eebf267016b32491aa9e887d293b30ec15775ea90
       has_more: false
 - scenario: multi-agent
-  filename: t92
+  filename: t112
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/subagents/subagent_missing/items
@@ -4461,7 +7391,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent
-  filename: t93
+  filename: t113
   request:
     method: GET
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7/subagents/subagent_missing/turns/turn_missing/items
@@ -4484,7 +7414,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent
-  filename: t94
+  filename: t114
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0aea2d419f8a190f806b32490b82ac819caa90778a628fd7d7
@@ -4505,7 +7435,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-stream
-  filename: t95
+  filename: t115
   request:
     method: POST
     path: /v1/agents/sessions
@@ -4769,7 +7699,7 @@ turns:
 
       '
 - scenario: multi-agent-stream
-  filename: t96
+  filename: t116
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/subagents/subagent_3040e2cca9e278f7f70253b7152516ef/items
@@ -4807,7 +7737,7 @@ turns:
       last_id: msg_09ac0a456d7080e0016b324930cc3087d2909a7f8f3be43ad1
       has_more: false
 - scenario: multi-agent-stream
-  filename: t97
+  filename: t117
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_274d1862ab1edf1e94a116a582129043
@@ -4844,7 +7774,7 @@ turns:
           reasoning_tokens: 13
         total_tokens: 9121
 - scenario: multi-agent-stream
-  filename: t98
+  filename: t118
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_274d1862ab1edf1e94a116a582129043/items
@@ -4867,7 +7797,7 @@ turns:
         message: 'No managed agent resource found: turn_274d1862ab1edf1e94a116a582129043'
         param: null
 - scenario: multi-agent-stream
-  filename: t99
+  filename: t119
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/subagents/subagent_3040e2cca9e278f7f70253b7152516ef/turns/turn_274d1862ab1edf1e94a116a582129043/items
@@ -4904,7 +7834,7 @@ turns:
       last_id: rs_09ac0a456d7080e0016b324930867c87d2a6b5c3e87b4446de
       has_more: false
 - scenario: multi-agent-stream
-  filename: t100
+  filename: t120
   request:
     method: POST
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/events
@@ -4932,7 +7862,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-stream
-  filename: t101
+  filename: t121
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/subagents/subagent_3040e2cca9e278f7f70253b7152516ef/items
@@ -4979,7 +7909,7 @@ turns:
       last_id: msg_09ac0a456d7080e0016b32493d740487d28b77d0c93b482539
       has_more: false
 - scenario: multi-agent-stream
-  filename: t102
+  filename: t122
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394
@@ -5044,7 +7974,7 @@ turns:
         total_tokens: 74119
       review: none
 - scenario: multi-agent-stream
-  filename: t103
+  filename: t123
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/items
@@ -5154,7 +8084,7 @@ turns:
       last_id: msg_0bb9630e706c3de5016b32493e91c887d2ad732ffa0cf0f05e
       has_more: false
 - scenario: multi-agent-stream
-  filename: t104
+  filename: t124
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns
@@ -5217,7 +8147,7 @@ turns:
       last_id: turn_05d50a4d6a7b57cd806b32493a6024819fa30c77d12ffad491
       has_more: false
 - scenario: multi-agent-stream
-  filename: t105
+  filename: t125
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_05d50a4d6a7b57cd806b32492b3748819fa4ee8987522aa24b
@@ -5254,7 +8184,7 @@ turns:
           reasoning_tokens: 13
         total_tokens: 36723
 - scenario: multi-agent-stream
-  filename: t106
+  filename: t126
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_05d50a4d6a7b57cd806b32492b3748819fa4ee8987522aa24b/items
@@ -5321,7 +8251,7 @@ turns:
       last_id: msg_0bb9630e706c3de5016b3249335d8887d299eba0a1dcd68b88
       has_more: false
 - scenario: multi-agent-stream
-  filename: t107
+  filename: t127
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_05d50a4d6a7b57cd806b32493a6024819fa30c77d12ffad491
@@ -5358,7 +8288,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 37396
 - scenario: multi-agent-stream
-  filename: t108
+  filename: t128
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/turns/turn_05d50a4d6a7b57cd806b32493a6024819fa30c77d12ffad491/items
@@ -5424,7 +8354,7 @@ turns:
       last_id: msg_0bb9630e706c3de5016b32493e91c887d2ad732ffa0cf0f05e
       has_more: false
 - scenario: multi-agent-stream
-  filename: t109
+  filename: t129
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/subagents/subagent_missing/items
@@ -5447,7 +8377,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-stream
-  filename: t110
+  filename: t130
   request:
     method: GET
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394/subagents/subagent_missing/turns/turn_missing/items
@@ -5470,7 +8400,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-stream
-  filename: t111
+  filename: t131
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_05d50a4d6a7b57cd806b32492b3738819f8e303ab7021cf394
@@ -5491,7 +8421,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-tools
-  filename: t112
+  filename: t132
   request:
     method: POST
     path: /v1/agents/sessions
@@ -5951,7 +8881,7 @@ turns:
 
       '
 - scenario: multi-agent-tools
-  filename: t113
+  filename: t133
   request:
     method: POST
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/events
@@ -5976,7 +8906,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-tools
-  filename: t114
+  filename: t134
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/items
@@ -6017,7 +8947,7 @@ turns:
       last_id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
       has_more: false
 - scenario: multi-agent-tools
-  filename: t115
+  filename: t135
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9
@@ -6054,7 +8984,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 27532
 - scenario: multi-agent-tools
-  filename: t116
+  filename: t136
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9/items
@@ -6077,7 +9007,7 @@ turns:
         message: 'No managed agent resource found: turn_ab4e241b6073800ab97fd0890c12c5c9'
         param: null
 - scenario: multi-agent-tools
-  filename: t117
+  filename: t137
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9/items
@@ -6117,7 +9047,7 @@ turns:
       last_id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
       has_more: false
 - scenario: multi-agent-tools
-  filename: t118
+  filename: t138
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/items
@@ -6197,7 +9127,7 @@ turns:
       last_id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
       has_more: false
 - scenario: multi-agent-tools
-  filename: t119
+  filename: t139
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6
@@ -6234,7 +9164,7 @@ turns:
           reasoning_tokens: 60
         total_tokens: 50673
 - scenario: multi-agent-tools
-  filename: t120
+  filename: t140
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6/items
@@ -6257,7 +9187,7 @@ turns:
         message: 'No managed agent resource found: turn_b54d47ff7a43080ed69d73e92afbf7f6'
         param: null
 - scenario: multi-agent-tools
-  filename: t121
+  filename: t141
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6/items
@@ -6336,7 +9266,7 @@ turns:
       last_id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
       has_more: false
 - scenario: multi-agent-tools
-  filename: t122
+  filename: t142
   request:
     method: POST
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/events
@@ -6364,7 +9294,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-tools
-  filename: t123
+  filename: t143
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/items
@@ -6405,7 +9335,7 @@ turns:
       last_id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
       has_more: false
 - scenario: multi-agent-tools
-  filename: t124
+  filename: t144
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/items
@@ -6499,7 +9429,7 @@ turns:
       last_id: msg_05f47a255ce8ab6c016b324971015887d2b3046bd30f5e6ff2
       has_more: false
 - scenario: multi-agent-tools
-  filename: t125
+  filename: t145
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
@@ -6593,7 +9523,7 @@ turns:
         total_tokens: 181875
       review: none
 - scenario: multi-agent-tools
-  filename: t126
+  filename: t146
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/items
@@ -6745,7 +9675,7 @@ turns:
       last_id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
       has_more: false
 - scenario: multi-agent-tools
-  filename: t127
+  filename: t147
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns
@@ -6808,7 +9738,7 @@ turns:
       last_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
       has_more: false
 - scenario: multi-agent-tools
-  filename: t128
+  filename: t148
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
@@ -6845,7 +9775,7 @@ turns:
           reasoning_tokens: 60
         total_tokens: 133799
 - scenario: multi-agent-tools
-  filename: t129
+  filename: t149
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951/items
@@ -6946,7 +9876,7 @@ turns:
       last_id: msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15
       has_more: false
 - scenario: multi-agent-tools
-  filename: t130
+  filename: t150
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
@@ -6983,7 +9913,7 @@ turns:
           reasoning_tokens: 24
         total_tokens: 48076
 - scenario: multi-agent-tools
-  filename: t131
+  filename: t151
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0/items
@@ -7057,7 +9987,7 @@ turns:
       last_id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
       has_more: false
 - scenario: multi-agent-tools
-  filename: t132
+  filename: t152
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_missing/items
@@ -7080,7 +10010,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-tools
-  filename: t133
+  filename: t153
   request:
     method: GET
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_missing/turns/turn_missing/items
@@ -7103,7 +10033,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-tools
-  filename: t134
+  filename: t154
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
@@ -7124,7 +10054,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-tool-error
-  filename: t135
+  filename: t155
   request:
     method: POST
     path: /v1/agents/sessions
@@ -7600,7 +10530,7 @@ turns:
 
       '
 - scenario: multi-agent-tool-error
-  filename: t136
+  filename: t156
   request:
     method: POST
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/events
@@ -7625,7 +10555,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-tool-error
-  filename: t137
+  filename: t157
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_68cb5fec5d9704ad38c8fceaedaff686/items
@@ -7692,7 +10622,7 @@ turns:
       last_id: msg_00a9acbb5a645238016b324991910087d2b871563f0978ba85
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t138
+  filename: t158
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_d928def1e3e10c3bf17971a897d60270
@@ -7729,7 +10659,7 @@ turns:
           reasoning_tokens: 29
         total_tokens: 49817
 - scenario: multi-agent-tool-error
-  filename: t139
+  filename: t159
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_d928def1e3e10c3bf17971a897d60270/items
@@ -7752,7 +10682,7 @@ turns:
         message: 'No managed agent resource found: turn_d928def1e3e10c3bf17971a897d60270'
         param: null
 - scenario: multi-agent-tool-error
-  filename: t140
+  filename: t160
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_68cb5fec5d9704ad38c8fceaedaff686/turns/turn_d928def1e3e10c3bf17971a897d60270/items
@@ -7818,7 +10748,7 @@ turns:
       last_id: exec_e33ba3c885f11df5e49040017139053fc8629e05865b3eabf7
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t141
+  filename: t161
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_ca8ae579072a978b513e111bdc279a08/items
@@ -7859,7 +10789,7 @@ turns:
       last_id: msg_082f25c288a9db6f016b32498caf7887d2a20586e9e329cc0e
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t142
+  filename: t162
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_2ee61e412dc0df71410f0ed8dc8b34af
@@ -7896,7 +10826,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 27530
 - scenario: multi-agent-tool-error
-  filename: t143
+  filename: t163
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_2ee61e412dc0df71410f0ed8dc8b34af/items
@@ -7919,7 +10849,7 @@ turns:
         message: 'No managed agent resource found: turn_2ee61e412dc0df71410f0ed8dc8b34af'
         param: null
 - scenario: multi-agent-tool-error
-  filename: t144
+  filename: t164
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_ca8ae579072a978b513e111bdc279a08/turns/turn_2ee61e412dc0df71410f0ed8dc8b34af/items
@@ -7959,7 +10889,7 @@ turns:
       last_id: exec_75cc9824d11aa99860b1dd20cc40fbb7ab2b93ed27ec872363
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t145
+  filename: t165
   request:
     method: POST
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/events
@@ -7987,7 +10917,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-tool-error
-  filename: t146
+  filename: t166
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_68cb5fec5d9704ad38c8fceaedaff686/items
@@ -8068,7 +10998,7 @@ turns:
       last_id: msg_00a9acbb5a645238016b3249a1d41087d28e13e2a871c02892
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t147
+  filename: t167
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_ca8ae579072a978b513e111bdc279a08/items
@@ -8109,7 +11039,7 @@ turns:
       last_id: msg_082f25c288a9db6f016b32498caf7887d2a20586e9e329cc0e
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t148
+  filename: t168
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d
@@ -8203,7 +11133,7 @@ turns:
         total_tokens: 180590
       review: none
 - scenario: multi-agent-tool-error
-  filename: t149
+  filename: t169
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/items
@@ -8350,7 +11280,7 @@ turns:
       last_id: msg_059a710c9c49567b016b3249a2fd2c87d292028c116b15b60d
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t150
+  filename: t170
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns
@@ -8413,7 +11343,7 @@ turns:
       last_id: turn_07b652df8c3653b3806b32499e6ac0819fb1858647bb3d1676
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t151
+  filename: t171
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_07b652df8c3653b3806b324985d410819f993c010f83fc0328
@@ -8450,7 +11380,7 @@ turns:
           reasoning_tokens: 29
         total_tokens: 132946
 - scenario: multi-agent-tool-error
-  filename: t152
+  filename: t172
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_07b652df8c3653b3806b324985d410819f993c010f83fc0328/items
@@ -8549,7 +11479,7 @@ turns:
       last_id: msg_059a710c9c49567b016b32499297dc87d287d355666d16c3a9
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t153
+  filename: t173
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_07b652df8c3653b3806b32499e6ac0819fb1858647bb3d1676
@@ -8586,7 +11516,7 @@ turns:
           reasoning_tokens: 21
         total_tokens: 47644
 - scenario: multi-agent-tool-error
-  filename: t154
+  filename: t174
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/turns/turn_07b652df8c3653b3806b32499e6ac0819fb1858647bb3d1676/items
@@ -8657,7 +11587,7 @@ turns:
       last_id: msg_059a710c9c49567b016b3249a2fd2c87d292028c116b15b60d
       has_more: false
 - scenario: multi-agent-tool-error
-  filename: t155
+  filename: t175
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_missing/items
@@ -8680,7 +11610,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-tool-error
-  filename: t156
+  filename: t176
   request:
     method: GET
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d/subagents/subagent_missing/turns/turn_missing/items
@@ -8703,7 +11633,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-tool-error
-  filename: t157
+  filename: t177
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_07b652df8c3653b3806b324985d404819fae67c4c2c1b89d4d
@@ -8724,7 +11654,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-deferred-tools
-  filename: t158
+  filename: t178
   request:
     method: POST
     path: /v1/agents/sessions
@@ -11118,7 +14048,7 @@ turns:
 
       '
 - scenario: multi-agent-deferred-tools
-  filename: t159
+  filename: t179
   request:
     method: POST
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/events
@@ -11143,7 +14073,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-deferred-tools
-  filename: t160
+  filename: t180
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/subagents/subagent_44324f3ec6f9e02c002a0edc38b95425/items
@@ -11305,7 +14235,7 @@ turns:
       last_id: msg_05e6a41ba6077986016b325506b55887d2ae3b8c2b2373ae22
       has_more: true
 - scenario: multi-agent-deferred-tools
-  filename: t161
+  filename: t181
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_62c76348340744fd3b737095e6290a88
@@ -11342,7 +14272,7 @@ turns:
           reasoning_tokens: 349
         total_tokens: 498526
 - scenario: multi-agent-deferred-tools
-  filename: t162
+  filename: t182
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_62c76348340744fd3b737095e6290a88/items
@@ -11365,7 +14295,7 @@ turns:
         message: 'No managed agent resource found: turn_62c76348340744fd3b737095e6290a88'
         param: null
 - scenario: multi-agent-deferred-tools
-  filename: t163
+  filename: t183
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/subagents/subagent_44324f3ec6f9e02c002a0edc38b95425/turns/turn_62c76348340744fd3b737095e6290a88/items
@@ -11536,7 +14466,7 @@ turns:
       last_id: msg_05e6a41ba6077986016b325574ee1487d2b1199e47a13e4ae5
       has_more: true
 - scenario: multi-agent-deferred-tools
-  filename: t164
+  filename: t184
   request:
     method: POST
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/events
@@ -11564,7 +14494,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-deferred-tools
-  filename: t165
+  filename: t185
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/subagents/subagent_44324f3ec6f9e02c002a0edc38b95425/items
@@ -11726,7 +14656,7 @@ turns:
       last_id: msg_05e6a41ba6077986016b325506b55887d2ae3b8c2b2373ae22
       has_more: true
 - scenario: multi-agent-deferred-tools
-  filename: t166
+  filename: t186
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd
@@ -11804,7 +14734,7 @@ turns:
         total_tokens: 794628
       review: none
 - scenario: multi-agent-deferred-tools
-  filename: t167
+  filename: t187
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/items
@@ -12308,7 +15238,7 @@ turns:
       last_id: msg_094be174d9a9a18f016b32573a832487d29c0dc585b2541513
       has_more: false
 - scenario: multi-agent-deferred-tools
-  filename: t168
+  filename: t188
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns
@@ -12371,7 +15301,7 @@ turns:
       last_id: turn_024364cf90d61219806b3257337e9481a1826433d6c3664de4
       has_more: false
 - scenario: multi-agent-deferred-tools
-  filename: t169
+  filename: t189
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_024364cf90d61219806b325392c5f481a1b210a8bb86016588
@@ -12408,7 +15338,7 @@ turns:
           reasoning_tokens: 846
         total_tokens: 745272
 - scenario: multi-agent-deferred-tools
-  filename: t170
+  filename: t190
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_024364cf90d61219806b325392c5f481a1b210a8bb86016588/items
@@ -12580,7 +15510,7 @@ turns:
       last_id: call_uFIXx9f1Fumgx4I9iIMPCBRH
       has_more: true
 - scenario: multi-agent-deferred-tools
-  filename: t171
+  filename: t191
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_024364cf90d61219806b3257337e9481a1826433d6c3664de4
@@ -12617,7 +15547,7 @@ turns:
           reasoning_tokens: 10
         total_tokens: 49356
 - scenario: multi-agent-deferred-tools
-  filename: t172
+  filename: t192
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/turns/turn_024364cf90d61219806b3257337e9481a1826433d6c3664de4/items
@@ -12684,7 +15614,7 @@ turns:
       last_id: msg_094be174d9a9a18f016b32573a832487d29c0dc585b2541513
       has_more: false
 - scenario: multi-agent-deferred-tools
-  filename: t173
+  filename: t193
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/subagents/subagent_missing/items
@@ -12707,7 +15637,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-deferred-tools
-  filename: t174
+  filename: t194
   request:
     method: GET
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd/subagents/subagent_missing/turns/turn_missing/items
@@ -12730,7 +15660,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-deferred-tools
-  filename: t175
+  filename: t195
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_024364cf90d61219806b325392c5e881a1af4087a9e80255fd
@@ -12751,7 +15681,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-cancel
-  filename: t176
+  filename: t196
   request:
     method: POST
     path: /v1/agents/sessions
@@ -12987,7 +15917,7 @@ turns:
 
       '
 - scenario: multi-agent-cancel
-  filename: t177
+  filename: t197
   request:
     method: POST
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/events
@@ -13008,7 +15938,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel
-  filename: t178
+  filename: t198
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76
@@ -13072,7 +16002,7 @@ turns:
         total_tokens: 27726
       review: none
 - scenario: multi-agent-cancel
-  filename: t179
+  filename: t199
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/turns
@@ -13107,7 +16037,7 @@ turns:
       last_id: turn_0800262cd599878b806b3249d3a040819e97bda0d7b83a3142
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t180
+  filename: t200
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/items
@@ -13167,7 +16097,7 @@ turns:
       last_id: call_gc5hoRFJ7GjWVvYhqKzwhQH6
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t181
+  filename: t201
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/subagents/subagent_81571d1a19e9a969db87db0d5298570f/items
@@ -13196,7 +16126,7 @@ turns:
       last_id: rs_0a1289e93c993c99016b3249dbfa1c87d291f958965675372f
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t182
+  filename: t202
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/turns/turn_84c14b5ceef591f91b61ff942e442788
@@ -13226,7 +16156,7 @@ turns:
       error: null
       usage: null
 - scenario: multi-agent-cancel
-  filename: t183
+  filename: t203
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/subagents/subagent_ad3898d3e5a32a24e859d437d6f9e545/items
@@ -13255,7 +16185,7 @@ turns:
       last_id: rs_07945e14e867d5f0016b3249d8e6c087d292942219e7de14a9
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t184
+  filename: t204
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/turns/turn_cb2be55f3f1165dcdb3c482031da8be0
@@ -13285,7 +16215,7 @@ turns:
       error: null
       usage: null
 - scenario: multi-agent-cancel
-  filename: t185
+  filename: t205
   request:
     method: POST
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/events
@@ -13306,7 +16236,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel
-  filename: t186
+  filename: t206
   request:
     method: POST
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/events
@@ -13333,7 +16263,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel
-  filename: t187
+  filename: t207
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/items
@@ -13435,7 +16365,7 @@ turns:
       last_id: msg_0ffdc8078b6359c2016b3249f3906087d28132f2e7d54c3031
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t188
+  filename: t208
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/subagents/subagent_81571d1a19e9a969db87db0d5298570f/items
@@ -13465,7 +16395,7 @@ turns:
       last_id: rs_0a1289e93c993c99016b3249dbfa1c87d291f958965675372f
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t189
+  filename: t209
   request:
     method: GET
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76/subagents/subagent_ad3898d3e5a32a24e859d437d6f9e545/items
@@ -13504,7 +16434,7 @@ turns:
       last_id: msg_07945e14e867d5f0016b3249f1eed087d299c34b39cb072de9
       has_more: false
 - scenario: multi-agent-cancel
-  filename: t190
+  filename: t210
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0800262cd599878b806b3249d3a034819e900888ce33692c76
@@ -13525,7 +16455,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-cancel-wait
-  filename: t191
+  filename: t211
   request:
     method: POST
     path: /v1/agents/sessions
@@ -13752,7 +16682,7 @@ turns:
 
       '
 - scenario: multi-agent-cancel-wait
-  filename: t192
+  filename: t212
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/events
@@ -13773,7 +16703,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-wait
-  filename: t193
+  filename: t213
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16
@@ -13837,7 +16767,7 @@ turns:
         total_tokens: 27718
       review: none
 - scenario: multi-agent-cancel-wait
-  filename: t194
+  filename: t214
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/turns
@@ -13872,7 +16802,7 @@ turns:
       last_id: turn_0a5e7e2e11187471806b3249fe998c819db95fa5e745099ef3
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t195
+  filename: t215
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/items
@@ -13932,7 +16862,7 @@ turns:
       last_id: call_sfKaZ8lASYFP1UAyxS4lnSz1
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t196
+  filename: t216
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/subagents/subagent_2fb6d05dcafb054a4d2db44aafb38461/items
@@ -13961,7 +16891,7 @@ turns:
       last_id: rs_0bcc2e1d0749a8bd016b324a05108087d29dbd8e09f7cd06f7
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t197
+  filename: t217
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/turns/turn_5a7feb3c444747a3e69cf3f84e2e55c4
@@ -13991,7 +16921,7 @@ turns:
       error: null
       usage: null
 - scenario: multi-agent-cancel-wait
-  filename: t198
+  filename: t218
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/subagents/subagent_993f7a0205162fafdf4e5b9f09fd3f5d/items
@@ -14020,7 +16950,7 @@ turns:
       last_id: rs_0b62947c29cbbfa5016b324a03cfd887d2bb13cfea84b96f0c
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t199
+  filename: t219
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/turns/turn_2448138a2f24346631c0c974605b5343
@@ -14050,7 +16980,7 @@ turns:
       error: null
       usage: null
 - scenario: multi-agent-cancel-wait
-  filename: t200
+  filename: t220
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/events
@@ -14071,7 +17001,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-wait
-  filename: t201
+  filename: t221
   request:
     method: POST
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/events
@@ -14098,7 +17028,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-wait
-  filename: t202
+  filename: t222
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/items
@@ -14201,7 +17131,7 @@ turns:
       last_id: msg_0b7039e5ecc14430016b324a18671c87d2b407fd4ea714a2f9
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t203
+  filename: t223
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/subagents/subagent_2fb6d05dcafb054a4d2db44aafb38461/items
@@ -14231,7 +17161,7 @@ turns:
       last_id: rs_0bcc2e1d0749a8bd016b324a05108087d29dbd8e09f7cd06f7
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t204
+  filename: t224
   request:
     method: GET
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16/subagents/subagent_993f7a0205162fafdf4e5b9f09fd3f5d/items
@@ -14270,7 +17200,7 @@ turns:
       last_id: msg_0b62947c29cbbfa5016b324a16df5087d2b89ef39e8e1cb43a
       has_more: false
 - scenario: multi-agent-cancel-wait
-  filename: t205
+  filename: t225
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0a5e7e2e11187471806b3249fe9980819d93ebfd92a57ecf16
@@ -14291,7 +17221,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-cancel-tool
-  filename: t206
+  filename: t226
   request:
     method: POST
     path: /v1/agents/sessions
@@ -14597,7 +17527,7 @@ turns:
 
       '
 - scenario: multi-agent-cancel-tool
-  filename: t207
+  filename: t227
   request:
     method: POST
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/events
@@ -14618,7 +17548,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-tool
-  filename: t208
+  filename: t228
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9
@@ -14695,7 +17625,7 @@ turns:
         total_tokens: 18443
       review: none
 - scenario: multi-agent-cancel-tool
-  filename: t209
+  filename: t229
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/turns
@@ -14737,7 +17667,7 @@ turns:
       last_id: turn_0c107180935c1650806b324a1fdab8819f86eb9032b7b2d896
       has_more: false
 - scenario: multi-agent-cancel-tool
-  filename: t210
+  filename: t230
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/items
@@ -14800,7 +17730,7 @@ turns:
       last_id: exec_395b09b9eaef3d37897d384c9c617809c5d8fbc03446ad7735
       has_more: false
 - scenario: multi-agent-cancel-tool
-  filename: t211
+  filename: t231
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/subagents/subagent_f3daca8769a8719f399a9a915c99e2fd/items
@@ -14824,7 +17754,7 @@ turns:
       last_id: null
       has_more: false
 - scenario: multi-agent-cancel-tool
-  filename: t212
+  filename: t232
   request:
     method: POST
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/events
@@ -14845,7 +17775,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-tool
-  filename: t213
+  filename: t233
   request:
     method: POST
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/events
@@ -14872,7 +17802,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-cancel-tool
-  filename: t214
+  filename: t234
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/items
@@ -14980,7 +17910,7 @@ turns:
       last_id: msg_0d929c7a9baccc87016b324a31d8cc87d2b57b88bbfe349f48
       has_more: false
 - scenario: multi-agent-cancel-tool
-  filename: t215
+  filename: t235
   request:
     method: GET
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9/subagents/subagent_f3daca8769a8719f399a9a915c99e2fd/items
@@ -15014,7 +17944,7 @@ turns:
       last_id: msg_05529b8a2c50bdb4016b324a30bad087d28a800b92f796e9f5
       has_more: false
 - scenario: multi-agent-cancel-tool
-  filename: t216
+  filename: t236
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0c107180935c1650806b324a1fdaac819f9273997133469ac9
@@ -15035,7 +17965,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-limits
-  filename: t217
+  filename: t237
   request:
     method: POST
     path: /v1/agents/sessions
@@ -15612,7 +18542,7 @@ turns:
 
       '
 - scenario: multi-agent-limits
-  filename: t218
+  filename: t238
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_60192b8dd79d81e1f6dd4ba9e2d29c2c/items
@@ -15653,7 +18583,7 @@ turns:
       last_id: msg_01aaa00166202d5d016b348e9014a487d2acc01c33ce6717ba
       has_more: false
 - scenario: multi-agent-limits
-  filename: t219
+  filename: t239
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_dd8b8d732b2ce85664480d83e166ac23
@@ -15690,7 +18620,7 @@ turns:
           reasoning_tokens: 14
         total_tokens: 9198
 - scenario: multi-agent-limits
-  filename: t220
+  filename: t240
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_dd8b8d732b2ce85664480d83e166ac23/items
@@ -15713,7 +18643,7 @@ turns:
         message: 'No managed agent resource found: turn_dd8b8d732b2ce85664480d83e166ac23'
         param: null
 - scenario: multi-agent-limits
-  filename: t221
+  filename: t241
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_60192b8dd79d81e1f6dd4ba9e2d29c2c/turns/turn_dd8b8d732b2ce85664480d83e166ac23/items
@@ -15753,7 +18683,7 @@ turns:
       last_id: rs_01aaa00166202d5d016b348e8fe97087d2a1862298ee18b8c4
       has_more: false
 - scenario: multi-agent-limits
-  filename: t222
+  filename: t242
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_7d722c1c0a4a72d2be6edde4bf5dfd43/items
@@ -15794,7 +18724,7 @@ turns:
       last_id: msg_0bcb741388c23ce0016b348e8be35887d28c22ea0d251fd5dc
       has_more: false
 - scenario: multi-agent-limits
-  filename: t223
+  filename: t243
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_2d4a1508c60e69b399f6059698b99fb2
@@ -15831,7 +18761,7 @@ turns:
           reasoning_tokens: 14
         total_tokens: 9198
 - scenario: multi-agent-limits
-  filename: t224
+  filename: t244
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_2d4a1508c60e69b399f6059698b99fb2/items
@@ -15854,7 +18784,7 @@ turns:
         message: 'No managed agent resource found: turn_2d4a1508c60e69b399f6059698b99fb2'
         param: null
 - scenario: multi-agent-limits
-  filename: t225
+  filename: t245
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_7d722c1c0a4a72d2be6edde4bf5dfd43/turns/turn_2d4a1508c60e69b399f6059698b99fb2/items
@@ -15894,7 +18824,7 @@ turns:
       last_id: rs_0bcb741388c23ce0016b348e8bb93087d2bd98653fc1750d12
       has_more: false
 - scenario: multi-agent-limits
-  filename: t226
+  filename: t246
   request:
     method: POST
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/events
@@ -15922,7 +18852,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-limits
-  filename: t227
+  filename: t247
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_60192b8dd79d81e1f6dd4ba9e2d29c2c/items
@@ -15972,7 +18902,7 @@ turns:
       last_id: msg_01aaa00166202d5d016b348ea2727c87d2919ff13ad1abd84f
       has_more: false
 - scenario: multi-agent-limits
-  filename: t228
+  filename: t248
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_7d722c1c0a4a72d2be6edde4bf5dfd43/items
@@ -16013,7 +18943,7 @@ turns:
       last_id: msg_0bcb741388c23ce0016b348e8be35887d28c22ea0d251fd5dc
       has_more: false
 - scenario: multi-agent-limits
-  filename: t229
+  filename: t249
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512
@@ -16078,7 +19008,7 @@ turns:
         total_tokens: 114176
       review: none
 - scenario: multi-agent-limits
-  filename: t230
+  filename: t250
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/items
@@ -16217,7 +19147,7 @@ turns:
       last_id: msg_09d2314655188128016b348ea488c087d280c75bf6c3a81b1e
       has_more: false
 - scenario: multi-agent-limits
-  filename: t231
+  filename: t251
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns
@@ -16280,7 +19210,7 @@ turns:
       last_id: turn_0521f821436db802806b348e9d93b481928b5374f2d2f66139
       has_more: false
 - scenario: multi-agent-limits
-  filename: t232
+  filename: t252
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_0521f821436db802806b348e85a5b881929f58c9acd6cbc56a
@@ -16317,7 +19247,7 @@ turns:
           reasoning_tokens: 28
         total_tokens: 75134
 - scenario: multi-agent-limits
-  filename: t233
+  filename: t253
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_0521f821436db802806b348e85a5b881929f58c9acd6cbc56a/items
@@ -16413,7 +19343,7 @@ turns:
       last_id: msg_09d2314655188128016b348e91d6ec87d281c6c0befe903756
       has_more: false
 - scenario: multi-agent-limits
-  filename: t234
+  filename: t254
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_0521f821436db802806b348e9d93b481928b5374f2d2f66139
@@ -16450,7 +19380,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 39042
 - scenario: multi-agent-limits
-  filename: t235
+  filename: t255
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/turns/turn_0521f821436db802806b348e9d93b481928b5374f2d2f66139/items
@@ -16516,7 +19446,7 @@ turns:
       last_id: msg_09d2314655188128016b348ea488c087d280c75bf6c3a81b1e
       has_more: false
 - scenario: multi-agent-limits
-  filename: t236
+  filename: t256
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_missing/items
@@ -16539,7 +19469,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-limits
-  filename: t237
+  filename: t257
   request:
     method: GET
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512/subagents/subagent_missing/turns/turn_missing/items
@@ -16562,7 +19492,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-limits
-  filename: t238
+  filename: t258
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0521f821436db802806b348e85a5a88192aed75629323a3512
@@ -16583,7 +19513,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-history
-  filename: t239
+  filename: t259
   request:
     method: POST
     path: /v1/agents/sessions
@@ -16857,7 +19787,7 @@ turns:
 
       '
 - scenario: multi-agent-history
-  filename: t240
+  filename: t260
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -16895,7 +19825,7 @@ turns:
       last_id: msg_0e5c82b81d371844016b324a71842087d2af3feef6868a0a8e
       has_more: false
 - scenario: multi-agent-history
-  filename: t241
+  filename: t261
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/turns/turn_06daffef164abae4806b324a6c707c81a180b96cf2c3d11494/items
@@ -16918,7 +19848,7 @@ turns:
         message: No turn found for this subagent
         param: null
 - scenario: multi-agent-history
-  filename: t242
+  filename: t262
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/turns/turn_missing/items
@@ -16941,7 +19871,7 @@ turns:
         message: No turn found for this subagent
         param: null
 - scenario: multi-agent-history
-  filename: t243
+  filename: t263
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -16966,7 +19896,7 @@ turns:
           >= 1, but got 0 instead.'
         param: limit
 - scenario: multi-agent-history
-  filename: t244
+  filename: t264
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -16991,7 +19921,7 @@ turns:
           <= 100, but got 101 instead.'
         param: limit
 - scenario: multi-agent-history
-  filename: t245
+  filename: t265
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17016,7 +19946,7 @@ turns:
           value that could not be converted into an integer.'
         param: limit
 - scenario: multi-agent-history
-  filename: t246
+  filename: t266
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17040,7 +19970,7 @@ turns:
         message: 'Invalid value: ''up''. Supported values are: ''asc'' and ''desc''.'
         param: order
 - scenario: multi-agent-history
-  filename: t247
+  filename: t267
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17078,7 +20008,7 @@ turns:
       last_id: rs_0e5c82b81d371844016b324a714be087d2abe8086314c0f3e3
       has_more: false
 - scenario: multi-agent-history
-  filename: t248
+  filename: t268
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17102,7 +20032,7 @@ turns:
         message: Invalid session item ID in `after`
         param: null
 - scenario: multi-agent-history
-  filename: t249
+  filename: t269
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17126,7 +20056,7 @@ turns:
         message: Invalid session item ID in `after`
         param: null
 - scenario: multi-agent-history
-  filename: t250
+  filename: t270
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17156,7 +20086,7 @@ turns:
       last_id: rs_0e5c82b81d371844016b324a714be087d2abe8086314c0f3e3
       has_more: true
 - scenario: multi-agent-history
-  filename: t251
+  filename: t271
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17191,7 +20121,7 @@ turns:
       last_id: msg_0e5c82b81d371844016b324a71842087d2af3feef6868a0a8e
       has_more: false
 - scenario: multi-agent-history
-  filename: t252
+  filename: t272
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17225,7 +20155,7 @@ turns:
       last_id: msg_0e5c82b81d371844016b324a71842087d2af3feef6868a0a8e
       has_more: true
 - scenario: multi-agent-history
-  filename: t253
+  filename: t273
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17256,7 +20186,7 @@ turns:
       last_id: rs_0e5c82b81d371844016b324a714be087d2abe8086314c0f3e3
       has_more: false
 - scenario: multi-agent-history
-  filename: t254
+  filename: t274
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/turns/turn_9ebe6b4620a5e5882263a1a816b000bc/items
@@ -17290,7 +20220,7 @@ turns:
       last_id: msg_0e5c82b81d371844016b324a71842087d2af3feef6868a0a8e
       has_more: false
 - scenario: multi-agent-history
-  filename: t255
+  filename: t275
   request:
     method: POST
     path: /v1/agents/sessions
@@ -17357,7 +20287,7 @@ turns:
       usage: null
       review: none
 - scenario: multi-agent-history
-  filename: t256
+  filename: t276
   request:
     method: GET
     path: /v1/agents/sessions/sess_0dd3935bd8752b65806b324a819838819f825c40d9e9ce2855/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17380,7 +20310,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-history
-  filename: t257
+  filename: t277
   request:
     method: GET
     path: /v1/agents/sessions/sess_0dd3935bd8752b65806b324a819838819f825c40d9e9ce2855/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/turns/turn_9ebe6b4620a5e5882263a1a816b000bc/items
@@ -17403,7 +20333,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-history
-  filename: t258
+  filename: t278
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0dd3935bd8752b65806b324a819838819f825c40d9e9ce2855
@@ -17424,7 +20354,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-history
-  filename: t259
+  filename: t279
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_9ebe6b4620a5e5882263a1a816b000bc
@@ -17461,7 +20391,7 @@ turns:
           reasoning_tokens: 11
         total_tokens: 9119
 - scenario: multi-agent-history
-  filename: t260
+  filename: t280
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_9ebe6b4620a5e5882263a1a816b000bc/items
@@ -17484,7 +20414,7 @@ turns:
         message: 'No managed agent resource found: turn_9ebe6b4620a5e5882263a1a816b000bc'
         param: null
 - scenario: multi-agent-history
-  filename: t261
+  filename: t281
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/turns/turn_9ebe6b4620a5e5882263a1a816b000bc/items
@@ -17521,7 +20451,7 @@ turns:
       last_id: rs_0e5c82b81d371844016b324a714be087d2abe8086314c0f3e3
       has_more: false
 - scenario: multi-agent-history
-  filename: t262
+  filename: t282
   request:
     method: POST
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/events
@@ -17549,7 +20479,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-history
-  filename: t263
+  filename: t283
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_447e0fdb5d1696c5b460c315bbe89841/items
@@ -17596,7 +20526,7 @@ turns:
       last_id: msg_0e5c82b81d371844016b324a8d12fc87d2b49b3e52505e703e
       has_more: false
 - scenario: multi-agent-history
-  filename: t264
+  filename: t284
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963
@@ -17661,7 +20591,7 @@ turns:
         total_tokens: 74118
       review: none
 - scenario: multi-agent-history
-  filename: t265
+  filename: t285
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/items
@@ -17771,7 +20701,7 @@ turns:
       last_id: msg_024d60bc5bd81239016b324a8f293887d28367307cd044782c
       has_more: false
 - scenario: multi-agent-history
-  filename: t266
+  filename: t286
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns
@@ -17834,7 +20764,7 @@ turns:
       last_id: turn_06daffef164abae4806b324a8a3c4081a1a27c3636f2fb486b
       has_more: false
 - scenario: multi-agent-history
-  filename: t267
+  filename: t287
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_06daffef164abae4806b324a6c707c81a180b96cf2c3d11494
@@ -17871,7 +20801,7 @@ turns:
           reasoning_tokens: 11
         total_tokens: 36721
 - scenario: multi-agent-history
-  filename: t268
+  filename: t288
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_06daffef164abae4806b324a6c707c81a180b96cf2c3d11494/items
@@ -17938,7 +20868,7 @@ turns:
       last_id: msg_024d60bc5bd81239016b324a7271f087d28810a5d047cb0f64
       has_more: false
 - scenario: multi-agent-history
-  filename: t269
+  filename: t289
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_06daffef164abae4806b324a8a3c4081a1a27c3636f2fb486b
@@ -17975,7 +20905,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 37397
 - scenario: multi-agent-history
-  filename: t270
+  filename: t290
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/turns/turn_06daffef164abae4806b324a8a3c4081a1a27c3636f2fb486b/items
@@ -18041,7 +20971,7 @@ turns:
       last_id: msg_024d60bc5bd81239016b324a8f293887d28367307cd044782c
       has_more: false
 - scenario: multi-agent-history
-  filename: t271
+  filename: t291
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_missing/items
@@ -18064,7 +20994,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-history
-  filename: t272
+  filename: t292
   request:
     method: GET
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963/subagents/subagent_missing/turns/turn_missing/items
@@ -18087,7 +21017,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-history
-  filename: t273
+  filename: t293
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_06daffef164abae4806b324a6c707081a18b5ac8707c9c9963
@@ -18108,7 +21038,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-nested
-  filename: t274
+  filename: t294
   request:
     method: POST
     path: /v1/agents/sessions
@@ -18433,7 +21363,7 @@ turns:
 
       '
 - scenario: multi-agent-nested
-  filename: t275
+  filename: t295
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_3b10314ea84ef58f2c9bf21a8477b8d6/items
@@ -18480,7 +21410,7 @@ turns:
       last_id: msg_0bb7e720b7559b33016b324aa8970487d2ae16442dd13cd565
       has_more: false
 - scenario: multi-agent-nested
-  filename: t276
+  filename: t296
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_7bc22ce93a052e57914ee11aee2d5032
@@ -18517,7 +21447,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 30075
 - scenario: multi-agent-nested
-  filename: t277
+  filename: t297
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_7bc22ce93a052e57914ee11aee2d5032/items
@@ -18540,7 +21470,7 @@ turns:
         message: 'No managed agent resource found: turn_7bc22ce93a052e57914ee11aee2d5032'
         param: null
 - scenario: multi-agent-nested
-  filename: t278
+  filename: t298
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_3b10314ea84ef58f2c9bf21a8477b8d6/turns/turn_7bc22ce93a052e57914ee11aee2d5032/items
@@ -18586,7 +21516,7 @@ turns:
       last_id: call_KiGcZ3P3rCoObSL61ajZHMfl
       has_more: false
 - scenario: multi-agent-nested
-  filename: t279
+  filename: t299
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_6b02604855e8dfb0d44ee90200b02f3a/items
@@ -18624,7 +21554,7 @@ turns:
       last_id: msg_0801ffc1b1b3d92f016b324aa6eed087d2b375c0e1dce6d903
       has_more: false
 - scenario: multi-agent-nested
-  filename: t280
+  filename: t300
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_68599f4fa1d5f75b0095c3dea502e606
@@ -18661,7 +21591,7 @@ turns:
           reasoning_tokens: 9
         total_tokens: 10670
 - scenario: multi-agent-nested
-  filename: t281
+  filename: t301
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_68599f4fa1d5f75b0095c3dea502e606/items
@@ -18684,7 +21614,7 @@ turns:
         message: 'No managed agent resource found: turn_68599f4fa1d5f75b0095c3dea502e606'
         param: null
 - scenario: multi-agent-nested
-  filename: t282
+  filename: t302
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_6b02604855e8dfb0d44ee90200b02f3a/turns/turn_68599f4fa1d5f75b0095c3dea502e606/items
@@ -18721,7 +21651,7 @@ turns:
       last_id: rs_0801ffc1b1b3d92f016b324aa6d95887d2a3c5da5df30aff23
       has_more: false
 - scenario: multi-agent-nested
-  filename: t283
+  filename: t303
   request:
     method: POST
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/events
@@ -18749,7 +21679,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-nested
-  filename: t284
+  filename: t304
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_3b10314ea84ef58f2c9bf21a8477b8d6/items
@@ -18810,7 +21740,7 @@ turns:
       last_id: msg_0bb7e720b7559b33016b324ab72c4c87d2bd52f9e67732f3c3
       has_more: false
 - scenario: multi-agent-nested
-  filename: t285
+  filename: t305
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_6b02604855e8dfb0d44ee90200b02f3a/items
@@ -18848,7 +21778,7 @@ turns:
       last_id: msg_0801ffc1b1b3d92f016b324aa6eed087d2b375c0e1dce6d903
       has_more: false
 - scenario: multi-agent-nested
-  filename: t286
+  filename: t306
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518
@@ -18913,7 +21843,7 @@ turns:
         total_tokens: 96949
       review: none
 - scenario: multi-agent-nested
-  filename: t287
+  filename: t307
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/items
@@ -19031,7 +21961,7 @@ turns:
       last_id: msg_012e9756544eb7f1016b324ab9783087d2ba3d2f658d58b227
       has_more: false
 - scenario: multi-agent-nested
-  filename: t288
+  filename: t308
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns
@@ -19094,7 +22024,7 @@ turns:
       last_id: turn_082b1d18618a08f4806b324ab3d5e08192b6e38fd46ac1ddad
       has_more: false
 - scenario: multi-agent-nested
-  filename: t289
+  filename: t309
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_082b1d18618a08f4806b324a9f2fac8192bf692ecf4ea34374
@@ -19131,7 +22061,7 @@ turns:
           reasoning_tokens: 9
         total_tokens: 68482
 - scenario: multi-agent-nested
-  filename: t290
+  filename: t310
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_082b1d18618a08f4806b324a9f2fac8192bf692ecf4ea34374/items
@@ -19203,7 +22133,7 @@ turns:
       last_id: msg_012e9756544eb7f1016b324aaa501087d2a86007e3717f5267
       has_more: false
 - scenario: multi-agent-nested
-  filename: t291
+  filename: t311
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_082b1d18618a08f4806b324ab3d5e08192b6e38fd46ac1ddad
@@ -19240,7 +22170,7 @@ turns:
           reasoning_tokens: 10
         total_tokens: 38648
 - scenario: multi-agent-nested
-  filename: t292
+  filename: t312
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/turns/turn_082b1d18618a08f4806b324ab3d5e08192b6e38fd46ac1ddad/items
@@ -19309,7 +22239,7 @@ turns:
       last_id: msg_012e9756544eb7f1016b324ab9783087d2ba3d2f658d58b227
       has_more: false
 - scenario: multi-agent-nested
-  filename: t293
+  filename: t313
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_missing/items
@@ -19332,7 +22262,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-nested
-  filename: t294
+  filename: t314
   request:
     method: GET
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518/subagents/subagent_missing/turns/turn_missing/items
@@ -19355,7 +22285,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-nested
-  filename: t295
+  filename: t315
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_082b1d18618a08f4806b324a9f2f988192873ad1078a3ce518
@@ -19376,7 +22306,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-interrupt
-  filename: t296
+  filename: t316
   request:
     method: POST
     path: /v1/agents/sessions
@@ -19683,7 +22613,7 @@ turns:
 
       '
 - scenario: multi-agent-interrupt
-  filename: t297
+  filename: t317
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/subagents/subagent_7e1960e2323992b0507aa328447b8c9a/items
@@ -19716,7 +22646,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324ad1c2f887d28784c0381d85dd06
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t298
+  filename: t318
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_bc2d05a5545328ffdc4596fee7b3d857
@@ -19753,7 +22683,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 10003
 - scenario: multi-agent-interrupt
-  filename: t299
+  filename: t319
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_bc2d05a5545328ffdc4596fee7b3d857/items
@@ -19776,7 +22706,7 @@ turns:
         message: 'No managed agent resource found: turn_bc2d05a5545328ffdc4596fee7b3d857'
         param: null
 - scenario: multi-agent-interrupt
-  filename: t300
+  filename: t320
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/subagents/subagent_7e1960e2323992b0507aa328447b8c9a/turns/turn_bc2d05a5545328ffdc4596fee7b3d857/items
@@ -19808,7 +22738,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324ad1c2f887d28784c0381d85dd06
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t301
+  filename: t321
   request:
     method: POST
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/events
@@ -19836,7 +22766,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-interrupt
-  filename: t302
+  filename: t322
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/subagents/subagent_7e1960e2323992b0507aa328447b8c9a/items
@@ -19883,7 +22813,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324addc5e887d29c2904dd9ccb0bc9
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t303
+  filename: t323
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5
@@ -19948,7 +22878,7 @@ turns:
         total_tokens: 94947
       review: none
 - scenario: multi-agent-interrupt
-  filename: t304
+  filename: t324
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/items
@@ -20077,7 +23007,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324adf0dcc87d2ba6fcb6e3cc8f567
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t305
+  filename: t325
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns
@@ -20133,7 +23063,7 @@ turns:
       last_id: turn_0ff8c134646aaa7d806b324ada9a7c81a3a47947685b041632
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t306
+  filename: t326
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_0ff8c134646aaa7d806b324ac9350481a38d8d684d9ceaa3bf
@@ -20163,7 +23093,7 @@ turns:
       error: null
       usage: null
 - scenario: multi-agent-interrupt
-  filename: t307
+  filename: t327
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_0ff8c134646aaa7d806b324ac9350481a38d8d684d9ceaa3bf/items
@@ -20247,7 +23177,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324ad2ff2487d283316f1bd7ba32e1
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t308
+  filename: t328
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_0ff8c134646aaa7d806b324ada9a7c81a3a47947685b041632
@@ -20284,7 +23214,7 @@ turns:
           reasoning_tokens: 10
         total_tokens: 38628
 - scenario: multi-agent-interrupt
-  filename: t309
+  filename: t329
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/turns/turn_0ff8c134646aaa7d806b324ada9a7c81a3a47947685b041632/items
@@ -20352,7 +23282,7 @@ turns:
       last_id: msg_0a2ea97584e2b517016b324adf0dcc87d2ba6fcb6e3cc8f567
       has_more: false
 - scenario: multi-agent-interrupt
-  filename: t310
+  filename: t330
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/subagents/subagent_missing/items
@@ -20375,7 +23305,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-interrupt
-  filename: t311
+  filename: t331
   request:
     method: GET
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5/subagents/subagent_missing/turns/turn_missing/items
@@ -20398,7 +23328,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-interrupt
-  filename: t312
+  filename: t332
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0ff8c134646aaa7d806b324ac934f881a38de08f6bd45a40a5
@@ -20419,7 +23349,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-invalid-target
-  filename: t313
+  filename: t333
   request:
     method: POST
     path: /v1/agents/sessions
@@ -20824,7 +23754,7 @@ turns:
 
       '
 - scenario: multi-agent-invalid-target
-  filename: t314
+  filename: t334
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/subagents/subagent_7d51391f22bd12b797435910b7d64105/items
@@ -20857,7 +23787,7 @@ turns:
       last_id: msg_0ebabb21fd0cd1a4016b324af4f5a487d2a100d6348527dce0
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t315
+  filename: t335
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_2735a6a1a6db17989b6949bcd9365b28
@@ -20894,7 +23824,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 10068
 - scenario: multi-agent-invalid-target
-  filename: t316
+  filename: t336
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_2735a6a1a6db17989b6949bcd9365b28/items
@@ -20917,7 +23847,7 @@ turns:
         message: 'No managed agent resource found: turn_2735a6a1a6db17989b6949bcd9365b28'
         param: null
 - scenario: multi-agent-invalid-target
-  filename: t317
+  filename: t337
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/subagents/subagent_7d51391f22bd12b797435910b7d64105/turns/turn_2735a6a1a6db17989b6949bcd9365b28/items
@@ -20949,7 +23879,7 @@ turns:
       last_id: msg_0ebabb21fd0cd1a4016b324af4f5a487d2a100d6348527dce0
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t318
+  filename: t338
   request:
     method: POST
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/events
@@ -20977,7 +23907,7 @@ turns:
       content-type: application/json
     body: ''
 - scenario: multi-agent-invalid-target
-  filename: t319
+  filename: t339
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/subagents/subagent_7d51391f22bd12b797435910b7d64105/items
@@ -21019,7 +23949,7 @@ turns:
       last_id: msg_0ebabb21fd0cd1a4016b324b01bb3c87d2bf791c9c24dbbd76
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t320
+  filename: t340
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029
@@ -21084,7 +24014,7 @@ turns:
         total_tokens: 95941
       review: none
 - scenario: multi-agent-invalid-target
-  filename: t321
+  filename: t341
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/items
@@ -21212,7 +24142,7 @@ turns:
       last_id: msg_0b0b3ad7a8504f8b016b324b031e4c87d2a10b879a3eb41d4a
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t322
+  filename: t342
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns
@@ -21275,7 +24205,7 @@ turns:
       last_id: turn_0f35ef4ee4f53514806b324afe323481a1b2eb99c444338f3b
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t323
+  filename: t343
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_0f35ef4ee4f53514806b324aec3df481a182e99863bec061f3
@@ -21312,7 +24242,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 56739
 - scenario: multi-agent-invalid-target
-  filename: t324
+  filename: t344
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_0f35ef4ee4f53514806b324aec3df481a182e99863bec061f3/items
@@ -21395,7 +24325,7 @@ turns:
       last_id: msg_0b0b3ad7a8504f8b016b324af6417487d296a87ac9bae9f9b6
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t325
+  filename: t345
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_0f35ef4ee4f53514806b324afe323481a1b2eb99c444338f3b
@@ -21432,7 +24362,7 @@ turns:
           reasoning_tokens: 0
         total_tokens: 39202
 - scenario: multi-agent-invalid-target
-  filename: t326
+  filename: t346
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/turns/turn_0f35ef4ee4f53514806b324afe323481a1b2eb99c444338f3b/items
@@ -21500,7 +24430,7 @@ turns:
       last_id: msg_0b0b3ad7a8504f8b016b324b031e4c87d2a10b879a3eb41d4a
       has_more: false
 - scenario: multi-agent-invalid-target
-  filename: t327
+  filename: t347
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/subagents/subagent_missing/items
@@ -21523,7 +24453,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-invalid-target
-  filename: t328
+  filename: t348
   request:
     method: GET
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029/subagents/subagent_missing/turns/turn_missing/items
@@ -21546,7 +24476,7 @@ turns:
         message: No subagent found in this session
         param: null
 - scenario: multi-agent-invalid-target
-  filename: t329
+  filename: t349
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0f35ef4ee4f53514806b324aec3de881a1940321ad7b18f029
@@ -21567,7 +24497,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-inputs
-  filename: t330
+  filename: t350
   request:
     method: POST
     path: /v1/responses
@@ -21609,7 +24539,7 @@ turns:
         param: input[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t331
+  filename: t351
   request:
     method: POST
     path: /v1/conversations
@@ -21648,7 +24578,7 @@ turns:
         param: items[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t332
+  filename: t352
   request:
     method: POST
     path: /v1/agents/sessions
@@ -21692,7 +24622,7 @@ turns:
         message: 'Missing required parameter: ''input[0].role''.'
         param: input[0].role
 - scenario: multi-agent-inputs
-  filename: t333
+  filename: t353
   request:
     method: POST
     path: /v1/responses
@@ -21733,7 +24663,7 @@ turns:
         param: input[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t334
+  filename: t354
   request:
     method: POST
     path: /v1/conversations
@@ -21771,7 +24701,7 @@ turns:
         param: items[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t335
+  filename: t355
   request:
     method: POST
     path: /v1/agents/sessions
@@ -21814,7 +24744,7 @@ turns:
         message: 'Missing required parameter: ''input[0].role''.'
         param: input[0].role
 - scenario: multi-agent-inputs
-  filename: t336
+  filename: t356
   request:
     method: POST
     path: /v1/responses
@@ -21854,7 +24784,7 @@ turns:
         param: input[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t337
+  filename: t357
   request:
     method: POST
     path: /v1/conversations
@@ -21891,7 +24821,7 @@ turns:
         param: items[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t338
+  filename: t358
   request:
     method: POST
     path: /v1/agents/sessions
@@ -21933,7 +24863,7 @@ turns:
         message: 'Missing required parameter: ''input[0].role''.'
         param: input[0].role
 - scenario: multi-agent-inputs
-  filename: t339
+  filename: t359
   request:
     method: POST
     path: /v1/responses
@@ -21973,7 +24903,7 @@ turns:
         param: input[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t340
+  filename: t360
   request:
     method: POST
     path: /v1/conversations
@@ -22010,7 +24940,7 @@ turns:
         param: items[0]
         code: invalid_value
 - scenario: multi-agent-inputs
-  filename: t341
+  filename: t361
   request:
     method: POST
     path: /v1/agents/sessions
@@ -22052,7 +24982,7 @@ turns:
         message: 'Missing required parameter: ''input[0].role''.'
         param: input[0].role
 - scenario: multi-agent-history-store
-  filename: t342
+  filename: t362
   request:
     method: POST
     path: /v1/agents/history_stores
@@ -22075,7 +25005,7 @@ turns:
       name: null
       metadata: null
 - scenario: multi-agent-history-store
-  filename: t343
+  filename: t363
   request:
     method: POST
     path: /v1/agents/sessions
@@ -22280,7 +25210,7 @@ turns:
 
       '
 - scenario: multi-agent-history-store
-  filename: t344
+  filename: t364
   request:
     method: GET
     path: /v1/agents/sessions/sess_0da72aad95a77370806b324b1fb87c81a1abc7586357c4cb74/subagents/subagent_f3abe964d0d9717f084e6952b56f48ce/items
@@ -22318,7 +25248,7 @@ turns:
       last_id: msg_008fac1ab78fe0fb016b324b25204887d288894c6c27e5a6fe
       has_more: false
 - scenario: multi-agent-history-store
-  filename: t345
+  filename: t365
   request:
     method: GET
     path: /v1/agents/sessions/sess_0da72aad95a77370806b324b1fb87c81a1abc7586357c4cb74/items
@@ -22377,7 +25307,7 @@ turns:
       last_id: msg_0cd9f17b6603ae55016b324b262c0c87d2924756fdc3f39c0a
       has_more: false
 - scenario: multi-agent-history-store
-  filename: t346
+  filename: t366
   request:
     method: POST
     path: /v1/agents/sessions
@@ -22450,7 +25380,7 @@ turns:
       usage: null
       review: none
 - scenario: multi-agent-history-store
-  filename: t347
+  filename: t367
   request:
     method: GET
     path: /v1/agents/sessions/sess_06df051a87c87ec6806b324b2a0094819eadc271d733e07a07/items
@@ -22522,7 +25452,7 @@ turns:
       last_id: msg_0baadb803b7a14af016b324b2f1dec87d283f75ec67cf51ccb
       has_more: false
 - scenario: multi-agent-history-store
-  filename: t348
+  filename: t368
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_06df051a87c87ec6806b324b2a0094819eadc271d733e07a07
@@ -22543,7 +25473,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-history-store
-  filename: t349
+  filename: t369
   request:
     method: DELETE
     path: /v1/agents/sessions/sess_0da72aad95a77370806b324b1fb87c81a1abc7586357c4cb74
@@ -22564,7 +25494,7 @@ turns:
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-history-store
-  filename: t350
+  filename: t370
   request:
     method: DELETE
     path: /v1/agents/history_stores/histstore_6b324b1e8d548191a6613ccd74e8373e

@@ -31,7 +31,7 @@ GROUPS = {
     "validation": ("validation",),
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
-    "multi-agent": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent-client-concurrent", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
+    "multi-agent": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent-client-concurrent", "multi-agent-client-wait", "multi-agent", "multi-agent-stream", "multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools", "multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool", "multi-agent-limits", "multi-agent-history", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-inputs", "multi-agent-history-store"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -188,6 +188,23 @@ def multi_agent_inputs(client, direct, model):
                 send(client, "multi-input-delete", "DELETE", path + "/" + resource).raise_for_status()
 
 
+def validate_wait_lifecycle(events, items):
+    """Check completed waits retain their identity/index across concurrent client actions."""
+    waits = [event for event in events if event["type"] == "agent.session.turn.item.added" and event["item"]["type"] == "wait_for_subagents_call"]
+    if not waits or not any(event["type"] == "agent.session.requires_action" for event in events):
+        raise RuntimeError("Model did not exercise both a coordination wait and a client action")
+    for added in waits:
+        item_id = added["item"]["id"]
+        done = [event for event in events if event["type"] == "agent.session.turn.item.done" and event["item"]["id"] == item_id]
+        stored = [item for item in items if item["id"] == item_id]
+        if len(done) != 1 or len(stored) != 1:
+            raise RuntimeError(f"Wait {item_id} must have one completion and one stored item")
+        if done[0]["item"]["status"] != "completed" or stored[0]["status"] != "completed":
+            raise RuntimeError(f"Wait {item_id} remained unfinished")
+        if any(done[0][key] != added[key] for key in ("output_index", "turn_id")):
+            raise RuntimeError(f"Wait {item_id} changed its public address")
+
+
 def multi_agent(client, direct, model, scenario):
     """Delegate a bounded task and capture the public coordination and child history."""
     stream = scenario not in ("multi-agent", "multi-agent-subagents")
@@ -197,10 +214,12 @@ def multi_agent(client, direct, model, scenario):
     body["agent"]["multi_agent"] = {"enabled": True, "max_concurrent_subagents": 2}
     body["agent"]["instructions"] = "Follow the requested delegation. Give each subagent a short task. Wait for its answer, then reply briefly."
     body["input"] = "Create exactly one subagent, then send it an input asking it to compute 17 * 19. Wait for that subagent's answer and report the number. Do not solve it yourself."
-    if scenario == "multi-agent-client-concurrent":
+    if scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
         body["agent"]["instructions"] = "The main agent must follow the user request. Subagents must follow only their assigned task and must not create other subagents. Keep answers brief."
         body["agent"]["tools"] = [{"type":"function", "name":"get_weather", "description":"Get the weather for a city", "parameters":{"type":"object", "properties":{"city":{"type":"string"}}, "required":["city"], "additionalProperties":False}}]
         body["input"] = "First create exactly one worker. Tell it to wait for a message from you before answering. While it waits, call get_weather for Paris yourself. After the client answers, send the weather result to that worker and ask it to reply with a short acknowledgement. Wait for that acknowledgement, then report both results. You must call get_weather after creating the worker."
+        if scenario == "multi-agent-client-wait":
+            body["input"] = "Use two separate tool-calling rounds. In the first round, only create exactly one worker and give it this task: spell out the integers from 1 through 200 in English, without delegating or waiting for messages. Wait for the create tool's result before the second round. In that second round, emit the wait-for-subagent tool and get_weather for Paris together in one parallel tool-call batch while the worker runs. Do not wait for either result before emitting the other call. After both finish, report the weather and confirm that the worker finished, without repeating its list."
     if scenario == "multi-agent-limits":
         body["agent"]["multi_agent"]["max_concurrent_subagents"] = 1
         body["input"] = "Attempt to create two subagents concurrently, each to spell out the numbers 1 through 30. Give each child only that spelling task, without copying the parent conversation; children must not delegate or wait for other agents. If the second creation fails because of the concurrency limit, wait for the first to finish, then try the second once. Report whether the limit blocked a concurrent child and whether a slot became reusable."
@@ -238,7 +257,7 @@ def multi_agent(client, direct, model, scenario):
                 if event["type"] == "agent.session.created":
                     session = event["session"]["id"]
                 elif event["type"] == "agent.session.requires_action":
-                    if scenario == "multi-agent-client-concurrent":
+                    if scenario in ("multi-agent-client-concurrent", "multi-agent-client-wait"):
                         # OpenAI can deliver requires_action before subagent.created even after create_subagent_call starts.
                         early_client_call |= not any(event.get("item", {}).get("type") == "create_subagent_call" for event in events)
                         listed = send(client, "multi-subagents-during-client-call", "GET", f"{PATH}/{session}/subagents")
@@ -303,6 +322,8 @@ def multi_agent(client, direct, model, scenario):
         send(client, "multi-completed", "GET", path).raise_for_status()
         items = send(client, "multi-items", "GET", path + "/items", params={"order": "asc", "limit": 100})
         items.raise_for_status()
+        if scenario == "multi-agent-client-wait":
+            validate_wait_lifecycle(events, items.json()["data"])
         item_types = {item["type"] for item in items.json()["data"]}
         if "create_subagent_call" not in item_types:
             raise RuntimeError("Root history did not contain the delegation")
