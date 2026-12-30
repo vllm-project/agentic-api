@@ -766,7 +766,7 @@ async fn a_session_never_presents_raw_reasoning_content_parts() {
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut presentation = SessionPresentation::new(identity, Arc::clone(&channel), 0);
+    let mut presentation = SessionPresentation::new(identity, Arc::clone(&channel), HashMap::new());
     for line in [
         r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[],"content":[]}}"#,
         r#"data: {"type":"response.content_part.added","output_index":0,"item_id":"rs_1","content_index":0,"part":{"type":"reasoning_text","text":""}}"#,
@@ -794,7 +794,7 @@ async fn session_child_calls_keep_their_start_order_without_live_public_items() 
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut relay = StreamRelay::session(identity, channel, 0, RelayLimits::default());
+    let mut relay = StreamRelay::session(identity, channel, HashMap::new(), RelayLimits::default());
     let child = AgentIdentity::root().child("worker").unwrap();
     let source = AgentRoundId {
         agent: child.clone(),
@@ -850,7 +850,8 @@ async fn session_function_reserves_its_index_before_arguments_finish() {
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut presentation = SessionPresentation::new(identity, channel, 3);
+    let offsets = HashMap::from([(identity.turn_id.clone(), 3)]);
+    let mut presentation = SessionPresentation::new(identity, channel, offsets);
     for line in [
         r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"weather","arguments":"","status":"in_progress"}}"#,
         r#"data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}"#,
@@ -890,7 +891,7 @@ async fn session_child_hosted_results_keep_turn_identity_errors_and_round_indexe
         turn_id: "root".into(),
         agent_id: "agent".into(),
     };
-    let mut relay = StreamRelay::session(identity, channel, 0, RelayLimits::default());
+    let mut relay = StreamRelay::session(identity, channel, HashMap::new(), RelayLimits::default());
     for (ordinal, (turn_id, expected_index, error)) in [
         ("child_a", 0, None),
         ("child_b", 0, Some("No such file")),

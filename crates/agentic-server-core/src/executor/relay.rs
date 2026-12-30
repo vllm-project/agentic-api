@@ -41,6 +41,7 @@ use deferred::DeferredFrames;
 use projection::SourceProjection;
 use serde_json::Value;
 use session::SessionPresentation;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 
@@ -137,11 +138,11 @@ impl StreamRelay {
     pub(super) fn session(
         identity: SessionTurnIdentity,
         channel: Arc<SessionChannel>,
-        output_offset: usize,
+        output_offsets: HashMap<String, usize>,
         limits: RelayLimits,
     ) -> Self {
         Self::with_sink(
-            RelaySink::Session(Box::new(SessionPresentation::new(identity, channel, output_offset))),
+            RelaySink::Session(Box::new(SessionPresentation::new(identity, channel, output_offsets))),
             limits,
         )
     }

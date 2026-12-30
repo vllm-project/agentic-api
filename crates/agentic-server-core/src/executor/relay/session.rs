@@ -26,12 +26,17 @@ pub(super) struct SessionPresentation {
 }
 
 impl SessionPresentation {
-    pub(super) fn new(identity: SessionTurnIdentity, channel: Arc<SessionChannel>, output_offset: usize) -> Self {
+    pub(super) fn new(
+        identity: SessionTurnIdentity,
+        channel: Arc<SessionChannel>,
+        mut output_offsets: HashMap<String, usize>,
+    ) -> Self {
+        let output_offset = output_offsets.remove(&identity.turn_id).unwrap_or_default();
         Self {
             channel,
             identity,
             addresses: SourceProjection::with_start(output_offset),
-            child_offsets: HashMap::new(),
+            child_offsets: output_offsets,
         }
     }
 

@@ -1,5 +1,6 @@
 //! Session turn scheduling over the shared prepared inference and tool pipeline.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -213,15 +214,7 @@ impl AgentSessionHandler {
     ) -> SessionResult<Option<ResponsePayload>> {
         let cancel = &context.cancel;
         let execution_cancel = CancellationToken::new();
-        let offset = self
-            .store
-            .items(&session.id, true)
-            .await?
-            .into_iter()
-            .filter(|record| record.item.turn_id == turn.id)
-            .filter_map(|item| item.output_index)
-            .max()
-            .map_or(0, |index| index as usize + 1);
+        let offsets = self.store.output_offsets(&session.id, &turn.id).await?;
         let cancellation = async {
             let mut interval = INPUT_POLL_INTERVAL;
             loop {
@@ -249,7 +242,7 @@ impl AgentSessionHandler {
                 permit = self.runtime.acquire() => permit?,
             }
         };
-        let execution = context.execute(self, offset, execution_cancel.clone());
+        let execution = context.execute(self, offsets, execution_cancel.clone());
         tokio::pin!(execution);
         let result = tokio::select! {
             result = &mut cancellation => {
@@ -309,7 +302,7 @@ impl AgentRequestContext {
     async fn execute(
         &self,
         handler: &AgentSessionHandler,
-        offset: usize,
+        offsets: HashMap<String, usize>,
         cancellation: CancellationToken,
     ) -> SessionResult<ResponsePayload> {
         handler.execution_turn(&self.identity).await?;
@@ -321,7 +314,7 @@ impl AgentRequestContext {
         let relay = StreamRelay::session(
             self.identity.clone(),
             Arc::clone(&self.channel),
-            offset,
+            offsets,
             RelayLimits::with_event_bytes(self.exec.responses_config.max_stream_event_bytes),
         );
         Ok(ExecuteRequest::new(request, Arc::clone(&self.exec))

@@ -4,15 +4,30 @@ use super::AgentStore;
 use crate::storage::models::agent_session::{self, AgentSessionTurn};
 use crate::storage::models::item::{self, Item};
 use crate::storage::pool::DbTransaction;
-use crate::storage::types::item::{encode, encode_session};
+use crate::storage::types::item::{ItemKind, ItemMetadata, encode, encode_session};
 use crate::storage::{ResponseCheckpoint, ResponseMetadata, StorageError, StoreResult};
 use crate::types::agent_sessions::{
     SessionItem, SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentTurnOutput, TurnStatus,
 };
 use crate::types::io::InOutItem;
 use either::Either;
+use std::collections::HashMap;
 
 impl AgentStore {
+    /// Restore each live turn's next output index from its existing public items, including parked output.
+    pub(crate) async fn output_offsets(&self, session: &str, root_turn: &str) -> StoreResult<HashMap<String, usize>> {
+        let mut offsets = HashMap::<String, usize>::new();
+        for (turn, metadata) in item::session_output_metadata(self.pool()?, session, root_turn).await? {
+            if ItemMetadata::try_from(metadata.as_str())?.kind == ItemKind::Output {
+                let next = offsets.entry(turn).or_default();
+                *next = next
+                    .checked_add(1)
+                    .ok_or_else(|| StorageError::Validation("too many turn outputs".into()))?;
+            }
+        }
+        Ok(offsets)
+    }
+
     /// Load session-owned rows through the same item codec and checkpoint used by Responses.
     pub(crate) async fn rehydrate(
         &self,

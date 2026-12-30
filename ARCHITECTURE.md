@@ -713,6 +713,8 @@ coordination calls remain with the live coordinator until they complete. The rel
 coordination variants; child rounds use a hidden relay, so their token streams never reach the coordinator.
 At completed round boundaries, the parent relay presents canonical child hosted-function call/result pairs with
 child turn IDs and per-turn output indexes. It does not route token frames through the coordinator or rerun tools.
+At a client-tool continuation, one item-metadata query restores the root and unfinished child turns' output
+cursors, including pending output. Rebuilding the relay therefore preserves indexes within the same public turn.
 Child text, MCP and web-search streams remain hidden, and complete transcripts remain available through the child
 history routes. An upstream disconnect in a hidden child stream
 fails that child without leaving a partial root-stream item. Responses still fails the response
