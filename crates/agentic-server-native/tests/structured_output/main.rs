@@ -3,6 +3,7 @@ mod gateway;
 mod lifecycle;
 mod qualification;
 mod reference;
+mod sampling;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;

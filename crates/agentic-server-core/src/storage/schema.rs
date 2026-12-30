@@ -442,7 +442,8 @@ mod tests {
             .unwrap();
         for migration in [
             include_str!("../../migrations/0016_agent_history_stores.sql"),
-            include_str!("../../migrations/0017_agent_memory_stores.sql"),
+            include_str!("../../migrations/0017_agent_subagents.sql"),
+            include_str!("../../migrations/0018_agent_memory_stores.sql"),
         ] {
             assert!(verify_persistence_ready(pool.as_ref()).await.is_err());
             sqlx::raw_sql(migration).execute(pool.as_ref()).await.unwrap();
@@ -558,7 +559,8 @@ mod tests {
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_agent_sessions.sql"),
             include_str!("../../migrations/0016_agent_history_stores.sql"),
-            include_str!("../../migrations/0017_agent_memory_stores.sql"),
+            include_str!("../../migrations/0017_agent_subagents.sql"),
+            include_str!("../../migrations/0018_agent_memory_stores.sql"),
         ] {
             sqlx::raw_sql(migration).execute(&mut *connection).await.unwrap();
         }
@@ -614,7 +616,8 @@ mod tests {
             include_str!("../../migrations/0014_background_responses.sql"),
             include_str!("../../migrations/0015_agent_sessions.sql"),
             include_str!("../../migrations/0016_agent_history_stores.sql"),
-            include_str!("../../migrations/0017_agent_memory_stores.sql"),
+            include_str!("../../migrations/0017_agent_subagents.sql"),
+            include_str!("../../migrations/0018_agent_memory_stores.sql"),
         ] {
             sqlx::raw_sql(migration)
                 .execute(&mut *connection)

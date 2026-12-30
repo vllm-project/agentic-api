@@ -5,6 +5,7 @@ use thiserror::Error;
 use super::normalize::output_item_id;
 use super::{EventFrame, EventPayload, SSEEventType, SSEItemType};
 use crate::types::io::OutputItem;
+use crate::types::request_response::ResponseSampling;
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -49,6 +50,7 @@ pub(crate) fn validate_frame(frame: &EventFrame) -> Result<ValidatedFrame<'_>, E
             validate_output_item(frame, event_name, true).map(|item| ValidatedFrame { item: Some(item) })
         }
         SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction
@@ -156,6 +158,7 @@ pub(crate) fn expected_item_type(frame: &EventFrame) -> Option<SSEItemType> {
         | SSEEventType::Error
         | SSEEventType::Keepalive
         | SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction
@@ -202,6 +205,8 @@ pub(crate) struct UpstreamResponse {
     /// Decoded only so that a `service_tier` that is not a string or null is rejected.
     #[serde(default, rename = "service_tier")]
     _service_tier: Option<String>,
+    #[serde(flatten)]
+    pub(crate) sampling: ResponseSampling,
 }
 
 impl UpstreamResponse {
@@ -383,6 +388,7 @@ fn validate_event_fields(
         | SSEEventType::Error
         | SSEEventType::Keepalive
         | SSEEventType::SessionCreated
+        | SSEEventType::SessionSubagentCreated
         | SSEEventType::SessionInProgress
         | SSEEventType::SessionIdle
         | SSEEventType::SessionRequiresAction

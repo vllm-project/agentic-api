@@ -21,7 +21,7 @@ use crate::utils::common::uuid7_str;
 
 pub(super) struct AppliedInput {
     pub cancel: bool,
-    pub received: bool,
+    pub items: Vec<SessionItem>,
 }
 
 impl AgentSessionHandler {
@@ -276,7 +276,7 @@ impl AgentSessionHandler {
         if applied.is_empty() && held.is_empty() {
             return Ok(AppliedInput {
                 cancel,
-                received: false,
+                items: Vec::new(),
             });
         }
         let results = answered.iter().any(Option::is_some);
@@ -285,8 +285,7 @@ impl AgentSessionHandler {
             .store
             .apply_requests(tenant, turn, &applied, &held, required_actions)
             .await?;
-        let received = !created.is_empty();
-        for (done, item) in answered.into_iter().zip(created) {
+        for (done, item) in answered.into_iter().zip(&created) {
             if let Some(done) = done {
                 channel.emit(done)?;
             }
@@ -294,10 +293,10 @@ impl AgentSessionHandler {
                 session_id: turn.session_id.clone(),
                 turn_id: turn.id.clone(),
                 output_index: None,
-                item,
+                item: item.clone(),
             })?;
         }
-        Ok(AppliedInput { cancel, received })
+        Ok(AppliedInput { cancel, items: created })
     }
 
     /// The stored call a tool result answers, and the event that presents it completed.

@@ -544,6 +544,31 @@ async fn a_url_from_an_earlier_fetch_result_can_be_fetched_next() {
 }
 
 #[tokio::test]
+async fn a_url_followed_by_full_width_punctuation_is_fetched() {
+    for stream in [false, true] {
+        let harness = harness(&loopback_config()).await;
+        let page_url = harness.page_url("plain.txt");
+        harness.script(vec![assistant(&[fetch_call("t1", &page_url)], "tool_use"), done()]);
+        let request = request(
+            &format!("请阅读 {page_url}，然后总结要点。"),
+            &native_fetch(&json!({"max_uses": 1})),
+            stream,
+        );
+
+        if stream {
+            run_sse(&harness, request).await;
+        } else {
+            run_json(&harness, request).await;
+        }
+
+        let result = result_content(&harness.fed_back_results(1)[0]);
+        assert_eq!(result["type"], "web_fetch_result", "stream={stream}: {result}");
+        assert_eq!(result["content"], "plain text body");
+        assert_eq!(harness.served_pages(), vec!["plain.txt"]);
+    }
+}
+
+#[tokio::test]
 async fn a_url_the_conversation_never_showed_is_refused_and_still_charged() {
     let harness = harness(&loopback_config()).await;
     let unseen = harness.page_url("doc.html");

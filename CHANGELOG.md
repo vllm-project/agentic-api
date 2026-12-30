@@ -11,6 +11,8 @@ All notable changes to Agentic API are documented here.
 - Responses stored by earlier versions with `allowed_tools` entries still continue. A response stored by this version
   may hold an entry such as `{"type":"shell"}`, which an earlier version cannot read, so roll back only with fresh
   response storage or after those responses expire.
+- A response to a request with `top_logprobs: -1`, which vLLM accepts, is stored with `-1`, where it used to hold `0`
+  (#434). An earlier version cannot read that value, so the same rollback condition applies to those responses.
 
 ### Added
 
@@ -24,11 +26,19 @@ All notable changes to Agentic API are documented here.
   `google.com/goto` redirect links, which the domain filter checks against the real host in the `domain` field and
   drops when that field is missing.
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
+- Native Responses inference supports `presence_penalty` and `frequency_penalty`, which it used to reject (#434).
 - Responses accepts the client-executed `computer` tool (#676). The model receives a `computer` function, its call is
   returned as a `computer_call`, and the client answers with a `computer_call_output` screenshot. `tool_choice` and
   `allowed_tools` accept `{"type":"computer"}`. `multi_agent` requests reject the tool. In `agentic_core`,
   `ResponsesTool`, `ToolDeclaration`, `ToolType`, `ToolChoice`, `BuiltInTool`, `InputItem` and `OutputItem` gain
   variants for it.
+- Non-streaming Responses requests support MCP approval (#668). A call to a tool that `require_approval` gates ends the
+  response with an `mcp_approval_request`; an `mcp_approval_response` in a later request, sent with
+  `previous_response_id` or in the same `conversation`, runs the call or tells the model it was refused.
+  `require_approval: "always"` and tools listed under both `always` and `never` are accepted. Streaming and
+  `multi_agent` requests still return `400` for a gated tool. In `agentic_core`, `InputItem`, `OutputItem`,
+  `ToolError`, `UnsupportedParameterError` and `ClientCallKind` gain variants, `RequestContext` gains
+  `approved_mcp_calls`, and `McpApprovalPolicyError` loses `ConflictingTool`.
 - `tool_choice` of type `mcp`, with or without `name`, and `allowed_tools` entries of type `mcp` are supported on
   Responses. The upstream receives the functions the server's discovered tools are offered as, and the response
   echoes the selector as sent. An undeclared server, or a single selector naming a tool the server does not offer,
@@ -54,9 +64,23 @@ All notable changes to Agentic API are documented here.
   `DirectInferenceBackend` receives it lowered; serializing it no longer lowers it, and
   `ToolChoice::normalized_for_upstream` is removed. `tool::declares_async(&ResponsesTool)` becomes
   `ResponsesTool::declares_async(&self)`.
+- `agentic_core`: `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` and `top_logprobs` move from
+  `StandardResponseFields` into its `sampling: ResponseSampling`, as options that are `None` until the upstream or the
+  request supplies a value (#434). The JSON fields are the same. `EventPayload::Response` carries the values the
+  upstream reported in a new `sampling` field. A `DirectInferenceBackend` reports its values in the `response` of its
+  lifecycle events; a value it does not know should be absent or `null` there. A serialized `ResponsePayload` shows the
+  API default for such a value, so remove that field.
+- `presence_penalty` and `frequency_penalty` are typed fields of `RequestPayload` and `UpstreamRequest`, no longer
+  entries in `extra` (#434). The gateway now rejects a value that is not a number or `null` with a `400`.
 
 ### Fixed
 
+- Responses report the sampling values the model server used (#434). An omitted `temperature` or `top_p` shows the
+  served model's default, where it used to show `1.0`, and `presence_penalty`, `frequency_penalty` and `top_logprobs`
+  show the values in effect, where they used to show `0`. JSON, SSE, WebSocket and stored responses agree, over HTTP
+  and native inference. A value the model server does not report falls back to the request's, then the API default.
+- A `service_tier` the model server reports as `null`, as SGLang does, shows as `default` in every stream event, not
+  only in the final response, and a failed background response keeps the tier its model server reported (#434).
 - An `allowed_tools` `tool_choice` keeps limiting the model after a gateway tool runs: later rounds of the response
   send the same tools in `auto` mode, where they used to send `auto` and offer every declared tool. The Responses API
   keeps the restriction for the whole response.

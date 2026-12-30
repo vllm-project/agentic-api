@@ -8,8 +8,10 @@ mod stores;
 use crate::types::agent_sessions::history::Enrollment;
 
 use super::models::background::Claim;
+use crate::types::agent_sessions::SessionSubagent;
 use crate::utils::common::uuid7_str;
 
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -157,6 +159,58 @@ impl AgentStore {
             .collect()
     }
 
+    pub(crate) async fn turn(&self, session: &str, turn: &str) -> StoreResult<Option<SessionTurn>> {
+        agent_session::turn(self.pool()?, session, turn)
+            .await?
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    pub(crate) async fn subagents(&self, session: &str) -> StoreResult<Vec<SessionSubagent>> {
+        let mut agents = IndexMap::<String, SessionSubagent>::new();
+        for row in agent_session::subagents(self.pool()?, session).await? {
+            let id = row
+                .subagent_id
+                .as_ref()
+                .ok_or_else(|| StorageError::Validation("child turn has no subagent".into()))?
+                .clone();
+            if let Some(details) = &row.subagent_details {
+                agents.insert(id.clone(), SessionSubagent::try_from(details.as_str())?);
+            }
+            if let Some(usage) = SessionTurn::try_from(row)?.usage
+                && let Some(agent) = agents.get_mut(&id)
+            {
+                agent.usage = Some(agent.usage.unwrap_or_default().saturating_add(usage));
+            }
+        }
+        Ok(agents.into_values().collect())
+    }
+
+    pub(crate) async fn has_subagent(&self, session: &str, subagent: &str) -> StoreResult<bool> {
+        Ok(agent_session::has_subagent(self.pool()?, session, subagent).await?)
+    }
+
+    pub(crate) async fn active_subagents(&self, session: &str) -> StoreResult<Vec<SessionTurn>> {
+        agent_session::active_subagents(self.pool()?, session)
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    pub(crate) async fn subagent_items(
+        &self,
+        session: &str,
+        subagent: &str,
+        turn: Option<&str>,
+    ) -> StoreResult<Vec<SessionItem>> {
+        item::subagent_items(self.pool()?, session, subagent, turn)
+            .await?
+            .iter()
+            .map(SessionItem::try_from)
+            .collect()
+    }
+
     pub(crate) async fn items(&self, session: &str, include_pending: bool) -> StoreResult<Vec<SessionItemRecord>> {
         let mut indexes = HashMap::<String, u32>::new();
         let mut items = Vec::new();
@@ -283,7 +337,10 @@ impl AgentStore {
         if let Some(usage) = turn.usage {
             session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
         }
-        agent_session::write_turn_in_tx(&mut tx, &AgentSessionTurn::try_from(&turn)?).await?;
+        let row = AgentSessionTurn::try_from(&turn)?;
+        agent_session::write_turn_in_tx(&mut tx, &row).await?;
+        // Interrupted root output is published below; its unfinished subagents' output matches it.
+        agent_session::close_subagents_in_tx(&mut tx, &row, false).await?;
         agent_session::update_in_tx(&mut tx, &AgentSession::try_from((&session, tenant, revision))?).await?;
         agent_session::finish_interrupted_in_tx(&mut tx, id, &turn.id).await?;
         tx.commit().await?;

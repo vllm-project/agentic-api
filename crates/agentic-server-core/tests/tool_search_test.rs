@@ -773,14 +773,15 @@ async fn streaming_rejects_duplicate_search_call_ids_before_their_added_event() 
 
 #[tokio::test]
 async fn malformed_streaming_search_finishes_with_response_failed_not_completed() {
-    let (llm_url, _requests, _server) =
-        spawn_sequenced_streaming_llm(vec![streaming_search_response("not valid JSON")]).await;
+    let upstream = streaming_search_response("not valid JSON").replace("\"tools\":", "\"temperature\":0.7,\"tools\":");
+    let (llm_url, _requests, _server) = spawn_sequenced_streaming_llm(vec![upstream]).await;
     let context = Arc::new(TestContext::new(llm_url).build().await);
     let mut payload = request(
         &json!("find weather"),
         &json!([search_declaration(), deferred_weather()]),
     );
     payload.stream = true;
+    payload.temperature = Some(0.3);
 
     let events = run_streaming(payload, context).await;
 
@@ -796,6 +797,16 @@ async fn malformed_streaming_search_finishes_with_response_failed_not_completed(
     assert_eq!(failed["response"]["status"], "failed");
     assert_eq!(failed["response"]["error"]["type"], "tool_error");
     assert_eq!(failed["response"]["error"]["code"], "tool_error");
+    for opening in &events[..2] {
+        assert_eq!(
+            opening["response"]["temperature"], 0.7,
+            "the upstream's value: {opening}"
+        );
+    }
+    assert_eq!(
+        failed["response"]["temperature"], 0.3,
+        "the gateway raised this failure, so it shows the request's value"
+    );
     assert_eq!(
         events
             .iter()

@@ -63,10 +63,16 @@ pub(super) fn item_has_meaningful_context(item: &InputItem) -> bool {
                     .is_some_and(|state| !state.as_str().trim().is_empty())
         }
         InputItem::Compaction(compaction) => !compaction.encrypted_content.trim().is_empty(),
-        InputItem::MultiAgentCall(_)
+        InputItem::CreateSubagentCall(_)
+        | InputItem::SendSubagentInputCall(_)
+        | InputItem::WaitForSubagentsCall(_)
+        | InputItem::InterruptSubagentCall(_)
+        | InputItem::MultiAgentCall(_)
         | InputItem::MultiAgentCallOutput(_)
         | InputItem::AgentMessage(_)
         | InputItem::McpListTools(_)
+        | InputItem::McpApprovalRequest(_)
+        | InputItem::McpApprovalResponse(_)
         | InputItem::ItemReference { .. }
         | InputItem::CompactionTrigger
         | InputItem::FileSearchCall(_)

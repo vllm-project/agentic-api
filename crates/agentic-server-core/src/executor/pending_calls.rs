@@ -9,15 +9,20 @@
 //! requests, and later outputs for it are accepted again, as `OpenAI` does. Its
 //! marker is read from the call item, so re-declaring the tool without `async`
 //! does not change a call already made.
+//!
+//! An MCP call that needs approval waits for the client too. The history is its only state: the
+//! `mcp_approval_request`, the client's answer, and the `mcp_call` that then ran and names the request. A stored
+//! response, a conversation and a history the client sends therefore resume the same way.
 
 use indexmap::IndexMap;
+use indexmap::map::Entry;
 #[cfg(test)]
 use std::borrow::Cow;
 
 use super::{ExecutorError, ExecutorResult};
-use crate::tool::ToolError;
+use crate::tool::{McpApprovalError, ToolError};
 use crate::types::client_calls::{ClientCallId, ClientCallKind};
-use crate::types::io::InputItem;
+use crate::types::io::{InputItem, McpApprovalRequest, McpApprovalResponse};
 use crate::types::tools::names::{COMPUTER_FUNCTION_NAME, SHELL_FUNCTION_NAME};
 use crate::types::tools::{ResponsesTool, ToolSearchExecution};
 use crate::types::websocket::SteeringRequiredInput;
@@ -76,33 +81,42 @@ impl PendingCall {
                 call_id,
                 execution: ToolSearchExecution::Client,
             }),
+            // Steering is for streams, which have no approval step yet.
+            ClientCallKind::McpApproval => Err(Self { call_id, ..self }),
         }
     }
 }
 
 #[derive(Debug)]
-struct CallRecord {
+struct CallRecord<'a> {
     kind: ClientCallKind,
     function_name: Option<String>,
     namespaced: bool,
     async_execution: bool,
     resolved: bool,
+    /// The approval request, until its call has run.
+    approval_request: Option<&'a McpApprovalRequest>,
+    /// Index of the item that approved the request.
+    approved_at: Option<usize>,
 }
 
 /// Every call in an item sequence, in emission order, with its resolution state.
 #[derive(Debug, Default)]
-pub(super) struct CallLedger {
-    calls: IndexMap<ClientCallId, CallRecord>,
+pub(super) struct CallLedger<'a> {
+    calls: IndexMap<ClientCallId, CallRecord<'a>>,
     unresolved_sync: usize,
     resolved_prefix: usize,
+    /// The first approval answer that names no earlier request.
+    unmatched_approval: Option<&'a str>,
 }
 
-impl CallLedger {
+impl<'a> CallLedger<'a> {
     /// Scans `items` in order. Calls and outputs must have non-empty IDs, and an output must match an earlier call of
     /// the same kind. As on `OpenAI`, a `call_id` may repeat: a repeated call adds nothing, a call is answered once any
-    /// output for its `call_id` follows it, and further outputs are accepted. Namespace member calls are represented
-    /// as `InputItem::FunctionCall`, so they're covered by the plain function check.
-    pub(super) fn scan(items: &[InputItem]) -> ExecutorResult<Self> {
+    /// output for its `call_id` follows it, and further outputs are accepted. An approval request takes one answer.
+    /// Namespace member calls are represented as `InputItem::FunctionCall`, so they're covered by the plain function
+    /// check.
+    pub(super) fn scan(items: &'a [InputItem]) -> ExecutorResult<Self> {
         let mut ledger = Self::default();
         for (index, item) in items.iter().enumerate() {
             match item {
@@ -147,6 +161,22 @@ impl CallLedger {
                         ledger.resolve_call(call_id, ClientCallKind::ToolSearch)?;
                     }
                 }
+                // The first request with an ID counts: a copy sent later cannot change what the client approves.
+                InputItem::McpApprovalRequest(request) => {
+                    if let Some(record) =
+                        ledger.add_call(&request.id, ClientCallKind::McpApproval, false, None, false)?
+                    {
+                        record.approval_request = Some(request);
+                    }
+                }
+                InputItem::McpApprovalResponse(answer) => ledger.answer_approval(answer, index)?,
+                InputItem::McpCall(call) => {
+                    if let Some(id) = call.approval_request_id.as_deref()
+                        && let Some(record) = ledger.calls.get_mut(id)
+                    {
+                        record.approval_request = None;
+                    }
+                }
                 InputItem::Message(_)
                 | InputItem::CodeInterpreterCall(_)
                 | InputItem::Reasoning(_)
@@ -154,12 +184,15 @@ impl CallLedger {
                 | InputItem::Compaction(_)
                 | InputItem::ItemReference { .. }
                 | InputItem::CompactionTrigger
+                | InputItem::CreateSubagentCall(_)
+                | InputItem::SendSubagentInputCall(_)
+                | InputItem::WaitForSubagentsCall(_)
+                | InputItem::InterruptSubagentCall(_)
                 | InputItem::MultiAgentCall(_)
                 | InputItem::MultiAgentCallOutput(_)
                 | InputItem::AgentMessage(_)
                 | InputItem::FileSearchCall(_)
-                | InputItem::WebSearchCall(_)
-                | InputItem::McpCall(_) => {}
+                | InputItem::WebSearchCall(_) => {}
             }
             if ledger.unresolved_sync == 0 {
                 ledger.resolved_prefix = index + 1;
@@ -168,25 +201,49 @@ impl CallLedger {
         Ok(ledger)
     }
 
-    /// Whether a synchronous call is left without an output, which the client must answer before the conversation can
+    /// Whether a synchronous call or an approval request is left for the client to answer before the conversation can
     /// continue. Pending async calls do not count.
     pub(super) fn awaits_output(&self) -> bool {
         self.unresolved_sync > 0
     }
 
-    /// Refuses a sequence whose synchronous call has no output yet, naming the first such call.
+    /// Refuses a sequence whose synchronous call has no output yet, naming the first such call. If that is an approval
+    /// request, the error names every open one. An answer to a request the sequence does not hold is refused after
+    /// those: as on `OpenAI`, an answer meant for another history is told which request of this one it left open.
     pub(super) fn require_answered(&self) -> ExecutorResult<()> {
-        match self
-            .calls
-            .iter()
-            .find(|(_, record)| !record.resolved && !record.async_execution)
-        {
+        let open = || {
+            self.calls
+                .iter()
+                .filter(|(_, record)| !record.resolved && !record.async_execution)
+        };
+        match open().next() {
+            Some((_, record)) if record.kind == ClientCallKind::McpApproval => {
+                let ids = open()
+                    .filter(|(_, record)| record.kind == ClientCallKind::McpApproval)
+                    .map(|(id, _)| id.as_str().to_owned())
+                    .collect();
+                Err(ToolError::from(McpApprovalError::Unanswered { ids }).into())
+            }
             Some((call_id, _)) => Err(ToolError::MissingOutput {
                 call_id: call_id.as_str().to_owned(),
             }
             .into()),
-            None => Ok(()),
+            None => match self.unmatched_approval {
+                Some(id) => Err(ToolError::from(McpApprovalError::UnknownRequest { id: id.to_owned() }).into()),
+                None => Ok(()),
+            },
         }
+    }
+
+    /// The approval requests that the items from `start` on approve and whose call has not run, in the order the model
+    /// made them. An approval from an earlier turn starts nothing now, also when `max_tool_calls` refused its call
+    /// then.
+    pub(super) fn approved_since(&self, start: usize) -> Vec<McpApprovalRequest> {
+        self.calls
+            .values()
+            .filter(|record| record.approved_at.is_some_and(|index| index >= start))
+            .filter_map(|record| record.approval_request.cloned())
+            .collect()
     }
 
     /// Largest prefix whose synchronous calls all have matching outputs inside it.
@@ -209,6 +266,7 @@ impl CallLedger {
             })
     }
 
+    /// Adds a call and returns its record, or `None` for a repeated `call_id`.
     fn add_call(
         &mut self,
         call_id: &str,
@@ -216,29 +274,47 @@ impl CallLedger {
         async_execution: bool,
         function_name: Option<&str>,
         namespaced: bool,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<Option<&mut CallRecord<'a>>> {
         let Ok(call_id) = ClientCallId::try_from(call_id.to_owned()) else {
             return Err(ExecutorError::InvalidRequest(format!(
                 "{} call_id must not be empty",
                 kind.call_item_name()
             )));
         };
-        if self.calls.contains_key(&call_id) {
-            return Ok(());
-        }
-        self.calls.insert(
-            call_id,
-            CallRecord {
-                kind,
-                function_name: function_name.map(str::to_owned),
-                namespaced,
-                async_execution,
-                resolved: false,
-            },
-        );
+        let Entry::Vacant(entry) = self.calls.entry(call_id) else {
+            return Ok(None);
+        };
         if !async_execution {
             self.unresolved_sync += 1;
         }
+        Ok(Some(entry.insert(CallRecord {
+            kind,
+            function_name: function_name.map(str::to_owned),
+            namespaced,
+            async_execution,
+            resolved: false,
+            approval_request: None,
+            approved_at: None,
+        })))
+    }
+
+    /// Records the client's answer, the item at `index`, to an approval request.
+    fn answer_approval(&mut self, answer: &'a McpApprovalResponse, index: usize) -> ExecutorResult<()> {
+        let id = answer.approval_request_id.as_str();
+        let Some(record) = self
+            .calls
+            .get_mut(id)
+            .filter(|record| record.kind == ClientCallKind::McpApproval)
+        else {
+            self.unmatched_approval.get_or_insert(id);
+            return Ok(());
+        };
+        if record.resolved {
+            return Err(ToolError::from(McpApprovalError::AlreadyAnswered { id: id.to_owned() }).into());
+        }
+        record.resolved = true;
+        record.approved_at = answer.approve.then_some(index);
+        self.unresolved_sync -= 1;
         Ok(())
     }
 
@@ -858,9 +934,130 @@ mod tests {
             call.as_object_mut()
                 .unwrap()
                 .extend(actions.map(|actions| ("actions".to_owned(), actions)));
-            let ledger = CallLedger::scan(&[serde_json::from_value(call).unwrap()]).unwrap();
+            let items = [serde_json::from_value(call).unwrap()];
+            let ledger = CallLedger::scan(&items).unwrap();
             assert_eq!(ledger.awaits_output(), awaits);
             assert_eq!(ledger.pending().count(), usize::from(awaits));
         }
+    }
+
+    fn items(value: serde_json::Value) -> Vec<InputItem> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn asked(id: &str, record: &str) -> serde_json::Value {
+        serde_json::json!({"type": "mcp_approval_request", "id": id, "server_label": "records", "name": "update_record",
+            "arguments": serde_json::json!({"record": record}).to_string()})
+    }
+
+    fn answered(id: &str, approve: bool) -> serde_json::Value {
+        serde_json::json!({"type": "mcp_approval_response", "approval_request_id": id, "approve": approve})
+    }
+
+    /// The approved request IDs when the turn's own items are the last `sent` of `history`.
+    fn approved_ids(history: &[InputItem], sent: usize) -> Vec<String> {
+        let approved = CallLedger::scan(history).unwrap().approved_since(history.len() - sent);
+        approved.into_iter().map(|request| request.id).collect()
+    }
+
+    fn approval_refusal(history: &[InputItem]) -> McpApprovalError {
+        match CallLedger::scan(history).and_then(|ledger| ledger.require_answered()) {
+            Err(ExecutorError::Tool(ToolError::McpApproval(error))) => error,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_approved_calls_that_have_not_run_are_left() {
+        let history = items(serde_json::json!([
+            asked("mcpr_ran", "A"), asked("mcpr_denied", "B"), asked("mcpr_open", "C"), asked("mcpr_waiting", "D"),
+            answered("mcpr_ran", true),
+            {"type": "mcp_call", "id": "mcp_1", "server_label": "records", "name": "update_record",
+             "arguments": "{}", "approval_request_id": "mcpr_ran", "output": "ok"},
+            answered("mcpr_denied", false), answered("mcpr_open", true)
+        ]));
+        assert_eq!(
+            approved_ids(&history, history.len()),
+            ["mcpr_open"],
+            "a client that resends its whole history does not run a call again"
+        );
+        assert!(
+            approved_ids(&history[..4], 4).is_empty(),
+            "a request alone approves nothing"
+        );
+    }
+
+    /// `max_tool_calls` can refuse an approved call, which then leaves no `mcp_call` behind.
+    #[test]
+    fn an_approval_from_an_earlier_turn_starts_nothing() {
+        let history = items(serde_json::json!([
+            asked("mcpr_1", "A"),
+            asked("mcpr_2", "B"),
+            answered("mcpr_1", true),
+            answered("mcpr_2", true)
+        ]));
+        assert_eq!(approved_ids(&history, 1), ["mcpr_2"]);
+    }
+
+    #[test]
+    fn every_approval_request_takes_one_answer() {
+        let id = || "mcpr_1".to_owned();
+        let unknown = items(serde_json::json!([answered("mcpr_1", true)]));
+        assert_eq!(
+            approval_refusal(&unknown),
+            McpApprovalError::UnknownRequest { id: id() }
+        );
+        let two = [asked("mcpr_1", "A"), asked("mcpr_2", "B")];
+        for (answers, open) in [
+            (vec![], vec!["mcpr_1", "mcpr_2"]),
+            (vec![answered("mcpr_2", false)], vec!["mcpr_1"]),
+            (vec![answered("mcpr_other", true)], vec!["mcpr_1", "mcpr_2"]),
+        ] {
+            let history = items(two.iter().cloned().chain(answers).collect());
+            assert!(CallLedger::scan(&history).unwrap().awaits_output());
+            let ids = open.into_iter().map(str::to_owned).collect();
+            assert_eq!(approval_refusal(&history), McpApprovalError::Unanswered { ids });
+        }
+        let early = items(serde_json::json!([answered("mcpr_1", true), asked("mcpr_1", "A")]));
+        assert_eq!(
+            approval_refusal(&early),
+            McpApprovalError::Unanswered { ids: vec![id()] }
+        );
+        for again in [true, false] {
+            let twice = items(serde_json::json!([
+                asked("mcpr_1", "A"),
+                answered("mcpr_1", true),
+                answered("mcpr_1", again)
+            ]));
+            assert_eq!(approval_refusal(&twice), McpApprovalError::AlreadyAnswered { id: id() });
+        }
+    }
+
+    /// An answer names a request, never a call that happens to have the same ID.
+    #[test]
+    fn an_approval_does_not_answer_a_function_call() {
+        let history = [
+            vec![function_call("call_1")],
+            items(serde_json::json!([answered("call_1", true)])),
+        ]
+        .concat();
+        let ledger = CallLedger::scan(&history).unwrap();
+        assert!(matches!(
+            ledger.require_answered(),
+            Err(ExecutorError::Tool(ToolError::MissingOutput { call_id })) if call_id == "call_1"
+        ));
+        assert!(ledger.approved_since(0).is_empty());
+    }
+
+    #[test]
+    fn a_copy_of_a_request_does_not_change_what_was_approved() {
+        let history = items(serde_json::json!([
+            asked("mcpr_1", "A"),
+            asked("mcpr_1", "B"),
+            answered("mcpr_1", true)
+        ]));
+        let approved = CallLedger::scan(&history).unwrap().approved_since(0);
+        assert_eq!(approved.len(), 1);
+        assert_eq!(approved[0].arguments, r#"{"record":"A"}"#);
     }
 }

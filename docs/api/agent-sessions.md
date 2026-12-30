@@ -48,6 +48,8 @@ turn is running steers that root turn; sending one while idle starts another tur
 Retries with the same idempotency key are acknowledged without applying the input
 again, including retries after the turn finishes. Send
 `{"events":[{"type":"agent.session.input.cancel"}]}` to cancel the active turn.
+Cancelling a client-tool wait finishes each unanswered `function_call` as `failed` with
+`agent.session.turn.item.done` before `agent.session.turn.cancelled`; no tool output is added.
 
 ## Routes and history
 
@@ -60,6 +62,9 @@ again, including retries after the turn finishes. Send
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}` | Retrieve a turn |
 | GET | `/v1/agents/sessions/{id}/items` | List saved items |
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}/items` | List a turn's items |
+| GET | `/v1/agents/sessions/{id}/subagents` | List subagent identities without requiring a live stream |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | List a child's saved items |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items` | List one child turn's items |
 
 Lists accept `limit` (1–100, default 20), `order` (`asc` or `desc`, default `desc`),
 and `after`. Session listing also supports `metadata[key]=value`. Updates replace
@@ -76,7 +81,8 @@ assistant output is withheld from saved history until the root turn completes.
 
 Function tools use the Responses declaration shape and require `description`. A client-owned
 call pauses the turn at `requires_action`, with a structured `arguments` object in
-`required_actions`. Submit its result using the returned `turn_id` and `call_id`:
+`required_actions`. In a multi-agent session, the root can receive and process a client result
+while subagents continue running. Submit its result using the returned `turn_id` and `call_id`:
 
 ```json
 {
@@ -108,8 +114,52 @@ The `history` and `memory` declarations are accepted only in `agent.tools` on Ag
 by Responses and Conversations. Admitted, they become function definitions at the shared
 inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
-saved agents, multi-agent configuration, budgets, and execution environments are not
-enabled by this first implementation. Requests that enable these capabilities receive validation errors.
+saved agents, budgets, and execution environments are not enabled. Requests that enable these
+capabilities receive validation errors.
+
+## Multi-agent execution
+
+Enable delegation when creating the session:
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "multi_agent": {"enabled": true, "max_concurrent_subagents": 2}
+  },
+  "environment": {"type": "none"},
+  "input": "Ask two subagents to independently review this proposal, then combine their findings."
+}
+```
+
+The limit excludes the root agent and defaults to six when enabled. Configuration is immutable
+after creation. The gateway uses the existing Responses coordinator, tool registry, execution
+budgets, and scoped task owner. Child agents use the session model; per-child model selection
+is not currently exposed by the gateway's coordination tools.
+
+Root functions remain client-owned. Children inherit hosted history, memory, web search, and MCP tools but do
+not receive client function declarations or their deferred discovery catalog. A child call to a client
+function fails at once with the error `Dynamic tool call failed`, and the child continues. OpenAI
+documents that subagents do not support function tools; in its recording, a subagent's call to one
+ends with the same failure. Follow-up messages can reuse existing children, including
+across a gateway restart after a completed turn or a client-tool wait.
+
+`agent.session.subagent.created` announces a public child ID. Coordination uses
+`create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
+`interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
+as client input. A create rejected by the concurrency limit returns its error to the model and,
+as in the OpenAI recording, adds no public item. The root item and turn lists contain the root
+transcript; use the child item routes for each child's transcript. A child turn can also be
+retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
+
+Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
+records with child ownership and a cursor for the items included in the coordinator checkpoint.
+No additional tables or copies of public history are created. Child output and terminal turn
+state commit together under the session's execution lease.
+
+Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
+root and child history routes retain their public transcripts. A model transport failure in a child
+fails that child's turn while the root can continue and later reuse the child.
 
 ## Execution and deployment
 
@@ -328,9 +378,9 @@ The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_session
 records the same scenarios against OpenAI and the gateway. Run the `history-stores` and the
 `memory-*` groups separately in an isolated test project for each provider. The live test
 `test_agent_history_live.py` executes fresh requests through a running gateway and compares
-them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
-does not support multi-agent Sessions, and the OpenAI reference did not finish within the
-recording deadline. The existing groups cover lifecycle, streaming, tools,
+them with the OpenAI recording. Its refreshed multi-agent history probe remains an expected failure:
+the gateway child completes `history.search`, but the OpenAI child did not finish within the recording deadline. The separate
+`multi-agent` group contains completed delegation captures. The existing groups cover lifecycle, streaming, tools,
 validation and pending client actions.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
@@ -343,12 +393,18 @@ vary by provider; protocol behavior is checked independently of those values.
 `test_agent_memory_live.py` records fresh memory requests through a real gateway and model, comparing them with
 OpenAI's recorded errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
 signed line ranges, missing notes, invalid paths and revisions, client-tool success/failure/cancellation, streaming,
-deferred functions, and mixed memory/history/web-search/MCP/function turns. The cassette README contains the commands.
+deferred functions, and mixed memory/history/web-search/MCP/function turns. Multi-agent recordings also exercise shared memory in children, history at the root,
+delegated tool failures, and reuse of the same children across a client-tool continuation. OpenAI emits some child
+memory calls and results on the root stream; the gateway currently exposes those through child history only. The
+validator's `--include-probes` option reports this streaming gap. Live tests verify storage and tool outcomes before
+marking that exact streaming difference as an expected failure. The cassette README contains the commands.
 The HTTP replay tests additionally execute the captured OpenAI tool arguments against gateway storage with scripted
-inference. Hosted memory results are saved in session items; the live SSE stream contains the call's added/done events.
+inference. Hosted memory results are saved in session items; the root live SSE stream contains the root call's added/done events.
 
-The compaction scenario covers accepted settings and continuation; it has not yet
-triggered automatic context compaction. Cross-API history captures distinguish copying
+The recorded compaction scenario covers accepted settings and continuation; it has not yet
+triggered automatic context compaction. Live gateway regressions separately exercise automatic
+root and child compaction, restart continuation, and partial child stream disconnects with a
+scripted inference server. Cross-API history captures distinguish copying
 a complete message from resolving an item reference. Sessions own their items independently
 of Conversations and Responses. References to session items in Responses or Conversations
 return the recorded 404; conversation references in Sessions return the recorded 400

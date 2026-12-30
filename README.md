@@ -56,7 +56,7 @@ flowchart LR
 
 - 🔄 **Stateful conversations**: the server manages history through `previous_response_id` or the Conversations API, so clients stop replaying full transcripts.
 - 🛠️ **Server-side tools**: an explicit [ownership model](#-tool-ownership) decides what runs where. Web search (You.com, Brave, Tavily, Serply, Keenable, Sofya, SearchApi, or SearXNG), web fetch, MCP, file search, and an opt-in embedded code interpreter run on the gateway.
-- 🤝 **Multi-agent orchestration**: one Responses request can spawn and coordinate subagents server-side ([details](#-multi-agent-responses)).
+- 🤝 **Multi-agent orchestration**: [Responses requests](#-multi-agent-responses) and [Agents sessions](docs/api/agent-sessions.md#multi-agent-execution) share server-side subagent coordination, tools, and continuation.
 - 📡 **Every transport**: non-streaming HTTP, SSE streaming, and WebSocket with `stream_id` multiplexing.
 - 🧰 **Codex and Claude Code ready**: Codex-shaped Responses traffic and Anthropic Messages traffic keep the tool declarations and item shapes each client depends on.
 - ⏳ **Background responses**: `background: true` returns a queued response at once; poll or cancel it later ([details](docs/api/index.md#background-mode)).
@@ -74,7 +74,8 @@ flowchart LR
 | `POST /v1/responses/{id}/cancel` | Cancel a background response |
 | `POST /v1/responses/compact` | Compact direct input or a stored response chain |
 | `/v1/conversations` · `/v1/conversations/{id}/items` | Conversations API |
-| `/v1/agents/sessions` · `/v1/agents/history_stores` | [Search and read messages across enrolled sessions](docs/api/agent-sessions.md#history-stores) |
+| `/v1/agents/sessions` · `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | Managed sessions, multi-agent coordination, and separate child history ([guide](docs/api/agent-sessions.md)) |
+| `/v1/agents/history_stores` | [Search and read messages across enrolled sessions](docs/api/agent-sessions.md#history-stores) |
 | `/v1/agents/memory_stores` | [Keep notes for the agents of a project](docs/api/agent-sessions.md#memory-stores) |
 | `POST /v1/messages` · `POST /v1/messages/count_tokens` | Anthropic Messages API with a server-side loop for gateway-owned tools |
 | `/v1/files` · `/v1/vector_stores` | Files and vector stores for the `file_search` tool ([guide](docs/api/file-search.md)) |

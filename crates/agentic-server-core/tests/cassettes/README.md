@@ -682,7 +682,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_async_tool_cassettes.py` | Async function/custom tool scenarios and probes; each scenario declares its modes | OpenAI reference and gateway (vLLM: unrecorded sampling) |
 | `record_shell_cassettes.sh` | Four two-turn local-shell scenarios (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_computer_cassettes.sh` | Computer-use task loop (JSON, SSE, WebSocket), `tool_choice`, replay, `file_id` screenshot and rejections | gateway and OpenAI reference |
-| `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form against Microsoft Learn MCP (`mcp-approval` items scenario) | gateway and OpenAI reference |
+| `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form and the answers to approval requests and the `tool_choice` they come with, against Microsoft Learn MCP (`mcp-approval`, `mcp-approval-resume` and `mcp-approval-tool-choice` items scenarios) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
 | `record_code_interpreter_cassettes.sh` | One code-interpreter calculation; OpenAI blocking/SSE and gateway blocking/SSE/WebSocket | gateway and OpenAI reference |
@@ -694,6 +694,20 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_sglang_cassettes.sh` | Same shared executor scenarios as Dynamo, staged validation and sanitized provenance | SGLang |
 | `record_tool_search_cassettes.sh` | Four-turn mixed function/namespace client tool-search characterization; gateway blocking, HTTP/SSE, and WebSocket acceptance | gateway and OpenAI reference |
 | `record_hosted_tool_search_cassettes.sh` | Hosted (`execution: "server"`) tool search over deferred functions, namespaces, and MCP servers: validation, output items and streaming events, `query` filtering, `max_tool_calls`, continuation, `store: false` replay (OpenAI reference only), and WebSocket | gateway and OpenAI reference |
+
+### MCP approvals and tool choice
+
+The approval recordings compare OpenAI (`gpt-5.6-sol`) with the gateway serving `Qwen/Qwen3.8-27B-FP8` on vLLM.
+`MCP_RECORD_CASE=approval` records all three scenarios; `MCP_APPROVAL_SCENARIOS=mcp-approval-tool-choice:10` selects
+only the ten-turn tool-choice scenario. Its five pairs cover approval and denial with `none`, approval and denial
+with `required`, and omission after an asking turn with `required` (with tools sent again).
+
+`mcp_approval_test` compares the providers' approval decisions, IDs, statuses and public selectors. Model-generated
+arguments may differ between providers, but each approved call must use the arguments from its own stored request.
+The test also replays the tool-choice gateway capture through current code and checks the actual upstream selectors
+and executed MCP calls. Two differences remain explicit: `mcp-approval` t7 uses the unsupported `read_only` filter;
+`mcp-approval-tool-choice` t6 reaches OpenAI's `incomplete`/`max_messages` limit after executing the approved call,
+while Qwen requests another approval. Both echo `required`; t8 requests another approval on both providers.
 
 ### Messages forced tool choice (vLLM)
 
@@ -1630,6 +1644,7 @@ Each group has a separate output path for each provider.
 | `tools` | tools, tools-stream, tool-error, tools-cancel, tools-validation, tools-reconnect, responses-tools, web-search, mcp |
 | `validation` | validation |
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
+| `multi-agent` | Configuration errors/defaults; JSON/SSE delegation; continuation; mixed web search, MCP and root functions; root deferred function loading and whether a subagent can call that function; failed function results; cancellation during creation, coordination waits and client-tool waits; concurrency limits; child pagination and ownership; nested children; interruption and reuse; invalid targets; rejected coordination-item input; whether history-store search returns a child transcript |
 | `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 | `memory-stores` | store-lifecycle, store-pages, store-validation: the memory store routes, without a model call |
 | `memory-notes` | note-lifecycle, note-paths, note-pages, note-conflicts, note-retries, note-validation, note-delete-validation: the notes of a store, without a model call |
@@ -1665,8 +1680,9 @@ python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_his
 ```
 
 Without `HISTORY_RECORD_DIR`, captures stay in pytest's temporary directory. The multi-agent
-probe is explicitly marked as an expected failure: multi-agent Sessions is separate work and the
-OpenAI reference timed out. The offline validator checks the 16 supported scenarios by default;
+probe remains an expected failure after refreshing both providers: the gateway child completed `history.search`,
+while the OpenAI child remained pending until cancellation. This is not a successful parity comparison.
+The `multi-agent` group has the ordinary delegation captures. The offline validator checks the 16 supported scenarios by default;
 `--include-probes` additionally checks the multi-agent recording and currently reports its gap.
 `history-api-boundary` records malformed or misplaced `agent.tools` declarations and rejects the Agents-only
 history tool on Responses and Conversations. Server tests replay those OpenAI requests before inference.
@@ -1676,8 +1692,19 @@ The memory suite uses the same recorder and client-tool drivers. It covers share
 append with and without trailing newlines, empty appends, missing notes, invalid paths, negative and out-of-range
 line numbers, and invalid DELETE revisions on live, deleted and missing notes. Mixed turns execute memory, history,
 web search, MCP and a client function; separate cases cover failed and cancelled client calls and deferred functions.
-Memory SSE checks require complete added/done lifecycles, stable identities and arguments, matching saved statuses,
-and an idle terminal event. OpenAI's public history does not expose the internal tool-search discovery step.
+`tool-multi-agent` delegates note reads/writes to two children sharing memory, with history search/read at the root,
+then reuses both children in a later turn with a root client function. It checks that one child can read and append
+the other's note, and that child transcripts stay separate from the root. `tool-multi-agent-errors` records missing
+notes, invalid note paths and an unavailable history session, then verifies successful reuse of those same children.
+Both scenarios validate real child tool results, history references, completed turns and preserved item identities.
+Root memory SSE checks require complete added/done lifecycles, stable identities and arguments, matching saved
+statuses, and an idle terminal event. The new OpenAI recordings also emit some child memory calls and results on the
+root stream, with child turn IDs and a different output-index shape. The gateway retains these in child history but
+currently omits them from the root stream. `validate_agent_memory.py --include-probes` reports this recorded gap;
+the default validates storage, tool results, errors, continuation and root SSE across all 16 scenarios.
+The live test validates those same properties before marking only the specific child SSE mismatch as an expected
+failure. Other validation failures still fail the test. These two scenarios do not establish full streaming parity.
+OpenAI's public history does not expose the internal tool-search discovery step.
 
 ```bash
 python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --group memory-tool
@@ -1692,7 +1719,7 @@ python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_mem
 python crates/agentic-server-core/tests/cassettes/validate_agent_memory.py
 ```
 
-The live memory test runs 14 scenarios and fails if required tools did not execute. The checked-in reference uses
+The live memory test runs 16 scenarios, including two child SSE probes, and fails if required tools did not execute. The checked-in reference uses
 `gpt-6-astra`; the gateway uses `Qwen/Qwen3.8-27B-FP8`, with `google/gemma-4-26B-A4B-it` for exact append strings. Without `MEMORY_RECORD_DIR`,
 fresh captures stay in pytest's temporary directory. `RECORDER_PROXY_PORT` overrides its default port 17085.
 The offline validator compares both saved providers; it does not execute inference. The installed Qwen3 XML parser
@@ -1722,6 +1749,60 @@ groups leave theirs behind; its store list also shows a new store about a second
 output directory; use `--proxy-port` to record different providers concurrently. These fixtures are real captures, not
 hand-authored expectations. The HTTP regression tests consume OpenAI validation and
 client-tool/history fixtures while executing against a mock Responses upstream.
+
+Use `--group multi-agent` to refresh all four delegation groups for a provider. Each group has an OpenAI
+and gateway file named `sessions-GROUP-PROVIDER.yaml`:
+
+| Group | Cases |
+| --- | --- |
+| `multi-agent-lifecycle` | Configuration, summaries, discovery, streaming, limits, history, input validation, history stores |
+| `multi-agent-client-actions` | Concurrent client calls, overlapping waits, child-first success/failure, client cancellation |
+| `multi-agent-tools` | Mixed web/MCP/function calls, tool failures, deferred discovery |
+| `multi-agent-coordination` | Cancellation, pending waits, nested delegation, interruption, invalid targets |
+
+Record one group with `--group multi-agent-client-actions`, or refresh a single scenario with
+`--scenario multi-agent-client-child-first`. Existing scenarios in the selected file are retained.
+For example, after configuring credentials and starting the gateway:
+
+```bash
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider openai --group multi-agent-client-actions
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model YOUR_SERVED_MODEL \
+  --group multi-agent-client-actions
+```
+
+Delegation scenarios require actual
+subagents and completed root turns. `multi-agent-summary` covers accepted reasoning summaries;
+`multi-agent-subagents` covers non-streaming discovery, pagination, and invalid queries;
+`multi-agent-client-concurrent` covers a root client call after delegation starts and mailbox continuation.
+`multi-agent-client-wait` requests parallel coordination and client calls, checks each wait's completed
+history and single completion event at its original index, then continues the session. OpenAI's recorded
+wait completes before `requires_action`; the live scripted HTTP regression also forces the overlapping
+case where the wait completes after early client-action publication. Run the scenario live with:
+
+```bash
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model YOUR_SERVED_MODEL \
+  --scenario multi-agent-client-wait
+cargo test -p agentic-server --test agent_sessions_test multi_agent::review
+```
+
+`multi-agent-client-child-first` and `multi-agent-client-child-first-error` delay the root's client tool result until
+the child's completed output is visible. Both capture a single required-action publication, successful continuation
+to the same child, and either a successful or failed client result. Run each scenario against OpenAI and the gateway
+with the command above. The recorder rejects repeated unchanged actions and a run in which the child did not finish
+before the client result. HTTP regressions additionally inject an upstream failure or stop the gateway at early
+publication, then verify two later messages and that interrupted child work is not replayed. These local failure
+injections test gateway recovery; they do not claim to reproduce an OpenAI server crash.
+
+Mixed-tool scenarios also require a child web-search
+call, a child MCP call, and a root function call/result; missing execution or failed turns
+fail the recorder rather than producing a successful capture. The corresponding tests in
+`crates/agentic-server/tests/agent_sessions/multi_agent.rs` execute a local HTTP gateway,
+compare recorded request/error contracts, and exercise shared coordination, history isolation,
+client-tool continuation, restart, and cancellation. Model-generated wording and internal
+coordination choices can differ between providers; the recordings preserve those differences.
 
 `cross-api-history` compares item references with copying complete messages between Sessions,
 Conversations, and Responses. `compaction` records compatibility settings, the rejected public

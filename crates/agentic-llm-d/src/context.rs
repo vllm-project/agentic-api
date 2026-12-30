@@ -70,6 +70,8 @@ impl From<SplitContext> for RequestContext {
             checkpoint: None,
             continuation: None,
             multi_agent_tree: None,
+            // A split request with approval items is refused.
+            approved_mcp_calls: None,
         }
     }
 }

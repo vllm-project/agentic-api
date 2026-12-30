@@ -8,7 +8,7 @@ use super::tools::AgentTool;
 use super::validation::{InvalidInputKind, UnknownFields};
 use super::{AgentConfiguration, SessionResource};
 use crate::types::conversations::ConversationMetadata;
-use crate::types::io::ResponsesInput;
+use crate::types::io::{MultiAgentConfig, ResponsesInput};
 use crate::types::request_response::{ReasoningConfig, RequestPayload, ResponseTextConfig, ResponseTextFormat};
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
 use crate::utils::common::uuid7_str;
@@ -66,9 +66,78 @@ pub struct AgentParameters {
     pub service_tier: Option<ServiceTier>,
     pub tools: Option<Vec<AgentTool>>,
     pub compaction: Option<AgentCompaction>,
+    pub multi_agent: Option<AgentMultiAgentParameters>,
     #[serde(flatten)]
     #[cfg_attr(feature = "openapi", schema(ignore))]
     pub extra: UnknownFields,
+}
+
+/// Creation-only coordination settings. Sessions defaults differ from Responses.
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentMultiAgentParameters {
+    pub enabled: bool,
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    pub max_concurrent_subagents: RequestField<i64>,
+    #[serde(flatten)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub extra: UnknownFields,
+}
+
+impl AgentMultiAgentParameters {
+    fn effective(&self) -> Result<AgentMultiAgent, SessionRequestError> {
+        const PARAM: &str = "agent.multi_agent.max_concurrent_subagents";
+        SessionRequestError::reject_unknown(&self.extra, "agent.multi_agent.")?;
+        if self.max_concurrent_subagents.is_null() {
+            return Err(SessionRequestError::invalid(
+                "Omit the concurrency limit instead of passing null",
+                Some(PARAM),
+            ));
+        }
+        let limit = self.max_concurrent_subagents.as_ref().copied();
+        if let Some(value) = limit
+            && !(1..=i64::from(u32::MAX)).contains(&value)
+        {
+            let (code, description, bound) = if value < 1 {
+                ("integer_below_min_value", "below minimum", ">= 1")
+            } else {
+                ("integer_above_max_value", "above maximum", "<= 4294967295")
+            };
+            let mut error = SessionRequestError::invalid(
+                format!(
+                    "Invalid '{PARAM}': integer {description} value. Expected a value {bound}, but got {value} instead."
+                ),
+                Some(PARAM),
+            );
+            error.code = Some(code.into());
+            return Err(error);
+        }
+        if !self.enabled && limit.is_some() {
+            return Err(SessionRequestError::invalid(
+                "agent.multi_agent.max_concurrent_subagents requires multi_agent to be enabled",
+                None,
+            ));
+        }
+        Ok(AgentMultiAgent {
+            enabled: self.enabled,
+            max_concurrent_subagents: self
+                .enabled
+                .then_some(limit.and_then(|value| u32::try_from(value).ok()).unwrap_or(6)),
+        })
+    }
+}
+
+impl From<&AgentMultiAgent> for AgentMultiAgentParameters {
+    fn from(config: &AgentMultiAgent) -> Self {
+        Self {
+            enabled: config.enabled,
+            max_concurrent_subagents: config
+                .max_concurrent_subagents
+                .map_or(RequestField::Missing, |limit| RequestField::Value(i64::from(limit))),
+            extra: UnknownFields::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -229,6 +298,17 @@ impl AgentsRequestPayload {
             error.code = Some("invalid_type".into());
             return Err(error);
         }
+        if let Some(SessionInput::Valid(input)) = &self.input {
+            for (index, item) in input.input_items().enumerate() {
+                if item.session_call_type().is_some() {
+                    let param = format!("input[{index}].role");
+                    let mut error =
+                        SessionRequestError::invalid(format!("Missing required parameter: '{param}'."), Some(&param));
+                    error.code = Some("missing_required_parameter".into());
+                    return Err(error);
+                }
+            }
+        }
 
         if self.stream_options.is_some() && !self.stream {
             return Err(SessionRequestError::invalid(
@@ -261,6 +341,9 @@ impl AgentsRequestPayload {
         }
         if let Some(compaction) = &agent.compaction {
             SessionRequestError::reject_unknown(&compaction.extra, "agent.compaction.")?;
+        }
+        if let Some(config) = &agent.multi_agent {
+            config.effective()?;
         }
         AgentTool::validate_all(agent.tools.as_deref().unwrap_or_default())?;
         if self.input.is_none() {
@@ -312,7 +395,12 @@ impl AgentParameters {
             text: parameters.text.unwrap_or_default(),
             service_tier: parameters.service_tier.unwrap_or(ServiceTier::Auto),
             tools: parameters.tools.unwrap_or_default(),
-            multi_agent: AgentMultiAgent::default(),
+            multi_agent: parameters
+                .multi_agent
+                .as_ref()
+                .map(AgentMultiAgentParameters::effective)
+                .transpose()?
+                .unwrap_or_default(),
             compaction: AgentCompaction::default(),
             experimental: AgentExperimental::default(),
         })
@@ -337,6 +425,7 @@ impl From<&SessionResource> for AgentsRequestPayload {
                 service_tier: Some(agent.service_tier),
                 tools: Some(agent.tools.clone()),
                 compaction: Some(agent.compaction.clone()),
+                multi_agent: Some(AgentMultiAgentParameters::from(&agent.multi_agent)),
                 ..AgentParameters::default()
             }),
             // The agent mode loads this round's input from session-owned items during rehydration.
@@ -360,6 +449,11 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
             return Err(SessionRequestError::invalid("Invalid initial input.", Some("input")));
         };
         let reasoning = agent.reasoning.unwrap_or_default();
+        let multi_agent = agent
+            .multi_agent
+            .as_ref()
+            .map(AgentMultiAgentParameters::effective)
+            .transpose()?;
         Ok(Self {
             session_id: request.session_id,
             model: agent.model.ok_or_else(|| {
@@ -377,6 +471,10 @@ impl TryFrom<AgentsRequestPayload> for RequestPayload {
             })),
             text: agent.text.map(Box::new),
             service_tier: agent.service_tier,
+            multi_agent: multi_agent.map(|config| MultiAgentConfig {
+                enabled: config.enabled,
+                max_concurrent_subagents: config.max_concurrent_subagents.map(u64::from),
+            }),
             // The shared engine streams inference; the Sessions transport owns the client's stream option.
             stream: true,
             // Session persistence is owned by AgentStore, independently of Responses storage.

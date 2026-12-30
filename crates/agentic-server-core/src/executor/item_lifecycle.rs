@@ -75,7 +75,11 @@ impl<'a> Lifecycle<'a> {
             OutputItem::Message(message) => Self::Message(message),
             OutputItem::FunctionCall(call) => Self::FunctionCall(call),
             OutputItem::McpListTools(list) => Self::ListTools(list),
-            OutputItem::MultiAgentCall(_)
+            OutputItem::CreateSubagentCall(_)
+            | OutputItem::SendSubagentInputCall(_)
+            | OutputItem::WaitForSubagentsCall(_)
+            | OutputItem::InterruptSubagentCall(_)
+            | OutputItem::MultiAgentCall(_)
             | OutputItem::MultiAgentCallOutput(_)
             | OutputItem::AgentMessage(_)
             | OutputItem::CodeInterpreterCall(_)
@@ -87,6 +91,7 @@ impl<'a> Lifecycle<'a> {
             | OutputItem::FileSearchCall(_)
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
             | OutputItem::Unknown => Self::AddedDone,

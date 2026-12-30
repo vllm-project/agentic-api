@@ -7,7 +7,7 @@ use crate::types::event::ResponseStatus;
 use crate::types::io::MultiAgentAction;
 use crate::types::io::ToolChoice;
 use crate::types::io::{FunctionToolCall, OutputItem, OutputMessage, ReasoningOutput};
-use crate::types::request_response::{RequestPayload, ResponsePayload, StandardResponseFields};
+use crate::types::request_response::{RequestPayload, ResponsePayload, ResponseSampling, StandardResponseFields};
 use crate::types::tools::ResponsesTool;
 use crate::types::tools::names::{FILE_SEARCH_TOOL_NAME, TOOL_SEARCH_NAME};
 use serde_json::{Map, Value, json};
@@ -135,6 +135,11 @@ impl TranslationContext {
         self
     }
 
+    /// Public lifecycle events show the values the upstream reports before those of the request.
+    pub(super) fn report_sampling(&mut self, reported: ResponseSampling) {
+        self.response_fields.sampling = reported.or(self.response_fields.sampling);
+    }
+
     pub(super) fn restore_stream_event_wire(&self, wire: &mut WireEvent) -> ExecutorResult<()> {
         if let Some(citations) = &self.file_search_citations {
             citations.restore_wire(wire);
@@ -225,7 +230,11 @@ impl TranslationContext {
                     call.namespace = Some(call.name.clone());
                 }
             }
-            OutputItem::MultiAgentCall(_)
+            OutputItem::CreateSubagentCall(_)
+            | OutputItem::SendSubagentInputCall(_)
+            | OutputItem::WaitForSubagentsCall(_)
+            | OutputItem::InterruptSubagentCall(_)
+            | OutputItem::MultiAgentCall(_)
             | OutputItem::MultiAgentCallOutput(_)
             | OutputItem::AgentMessage(_)
             | OutputItem::CodeInterpreterCall(_)
@@ -238,6 +247,7 @@ impl TranslationContext {
             | OutputItem::WebSearchCall(_)
             | OutputItem::McpCall(_)
             | OutputItem::McpListTools(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Compaction(_)
             | OutputItem::Unknown => {}
         }
@@ -333,7 +343,11 @@ pub(super) fn mark_async_call(item: &mut OutputItem) -> ExecutorResult<()> {
     match item {
         OutputItem::FunctionCall(call) => call.async_execution = true,
         OutputItem::CustomToolCall(call) => call.async_execution = true,
-        OutputItem::MultiAgentCall(_)
+        OutputItem::CreateSubagentCall(_)
+        | OutputItem::SendSubagentInputCall(_)
+        | OutputItem::WaitForSubagentsCall(_)
+        | OutputItem::InterruptSubagentCall(_)
+        | OutputItem::MultiAgentCall(_)
         | OutputItem::MultiAgentCallOutput(_)
         | OutputItem::AgentMessage(_)
         | OutputItem::Message(_)
@@ -346,6 +360,7 @@ pub(super) fn mark_async_call(item: &mut OutputItem) -> ExecutorResult<()> {
         | OutputItem::WebSearchCall(_)
         | OutputItem::McpCall(_)
         | OutputItem::McpListTools(_)
+        | OutputItem::McpApprovalRequest(_)
         | OutputItem::Reasoning(_)
         | OutputItem::Compaction(_)
         | OutputItem::Unknown => {
@@ -380,7 +395,7 @@ fn complete_response_fields(response: &mut Map<String, Value>, fields: &Standard
         ("service_tier", json!("default")),
     ];
     for (key, default) in required_defaults {
-        if !response.contains_key(key) {
+        if response.get(key).is_none_or(Value::is_null) {
             response.insert(key.to_owned(), default);
         }
     }
@@ -451,14 +466,20 @@ mod tests {
                 "id": "resp_1", "object": "response", "created_at": 1,
                 "model": "test", "status": "in_progress", "output": [],
                 "text": null, "top_logprobs": null, "parallel_tool_calls": true,
-                "temperature": 0.9
+                "temperature": 0.9, "top_p": null, "service_tier": null
             }),
         );
-        TranslationContext::default()
-            .with_request_fields(&RequestPayload {
-                store: false,
-                ..RequestPayload::default()
-            })
+        let mut context = TranslationContext::default().with_request_fields(&RequestPayload {
+            store: false,
+            temperature: Some(0.2),
+            top_p: Some(0.5),
+            ..RequestPayload::default()
+        });
+        context.report_sampling(ResponseSampling {
+            temperature: Some(0.9),
+            ..ResponseSampling::default()
+        });
+        context
             .restore_stream_event_wire(&mut wire)
             .expect("normalize response event");
         let response = &wire.rest["response"];
@@ -466,7 +487,12 @@ mod tests {
         assert_eq!(response["top_logprobs"], 0);
         assert_eq!(response["store"], false);
         assert_eq!(response["parallel_tool_calls"], false);
-        assert_eq!(response["temperature"], 1.0);
+        assert_eq!(response["temperature"], 0.9, "the upstream value is the one used");
+        assert_eq!(response["top_p"], 0.5);
+        assert_eq!(
+            response["service_tier"], "default",
+            "null is no tier, as in the final payload"
+        );
         assert_eq!(response["completed_at"], Value::Null);
         assert_eq!(response["tools"], json!([]));
     }

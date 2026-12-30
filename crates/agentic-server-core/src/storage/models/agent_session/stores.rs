@@ -107,7 +107,7 @@ pub(crate) fn messages<'a>(
     tenant: &'a str,
     session: &'a str,
 ) -> impl Stream<Item = DbResult<Item>> + Unpin + 'a {
-    sqlx::query_as("SELECT i.* FROM items i JOIN agent_sessions s ON s.id = i.session_id AND s.tenant_id = i.tenant_id JOIN agent_session_turns t ON t.id = i.turn_id AND t.session_id = s.id WHERE s.tenant_id = $1 AND s.id = $2 AND s.record_type = 'session' AND s.deleted = 0 AND i.session_visibility = 'published' AND t.history_enabled = 1 ORDER BY i.seq")
+    sqlx::query_as("SELECT i.* FROM items i JOIN agent_sessions s ON s.id = i.session_id AND s.tenant_id = i.tenant_id JOIN agent_session_turns t ON t.id = i.turn_id AND t.session_id = s.id WHERE s.tenant_id = $1 AND s.id = $2 AND s.record_type = 'session' AND s.deleted = 0 AND i.session_visibility = 'published' AND t.history_enabled = 1 AND t.subagent_id IS NULL ORDER BY i.seq")
         .bind(tenant).bind(session).fetch(pool)
 }
 

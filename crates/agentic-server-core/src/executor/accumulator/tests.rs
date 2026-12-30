@@ -1228,6 +1228,7 @@ fn test_process_event_response_created_sets_id() {
             status: "in_progress".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     };
@@ -1246,6 +1247,7 @@ fn test_process_event_response_created_empty_id_no_overwrite() {
             status: "in_progress".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     };
@@ -1264,6 +1266,7 @@ fn test_empty_id_response_created_allows_subsequent_created() {
             status: "in_progress".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     };
@@ -1278,6 +1281,7 @@ fn test_empty_id_response_created_allows_subsequent_created() {
             status: "in_progress".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     };
@@ -1332,6 +1336,7 @@ fn test_process_event_text_delta_accumulates() {
             status: "completed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });
@@ -1783,6 +1788,7 @@ fn test_process_event_completed_with_usage() {
                 ..Default::default()
             }),
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     };
@@ -1813,6 +1819,33 @@ fn terminal_service_tier_replaces_created_service_tier() {
 }
 
 #[test]
+fn a_malformed_sampling_value_is_rejected_by_strict_ingestion_and_alone_ignored_by_lenient() {
+    let response = |status: &str| serde_json::json!({"id":"resp_1", "status":status, "output":[], "temperature":0.6, "top_p":1, "top_logprobs":2.5});
+    let body = response("completed").to_string();
+    let created = serde_json::json!({"type":"response.created", "response":response("in_progress")});
+    let line = format!("data: {created}");
+
+    let mut strict = ResponseAccumulator::with_validation(Validation::Strict);
+    for error in [
+        strict.load_json_body(&body).unwrap_err(),
+        strict.process_line(SseLine::parse(&line)).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("floating point `2.5`"), "{error}");
+    }
+
+    let mut streamed = ResponseAccumulator::with_validation(Validation::Lenient);
+    streamed.process_line(SseLine::parse(&line)).unwrap();
+    for accumulator in [ResponseAccumulator::from_json(&body).unwrap(), streamed] {
+        let expected = ResponseSampling {
+            temperature: Some(0.6),
+            top_p: Some(1.0),
+            ..ResponseSampling::default()
+        };
+        assert_eq!(accumulator.sampling, expected);
+    }
+}
+
+#[test]
 fn json_response_preserves_actual_service_tier() {
     let body = serde_json::json!({
         "id": "resp_1",
@@ -1837,6 +1870,7 @@ fn test_process_event_failed_sets_error_status() {
             status: "failed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("response.failed"),
     });
@@ -1853,6 +1887,7 @@ fn test_process_event_incomplete_sets_incomplete_status() {
             status: "incomplete".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });
@@ -2324,6 +2359,7 @@ fn test_function_call_accumulation_basic() {
             status: "completed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });
@@ -2453,6 +2489,7 @@ fn test_function_call_multiple_parallel() {
             status: "completed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });
@@ -2522,6 +2559,7 @@ fn test_function_call_interleaved_with_message() {
             status: "completed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });
@@ -2720,6 +2758,7 @@ fn test_function_call_finalized_on_response_completed() {
             status: "completed".into(),
             usage: None,
             service_tier: None,
+            sampling: ResponseSampling::default(),
         },
         wire: WireEvent::new("test"),
     });

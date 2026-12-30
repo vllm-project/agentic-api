@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::StorageError;
 use crate::executor::background::BackgroundError;
+use crate::executor::modes::agent_sessions::SessionError;
 use crate::tool::{ToolError, UpstreamRequestError};
 use crate::types::error_envelope::{OpenAiErrorBody, OpenAiErrorEnvelope};
 use crate::types::file_search::FileSearchError;
@@ -34,6 +35,9 @@ impl std::fmt::Display for ResourceLimit {
 #[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum ExecutorError {
+    /// Durable session admission failed while its shared coordinator was running.
+    #[error("session input processing failed")]
+    Session(#[source] Box<SessionError>),
     #[error(transparent)]
     FileSearch(#[from] FileSearchError),
     /// Request-owned streaming orchestration panicked. Never forward panic data.
@@ -236,15 +240,9 @@ impl ExecutorError {
                 StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Self::Background(error) => error.http_status(),
+            Self::Tool(error) if error.is_request_error() => StatusCode::BAD_REQUEST,
             Self::Storage(StorageError::PreviousResponseNotFound { .. })
             | Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
@@ -291,14 +289,8 @@ impl ExecutorError {
                 },
             },
             Self::Background(error) => error.error_type(),
+            Self::Tool(error) if error.is_request_error() => "invalid_request_error",
             Self::ConversationLocked { .. }
-            | Self::Tool(
-                ToolError::Config(_)
-                | ToolError::MissingOutput { .. }
-                | ToolError::UnknownCallOutput { .. }
-                | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. },
-            )
             | Self::InvalidRequest(_)
             | Self::InvalidInput(_)
             | Self::ClientItem(_)
@@ -415,7 +407,8 @@ impl ExecutorError {
                 error @ (ToolError::MissingOutput { .. }
                 | ToolError::UnknownCallOutput { .. }
                 | ToolError::UnknownParameter { .. }
-                | ToolError::ToolChoiceNotFound { .. }),
+                | ToolError::ToolChoiceNotFound { .. }
+                | ToolError::McpApproval(_)),
             ) => error.to_string(),
             other => other.to_string(),
         }
@@ -428,6 +421,7 @@ impl ExecutorError {
             Self::Tool(
                 ToolError::MissingOutput { .. }
                     | ToolError::UnknownCallOutput { .. }
+                    | ToolError::McpApproval(_)
                     | ToolError::FileSearch(
                         FileSearchError::FileNotFound { .. } | FileSearchError::FileRejected { .. }
                     )
@@ -453,7 +447,10 @@ impl ExecutorError {
                 | Self::UnsupportedValue { param: None, .. }
                 | Self::FileReferencesNotFound { .. }
                 | Self::FileSearch(FileSearchError::FileRejected { param: None, .. })
-                | Self::Tool(ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. }))
+                | Self::Tool(
+                    ToolError::McpApproval(_)
+                        | ToolError::FileSearch(FileSearchError::FileRejected { param: None, .. })
+                )
                 | Self::Background(BackgroundError::NotBackground | BackgroundError::NotCancellable(_))
         );
         OpenAiErrorBody {

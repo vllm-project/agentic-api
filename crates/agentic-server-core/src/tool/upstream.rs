@@ -195,6 +195,8 @@ impl RequestPayload {
             text: self.text.as_deref(),
             temperature: self.temperature,
             top_p: self.top_p,
+            presence_penalty: self.presence_penalty,
+            frequency_penalty: self.frequency_penalty,
             top_logprobs: &self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             ignore_eos: self.ignore_eos,

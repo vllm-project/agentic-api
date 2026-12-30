@@ -334,6 +334,12 @@ async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_w
 
 #[tokio::test]
 async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
+    for multi_agent in [false, true] {
+        hosted_history_stream_contract(multi_agent).await;
+    }
+}
+
+async fn hosted_history_stream_contract(multi_agent: bool) {
     let model = MockServer::start_deque(vec![answer("OK", "recorded")]).await;
     let (state, directory) = stored_state(model.url()).await;
     let exec = Arc::clone(&state.exec_ctx);
@@ -381,7 +387,8 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
     let stream = client
         .post(format!("{url}{PATH}"))
         .json(&json!({
-            "agent":{"model":"test-model","tools":[{"type":"history","store_id":store}]},
+            "agent":{"model":"test-model","tools":[{"type":"history","store_id":store}],
+                "multi_agent":{"enabled":multi_agent}},
             "input":"Find my reservation.","stream":true
         }))
         .send()

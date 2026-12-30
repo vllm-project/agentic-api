@@ -67,6 +67,7 @@ fn invalid(message: impl Into<String>) -> ExecutorError {
 
 /// Only settings of gateway-executed native declarations are interpreted. Other
 /// declarations retain the original provider values, even for recognized versions.
+/// A setting Anthropic documents as nullable reads `null` as omitted.
 impl MessagesNativeTool {
     fn setting<'a, T: Deserialize<'a>>(&'a self, name: &str, shape: &str) -> ExecutorResult<Option<T>> {
         self.fields
@@ -80,7 +81,10 @@ impl MessagesNativeTool {
 
     fn domain_list_present(&self, field: &str) -> ExecutorResult<bool> {
         let shape = "an array of non-empty strings";
-        let domains = self.setting::<Vec<&str>>(field, shape)?.unwrap_or_default();
+        let domains = self
+            .setting::<Option<Vec<&str>>>(field, shape)?
+            .flatten()
+            .unwrap_or_default();
         if domains.iter().map(|domain| domain.trim()).any(|domain| {
             domain.is_empty()
                 || domain.contains("://")
@@ -93,7 +97,7 @@ impl MessagesNativeTool {
     }
 
     fn validate_location(&self) -> ExecutorResult<()> {
-        let Some(value) = self.fields.extra.get("user_location") else {
+        let Some(value) = self.fields.extra.get("user_location").filter(|value| !value.is_null()) else {
             return Ok(());
         };
         let location = value
@@ -104,7 +108,7 @@ impl MessagesNativeTool {
         }
         let mut specified = false;
         for field in ["city", "region", "country", "timezone"] {
-            if let Some(value) = location.get(field) {
+            if let Some(value) = location.get(field).filter(|value| !value.is_null()) {
                 if value.as_str().is_none_or(|s| s.trim().is_empty()) {
                     return Err(invalid(format!(
                         "web_search user_location.{field} must be a non-empty string"
@@ -149,7 +153,7 @@ impl MessagesNativeTool {
                 version.type_name
             )));
         }
-        if is_fetch && let Some(citations) = self.fields.extra.get("citations") {
+        if is_fetch && let Some(citations) = self.fields.extra.get("citations").filter(|value| !value.is_null()) {
             match citations.get("enabled").and_then(Value::as_bool) {
                 Some(false) => {}
                 Some(true) => return Err(invalid("web_fetch citations are not supported")),
@@ -178,7 +182,8 @@ impl MessagesNativeTool {
             }
         }
         Ok(self
-            .setting::<NonZeroUsize>("max_uses", "a positive integer")?
+            .setting::<Option<NonZeroUsize>>("max_uses", "a positive integer")?
+            .flatten()
             .map(NonZeroUsize::get))
     }
 }
@@ -825,6 +830,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Anthropic documents these settings as nullable, unlike `use_cache` and
+    /// `response_inclusion`; `null` is the same as leaving the setting out.
+    #[test]
+    fn null_settings_are_read_as_omitted_on_every_version() {
+        for (tool_type, ..) in DOCUMENTED {
+            let own: &[&str] = if tool_name(tool_type) == WEB_SEARCH_TOOL_NAME {
+                &["user_location"]
+            } else {
+                &["citations", "max_content_tokens"]
+            };
+            let mut omitted = native_request(tool_type, &direct(&json!({})));
+            normalize_native_server_tools(&mut omitted).expect(tool_type);
+            for name in ["max_uses", "allowed_domains", "blocked_domains"].iter().chain(own) {
+                let mut request = native_request(tool_type, &direct(&json!({ (*name): null })));
+                let mut budgets = normalize_native_server_tools(&mut request)
+                    .unwrap_or_else(|error| panic!("{tool_type} {name}: {error}"));
+                assert_eq!(request, omitted, "{tool_type} {name}");
+                assert!(
+                    budgets.searches.admit(50) && budgets.fetches.admit(50),
+                    "{tool_type} {name}: no budget is set"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn null_user_location_members_are_read_as_omitted() {
+        let located = |country: Value| {
+            native_request(
+                NATIVE_WEB_SEARCH_TYPE,
+                &json!({"user_location": {"type": "approximate", "city": null, "region": null,
+                    "country": country, "timezone": null}}),
+            )
+        };
+        normalize_native_server_tools(&mut located(json!("CA"))).unwrap();
+        assert_eq!(
+            invalid_request(&mut located(Value::Null)),
+            "web_search user_location must include city, region, country, or timezone"
+        );
     }
 
     #[test]

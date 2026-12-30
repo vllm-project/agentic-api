@@ -200,7 +200,7 @@ async fn setup_with_compaction_gate(
                     function("spawn_beta", "spawn_agent", json!({"task_name":"beta","message":"assess beta","fork_turns":"all"}))]
             };
             let payload = json!({"id":"upstream", "object":"response", "created_at":0,"model":"test","status":"completed",
-                "output":output,"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3},
+                "output":output,"temperature":if summarizing {0.6} else {0.7},"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3},
                 "incomplete_details":null,"error":null,"previous_response_id":null,"conversation_id":null,"instructions":null});
             if request["stream"] == true {
                 if let Some(gate) = gate.filter(|_| {
