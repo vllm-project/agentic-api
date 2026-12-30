@@ -34,13 +34,26 @@ impl ValidatedTreeCheckpoint {
     /// # Errors
     /// Rejects unsupported versions, invalid references, unsafe states and resource limits.
     pub fn from_stored(snapshot: StoredTreeSnapshot, limits: &CheckpointLimits) -> ExecutorResult<Self> {
+        Self::validate(&snapshot, limits, true)?;
+        Ok(Self { snapshot })
+    }
+
+    /// An early recovery checkpoint keeps live phases, but must satisfy the same history and ownership invariants.
+    pub(in crate::executor) fn validate_recovery(
+        snapshot: &StoredTreeSnapshot,
+        limits: &CheckpointLimits,
+    ) -> ExecutorResult<()> {
+        Self::validate(snapshot, limits, false)
+    }
+
+    fn validate(snapshot: &StoredTreeSnapshot, limits: &CheckpointLimits, quiescent: bool) -> ExecutorResult<()> {
         if snapshot.version != 1 || !snapshot.config.enabled || snapshot.config.max_concurrent_subagents == Some(0) {
             return Err(invalid("unsupported checkpoint version or configuration"));
         }
         if snapshot.agents.is_empty()
             || snapshot.agents.len() > limits.max_agents
             || snapshot.client_calls.len() > limits.max_client_calls
-            || serialized_size_up_to(&snapshot, limits.max_bytes)
+            || serialized_size_up_to(snapshot, limits.max_bytes)
                 .map_err(ExecutorError::JsonError)?
                 .is_none()
         {
@@ -63,10 +76,12 @@ impl ValidatedTreeCheckpoint {
                             .is_some_and(|(path, _)| path == parent.as_str()) => {}
                 _ => return Err(invalid("invalid checkpoint parent reference")),
             }
-            if matches!(
-                agent.state,
-                AgentState::Active(AgentPhase::Inferring | AgentPhase::ExecutingTools)
-            ) {
+            if quiescent
+                && matches!(
+                    agent.state,
+                    AgentState::Active(AgentPhase::Inferring | AgentPhase::ExecutingTools)
+                )
+            {
                 return Err(invalid("checkpoint contains live work"));
             }
             let calls: Vec<PendingCall> = CallLedger::scan(&agent.history)?.pending().collect();
@@ -109,7 +124,7 @@ impl ValidatedTreeCheckpoint {
         if !unresolved.is_empty() {
             return Err(invalid("unresolved call has no ownership record"));
         }
-        Ok(Self { snapshot })
+        Ok(())
     }
 
     pub(in crate::executor) fn into_snapshot(self) -> StoredTreeSnapshot {
@@ -123,4 +138,43 @@ impl ValidatedTreeCheckpoint {
 
 fn invalid(message: &str) -> ExecutorError {
     ExecutorError::InvalidRequest(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn recovery_allows_live_phases_but_rejects_invalid_history_and_ownership() {
+        let mut tree: StoredTreeSnapshot = serde_json::from_value(json!({
+            "version":1, "config":{"enabled":true}, "client_calls":[], "agents":[{
+                "identity":"/root", "parent":null, "turn":"00000000-0000-0000-0000-000000000001",
+                "state":{"Active":"Inferring"}, "mailbox":[], "history":[], "loaded_tools":[],
+                "last_task":"", "final_answer":null, "rounds":0
+            }]
+        }))
+        .unwrap();
+        let limits = CheckpointLimits::for_response(1024 * 1024);
+        assert!(ValidatedTreeCheckpoint::validate_recovery(&tree, &limits).is_ok());
+        assert!(ValidatedTreeCheckpoint::from_stored(tree.clone(), &limits).is_err());
+        tree.agents[0].history.push(
+            serde_json::from_value(json!({
+                "type":"function_call_output", "call_id":"orphan", "output":"unmatched"
+            }))
+            .unwrap(),
+        );
+        assert!(ValidatedTreeCheckpoint::validate_recovery(&tree, &limits).is_err());
+        tree.agents[0].history.clear();
+        tree.agents[0].history.push(
+            serde_json::from_value(json!({
+                "type":"function_call", "call_id":"unowned", "name":"weather", "arguments":"{}"
+            }))
+            .unwrap(),
+        );
+        assert!(ValidatedTreeCheckpoint::validate_recovery(&tree, &limits).is_err());
+        tree.agents[0].history.clear();
+        tree.agents.push(tree.agents[0].clone());
+        assert!(ValidatedTreeCheckpoint::validate_recovery(&tree, &limits).is_err());
+    }
 }

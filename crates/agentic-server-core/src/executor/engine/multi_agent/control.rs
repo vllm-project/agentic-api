@@ -2,9 +2,9 @@
 
 use std::mem;
 
-use super::{MultiAgentRun, SessionAgentRun, call_error, invalid, registry_error};
+use super::{MultiAgentRun, SessionAgentRun, call_error, registry_error};
 use crate::executor::multi_agent::{
-    AgentPhase, AgentState, RunControlReceiver,
+    AgentPhase, AgentState, CheckpointLimits, RunControlReceiver, ValidatedTreeCheckpoint,
     control::{OutputCommand, OutputDecision},
 };
 use crate::executor::pipeline::AgentPipeline;
@@ -16,7 +16,6 @@ use crate::types::{
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
     io::{InOutItem, InputItem, MultiAgentAction},
 };
-use crate::utils::common::serialized_size_up_to;
 
 pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<OutputCommand> {
     match control {
@@ -150,12 +149,7 @@ impl MultiAgentRun {
             agents,
             client_calls: self.pending.checkpoint(),
         };
-        if serialized_size_up_to(&tree, self.max_retained_bytes)
-            .map_err(ExecutorError::JsonError)?
-            .is_none()
-        {
-            return Err(invalid("checkpoint exceeds retention limits"));
-        }
+        ValidatedTreeCheckpoint::validate_recovery(&tree, &CheckpointLimits::for_response(self.max_retained_bytes))?;
         Ok(tree)
     }
 

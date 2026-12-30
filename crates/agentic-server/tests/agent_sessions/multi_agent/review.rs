@@ -651,9 +651,11 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
                 async move {
                     let reply = if request["input"].to_string().contains("You are a subagent") {
                         match children.fetch_add(1, Ordering::SeqCst) {
-                            0 => collaboration("notes.list", &json!({}), "before_wait"),
-                            1 => collaboration("wait_agent", &json!({"timeout_ms":60_000}), "child_wait"),
-                            2 => collaboration("notes.list", &json!({}), "after_wait"),
+                            0 => collaboration("list_agents", &json!({}), "list_first"),
+                            1 => collaboration("list_agents", &json!({}), "list_second"),
+                            2 => collaboration("notes.list", &json!({}), "before_wait"),
+                            3 => collaboration("wait_agent", &json!({"timeout_ms":60_000}), "child_wait"),
+                            4 => collaboration("notes.list", &json!({}), "after_wait"),
                             _ => answer("Child finished", "child"),
                         }
                     } else {
@@ -717,10 +719,9 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0]["turn_id"], calls[1]["turn_id"]);
     assert_ne!(calls[0]["item"]["id"], calls[1]["item"]["id"]);
-    assert!(
-        calls[1]["output_index"].as_u64().unwrap() > calls[0]["output_index"].as_u64().unwrap(),
-        "A resumed child turn must not reuse an output index: {calls:?}"
-    );
+    // Hidden list_agents calls consume no indexes; the completed wait consumes one.
+    assert_eq!(calls[0]["output_index"], 0);
+    assert_eq!(calls[1]["output_index"], 2);
     let pool = create_pool_with_schema(Some(&format!(
         "sqlite://{}",
         directory.path().join("sessions.db").display()
@@ -734,7 +735,7 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
             .await
             .unwrap();
     assert_eq!(statuses, ["completed"]);
-    assert_eq!(children.load(Ordering::SeqCst), 4);
+    assert_eq!(children.load(Ordering::SeqCst), 6);
     exec.agent_sessions.shutdown().await;
     server.abort();
     upstream.abort();

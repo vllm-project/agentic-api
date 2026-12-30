@@ -10,7 +10,7 @@ use crate::types::agent::AgentIdentity;
 use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurn, SessionTurnIdentity};
 use crate::types::event::MessageStatus;
 use crate::types::io::FunctionToolCall;
-use crate::types::io::{InOutItem, InputContent, InputItem};
+use crate::types::io::{InOutItem, InputContent};
 use crate::types::io::{OutputItem, ReasoningSummaryContent};
 use crate::utils::common::deserialize_from_value;
 use serde::Deserialize;
@@ -325,79 +325,71 @@ impl StreamRelay {
         }
     }
 
-    /// Materialize a child's hosted function lifecycle from the completed round's canonical
-    /// call/result pair. Token frames stay local to the child; presentation and event IDs remain
-    /// with the parent relay. Each child turn has its own output indexes across inference rounds.
-    pub(in crate::executor) fn subagent_round(
+    /// Assign indexes only to completed public child items, matching persisted history.
+    /// Hosted function pairs also emit their lifecycle; other child items remain history-only.
+    pub(in crate::executor) fn subagent_item(
         &mut self,
         turn: &SessionTurn,
-        output: &[OutputItem],
-        input: &[InOutItem],
-        failures: &HashMap<String, String>,
+        output: &OutputItem,
+        result: Option<&InOutItem>,
+        error: Option<&str>,
     ) -> ExecutorResult<()> {
         let RelaySink::Session(session) = &mut self.sink else {
             return Ok(());
         };
+        if SessionItem::output_id(output)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .is_none()
+        {
+            return Ok(());
+        }
         let offset = session.child_offsets.entry(turn.id.clone()).or_default();
-        let start = *offset;
+        let output_index = checked_index(*offset)?;
         *offset = offset
-            .checked_add(output.len())
+            .checked_add(1)
             .ok_or_else(|| ExecutorError::StreamError("session output index overflow".into()))?;
-        let results: HashMap<_, _> = input
-            .iter()
-            .filter_map(|item| match item {
-                InOutItem::Input(InputItem::FunctionCallOutput(result)) => Some((result.call_id.as_str(), item)),
-                _ => None,
-            })
-            .collect();
-        for (index, output) in output.iter().enumerate() {
-            let OutputItem::FunctionCall(call) = output else {
-                continue;
-            };
-            let Some(result) = results.get(call.call_id.as_str()) else {
-                continue;
-            };
-            let error = failures.get(&call.call_id);
-            let mut call = SessionItem::from_output(output.clone(), &turn.id)
-                .map_err(|error| ExecutorError::StreamError(error.to_string()))?
-                .ok_or_else(missing_item)?;
-            let mut result = SessionItem::from_canonical((*result).clone(), &turn.id)
-                .map_err(|error| ExecutorError::StreamError(error.to_string()))?
-                .ok_or_else(missing_item)?;
-            for item in [&mut call, &mut result] {
-                if let Some(error) = error {
-                    item.failed = true;
-                    item.tool_error = Some(error.clone());
-                }
+        let (OutputItem::FunctionCall(_), Some(result)) = (output, result) else {
+            return Ok(());
+        };
+        let mut call = SessionItem::from_output(output.clone(), &turn.id)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .ok_or_else(missing_item)?;
+        let mut result = SessionItem::from_canonical(result.clone(), &turn.id)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .ok_or_else(missing_item)?;
+        for item in [&mut call, &mut result] {
+            if let Some(error) = error {
+                item.failed = true;
+                item.tool_error = Some(error.to_owned());
             }
-            let mut started = call.clone();
-            started.failed = false;
-            started.tool_error = None;
-            if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut started.data {
-                call.status = MessageStatus::InProgress;
-            }
-            for event in [
-                SessionEventData::ItemAdded {
-                    session_id: turn.session_id.clone(),
-                    turn_id: turn.id.clone(),
-                    output_index: None,
-                    item: started,
-                },
-                SessionEventData::ItemDone {
-                    session_id: turn.session_id.clone(),
-                    turn_id: turn.id.clone(),
-                    output_index: Some(checked_index(start + index)?),
-                    item: call,
-                },
-                SessionEventData::ItemAdded {
-                    session_id: turn.session_id.clone(),
-                    turn_id: turn.id.clone(),
-                    output_index: None,
-                    item: result,
-                },
-            ] {
-                session.event(event)?;
-            }
+        }
+        let mut started = call.clone();
+        started.failed = false;
+        started.tool_error = None;
+        if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut started.data {
+            call.status = MessageStatus::InProgress;
+        }
+        for event in [
+            SessionEventData::ItemAdded {
+                session_id: turn.session_id.clone(),
+                turn_id: turn.id.clone(),
+                output_index: None,
+                item: started,
+            },
+            SessionEventData::ItemDone {
+                session_id: turn.session_id.clone(),
+                turn_id: turn.id.clone(),
+                output_index: Some(output_index),
+                item: call,
+            },
+            SessionEventData::ItemAdded {
+                session_id: turn.session_id.clone(),
+                turn_id: turn.id.clone(),
+                output_index: None,
+                item: result,
+            },
+        ] {
+            session.event(event)?;
         }
         Ok(())
     }

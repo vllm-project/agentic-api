@@ -280,14 +280,23 @@ impl MultiAgentRun {
             && let Ok(identity) = AgentIdentity::try_from(agent.agent_name.clone())
             && let Some(owner) = self.registry.get(&identity)
         {
-            session.item(
-                &item,
-                index,
-                AgentTurnKey {
-                    agent: identity.clone(),
-                    turn: owner.turn,
-                },
-            );
+            let turn = AgentTurnKey {
+                agent: identity,
+                turn: owner.turn,
+            };
+            if !turn.agent.is_root() && !call_started(&item) {
+                let (result, error) = match &item {
+                    OutputItem::FunctionCall(call) => (
+                        session.tool_output(&turn, &call.call_id),
+                        pipeline.tool_failures.get(&call.call_id).cloned(),
+                    ),
+                    _ => (None, None),
+                };
+                pipeline
+                    .relay_mut()
+                    .subagent_item(session.turn(&turn)?, &item, result, error.as_deref())?;
+            }
+            session.item(&item, index, turn);
         }
         self.completed_items.insert(index, item);
         Ok(index)

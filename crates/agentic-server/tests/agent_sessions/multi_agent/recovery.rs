@@ -4,6 +4,7 @@ use super::*;
 use axum::body::Body;
 use axum::response::Response;
 use bytes::Bytes;
+use std::fmt::Write;
 use std::future::pending;
 use std::io;
 use std::sync::atomic::AtomicBool;
@@ -433,4 +434,187 @@ async fn early_checkpoint_keeps_finished_and_partial_child_history() {
         "Recovery must not replay child work"
     );
     assert_eq!(contexts, 0, "The tree already retains model context");
+}
+
+fn waiting_child_root_failure_model(release: Arc<Notify>, roots: Arc<AtomicUsize>) -> Router {
+    Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let release = Arc::clone(&release);
+            let roots = Arc::clone(&roots);
+            async move {
+                let history = request["input"].to_string();
+                let reply = if history.contains("You are a subagent") {
+                    if history.contains("Stay parked") {
+                        collaboration("wait_agent", &json!({"timeout_ms":60_000}), "parked")
+                    } else {
+                        answer("Finished independent child", "finished")
+                    }
+                } else {
+                    match roots.fetch_add(1, Ordering::SeqCst) {
+                        0 => collaboration(
+                            "spawn_agent",
+                            &json!({"task_name":"waiting", "message":"Stay parked", "fork_turns":"none"}),
+                            "waiting",
+                        ),
+                        1 => collaboration(
+                            "spawn_agent",
+                            &json!({"task_name":"finished", "message":"Finish immediately", "fork_turns":"none"}),
+                            "finished",
+                        ),
+                        2 => {
+                            release.notified().await;
+                            return StatusCode::BAD_GATEWAY.into_response();
+                        }
+                        round => answer("Recovered root", &format!("root_{round}")),
+                    }
+                };
+                sse(reply)
+            }
+        }),
+    )
+}
+
+#[tokio::test]
+async fn failed_root_retires_a_checkpointed_child_wait_before_continuation() {
+    let release = Arc::new(Notify::new());
+    let roots = Arc::new(AtomicUsize::new(0));
+    let (model, upstream) = spawn_model(waiting_child_root_failure_model(
+        Arc::clone(&release),
+        Arc::clone(&roots),
+    ))
+    .await;
+    let (state, directory) = stored_state(&model).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
+        "agent":{"model":"test-model", "multi_agent":{"enabled":true}}, "input":"Delegate two jobs", "stream":false
+    })))
+    .await;
+    let id = session["id"].as_str().unwrap();
+    let path = format!("{url}{PATH}/{id}");
+    let pool = create_pool_with_schema(Some(&format!(
+        "sqlite://{}",
+        directory.path().join("sessions.db").display()
+    )))
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let saved: Option<String> = sqlx::query_scalar("SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 AND execution_metadata IS NOT NULL")
+                .bind(id).fetch_optional(&*pool).await.unwrap();
+            if saved.is_some_and(|saved| {
+                let metadata: ResponseMetadata = serde_json::from_str(&saved).unwrap();
+                metadata.multi_agent_tree.is_some_and(|tree| tree.agents.iter().any(|agent| agent.wait.is_some()))
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("a completed sibling publishes the pending child wait");
+    release.notify_one();
+    wait_idle(&client, &path).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    assert_eq!(turns["data"][0]["status"], "failed");
+    for _ in 0..2 {
+        client
+            .post(format!("{path}/events"))
+            .json(&input("Continue after failure"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        wait_idle(&client, &path).await;
+        let turns = read_json(client.get(format!("{path}/turns"))).await;
+        assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    }
+    assert_eq!(roots.load(Ordering::SeqCst), 5);
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+}
+
+fn failed_call_response() -> MockResponse {
+    let MockResponse::Sse(body) = collaboration("get_weather", &json!({}), "failed_call") else {
+        unreachable!()
+    };
+    let body = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .fold(String::new(), |mut body, line| {
+            let mut event: Value = serde_json::from_str(line).unwrap();
+            if event["type"] == "response.completed" {
+                event["type"] = json!("response.failed");
+                event["response"]["status"] = json!("failed");
+                event["response"]["error"] = json!({"code":"server_error", "message":"Injected inference failure"});
+                event["response"]["usage"] = json!({"input_tokens":11, "output_tokens":2, "total_tokens":13});
+            }
+            writeln!(body, "data: {event}\n").unwrap();
+            body
+        });
+    MockResponse::Sse(body)
+}
+
+#[tokio::test]
+async fn failed_child_round_keeps_a_recoverable_checkpoint() {
+    let roots = Arc::new(AtomicUsize::new(0));
+    let children = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().route(
+        "/v1/responses",
+        post({
+            let roots = Arc::clone(&roots);
+            move |Json(request): Json<Value>| {
+                let roots = Arc::clone(&roots);
+                let children = Arc::clone(&children);
+                async move {
+                    if request["input"].to_string().contains("You are a subagent") {
+                        sse(if children.fetch_add(1, Ordering::SeqCst) == 0 {
+                            failed_call_response()
+                        } else {
+                            answer("Child recovered", "recovered")
+                        })
+                    } else {
+                        let round = roots.fetch_add(1, Ordering::SeqCst);
+                        if round == 2 {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        sse(root_reply(round, "Do work"))
+                    }
+                }
+            }
+        }),
+    );
+    let (model, upstream) = spawn_model(router).await;
+    let (state, _directory) = stored_state(&model).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let events = create_stream(&client, &url, "Delegate work").await;
+    let path = format!("{url}{PATH}/{}", session_id(&events));
+    wait_idle(&client, &path).await;
+    let children = read_json(client.get(format!("{path}/subagents"))).await;
+    assert_eq!(children["data"][0]["usage"]["input_tokens"], 11);
+    for _ in 0..3 {
+        let before = roots.load(Ordering::SeqCst);
+        client
+            .post(format!("{path}/events"))
+            .json(&input("Continue after failure"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        wait_idle(&client, &path).await;
+        assert!(
+            roots.load(Ordering::SeqCst) > before,
+            "Continuation must reach inference"
+        );
+        let turns = read_json(client.get(format!("{path}/turns"))).await;
+        assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    }
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
 }

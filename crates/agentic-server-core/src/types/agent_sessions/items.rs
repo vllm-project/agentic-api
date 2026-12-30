@@ -91,9 +91,9 @@ impl SessionItem {
     }
 
     /// # Errors
-    /// Returns an error for unsupported output or malformed tool arguments.
-    pub(crate) fn from_output(output: OutputItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
-        let id = match &output {
+    /// Returns an error for output outside the supported Sessions item types.
+    pub(crate) fn output_id(output: &OutputItem) -> Result<Option<String>, SessionRequestError> {
+        let id = match output {
             OutputItem::Message(item) => item.id.clone(),
             OutputItem::FunctionCall(call) => execution_id(&call.call_id),
             OutputItem::WebSearchCall(call) => execution_id(&call.id),
@@ -118,6 +118,15 @@ impl SessionItem {
                     None,
                 ));
             }
+        };
+        Ok(Some(id))
+    }
+
+    /// # Errors
+    /// Returns an error for unsupported output or malformed tool arguments.
+    pub(crate) fn from_output(output: OutputItem, turn_id: &str) -> Result<Option<Self>, SessionRequestError> {
+        let Some(id) = Self::output_id(&output)? else {
+            return Ok(None);
         };
         let mut data = InOutItem::Output(output);
         data.set_id(id.clone());

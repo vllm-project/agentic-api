@@ -10,7 +10,6 @@ use crate::utils::common::serialize_to_string;
 use futures::poll;
 use serde_json::json;
 use std::collections::HashMap;
-use std::slice;
 use std::task::Poll;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -917,13 +916,12 @@ async fn session_child_hosted_results_keep_turn_identity_errors_and_round_indexe
         }))
         .unwrap();
         let input = InOutItem::Input(input);
-        let failures = error
-            .map(|error| (format!("call_{ordinal}"), error.to_owned()))
-            .into_iter()
-            .collect();
-        relay
-            .subagent_round(&turn, &[output], slice::from_ref(&input), &failures)
-            .unwrap();
+        let discovery = serde_json::from_value(json!({
+            "type": "mcp_list_tools", "id": "discovery", "server_label": "notes", "tools": [],
+        }))
+        .unwrap();
+        relay.subagent_item(&turn, &discovery, None, None).unwrap();
+        relay.subagent_item(&turn, &output, Some(&input), error).unwrap();
         let mut events = Vec::new();
         for _ in 0..3 {
             events.push(serde_json::to_value(&subscription.next().await.unwrap().data).unwrap());
@@ -966,6 +964,6 @@ async fn session_child_hosted_results_keep_turn_identity_errors_and_round_indexe
         "name": "client_function", "arguments": "{}", "status": "completed",
     }))
     .unwrap();
-    relay.subagent_round(&turn, &[output], &[], &HashMap::new()).unwrap();
+    relay.subagent_item(&turn, &output, None, None).unwrap();
     assert!(poll!(Box::pin(subscription.next())).is_pending());
 }

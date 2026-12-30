@@ -12,7 +12,7 @@ use crate::utils::common::serialize_to_value;
 use serde_json::Value;
 
 impl StreamRelay {
-    // Sessions forwards only root frames. Completed child hosted functions use subagent_round;
+    // Sessions forwards only root frames. Completed child hosted functions use subagent_item;
     // child coordination items retain storage order without partial client items.
     fn presents_agent(&self, agent: &str) -> bool {
         !matches!(self.sink, RelaySink::Session(_)) || agent == "/root"

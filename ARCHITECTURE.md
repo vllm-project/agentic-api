@@ -695,8 +695,11 @@ When the root parks for a client tool, the Sessions adapter atomically persists 
 and a bounded copy of the existing tree before publishing `requires_action`. That recovery checkpoint retains the
 actual live phases and the last completed canonical histories. The root turn remains `in_progress` while its children
 run: after a crash, lease recovery fails that interrupted turn before rehydration reconciles active tree phases.
-It cannot resume in-flight inference or repeat tool execution. Normal completion replaces this checkpoint with the
-validated quiescent tree. Returning to the outer scheduler does not republish an unchanged required-action set.
+Rehydration also retires their pending mailbox waits, resolving the internal call in model context without adding
+a public tool result. It cannot resume in-flight inference or repeat tool execution. Recovery and final checkpoints
+share history, ownership, and resource validation; only recovery checkpoints may describe live work. Normal completion
+replaces the recovery checkpoint with the validated quiescent tree. Returning to the outer scheduler does not republish
+an unchanged required-action set.
 Pending coordination items remain owned by the coordinator until completion,
 with their original relay indexes. While child tasks run, admitted results pass through the existing session
 input application and coordinator client-output router. Sessions children whose mailbox waits are
@@ -712,12 +715,15 @@ for completed output from still-active children; later checkpoints append only n
 coordination calls remain with the live coordinator until they complete. The relay presents the Sessions
 coordination variants; child rounds use a hidden relay, so their token streams never reach the coordinator.
 At completed round boundaries, the parent relay presents canonical child hosted-function call/result pairs with
-child turn IDs and per-turn output indexes. It does not route token frames through the coordinator or rerun tools.
+child turn IDs and per-turn output indexes. Indexes advance at completed public-item publication, so internal
+collaboration and discovery calls do not consume indexes, while completed coordination items do. The relay does not
+route token frames through the coordinator or rerun tools.
 At a client-tool continuation, one item-metadata query restores the root and unfinished child turns' output
 cursors, including pending output. Rebuilding the relay therefore preserves indexes within the same public turn.
 Child text, MCP and web-search streams remain hidden, and complete transcripts remain available through the child
-history routes. An upstream disconnect in a hidden child stream
-fails that child without leaving a partial root-stream item. Responses still fails the response
+history routes. An upstream disconnect or failed inference in a hidden child stream
+fails that child without admitting unexecuted calls into its last completed context. Reported usage is retained.
+Responses still fails the response
 if an upstream disconnect leaves a publicly presented child item unfinished. The tree checkpoint holds
 every agent's inference context, including shared per-agent compaction, so multi-agent sessions store
 no internal context rows; compaction is not emitted or listed as a public Session item.

@@ -23,7 +23,7 @@ use crate::types::agent_sessions::{
     SubagentTurnOutput, TurnError, TurnStatus,
 };
 use crate::types::agent_tree::StoredTreeSnapshot;
-use crate::types::io::input::SearchHistory;
+use crate::types::io::input::{FunctionToolResultMessage, SearchHistory};
 use crate::types::io::{
     AgentSessionCall, CreateSubagent, GatewayCallStatus, InOutItem, InputItem, InterruptSubagent, OutputItem,
     ResponseUsage, SendSubagentInput, WaitForSubagents,
@@ -111,6 +111,16 @@ impl SessionAgentRun {
         for agent in &mut tree.agents {
             if matches!(agent.state, AgentState::Active(_)) {
                 agent.state = state;
+                if let Some(wait) = agent.wait.take() {
+                    agent
+                        .history
+                        .push(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                            id: None,
+                            status: None,
+                            call_id: wait.call_id,
+                            output: "Session turn ended before the wait completed.".into(),
+                        }));
+                }
             }
         }
     }
@@ -337,6 +347,12 @@ impl SessionAgentRun {
         if !items.is_empty() {
             self.tool_outputs.entry(turn).or_default().extend(items);
         }
+    }
+
+    pub(crate) fn tool_output(&self, turn: &AgentTurnKey, call_id: &str) -> Option<&InOutItem> {
+        self.tool_outputs.get(turn)?.iter().rev().find(
+            |item| matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(result)) if result.call_id == call_id),
+        )
     }
 
     /// Moves finished child turns and their transcripts out of the root output to commit with its checkpoint.
