@@ -138,7 +138,7 @@ impl MultiAgentRun {
         let ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
         // Round tasks present through the response owner's relay, never the client queue.
         let relay = if self.session.is_some() && !turn.agent.is_root() {
-            // Sessions never presents a subagent's stream.
+            // Keep token frames local; the parent relay presents completed hosted-function results.
             StreamRelay::hidden()
         } else if pipeline.is_streaming() {
             let sink = AgentFrameSink {
@@ -290,6 +290,12 @@ impl MultiAgentRun {
             if turn.agent.is_root() {
                 pipeline.request.new_input_items.extend(new_input_items);
             } else {
+                pipeline.relay_mut().subagent_round(
+                    session.turn(turn)?,
+                    &payload.output,
+                    &new_input_items,
+                    &tool_failures,
+                )?;
                 session.record_tool_outputs(turn.clone(), new_input_items);
             }
             pipeline.tool_failures.extend(tool_failures);

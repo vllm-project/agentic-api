@@ -327,6 +327,12 @@ impl SessionAgentRun {
         }
     }
 
+    pub(crate) fn turn(&self, key: &AgentTurnKey) -> ExecutorResult<&SessionTurn> {
+        self.turns
+            .get(key)
+            .ok_or_else(|| ExecutorError::StreamError("missing subagent turn".into()))
+    }
+
     pub(crate) fn record_tool_outputs(&mut self, turn: AgentTurnKey, items: Vec<InOutItem>) {
         if !items.is_empty() {
             self.tool_outputs.entry(turn).or_default().extend(items);

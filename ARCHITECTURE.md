@@ -711,8 +711,10 @@ running, matching OpenAI child-history visibility. Early client-action checkpoin
 for completed output from still-active children; later checkpoints append only new items. Unfinished child
 coordination calls remain with the live coordinator until they complete. The relay presents the Sessions
 coordination variants; child rounds use a hidden relay, so their token streams never reach the coordinator.
-Their completed transcripts
-are available through the child history routes; an upstream disconnect in a hidden child stream
+At completed round boundaries, the parent relay presents canonical child hosted-function call/result pairs with
+child turn IDs and per-turn output indexes. It does not route token frames through the coordinator or rerun tools.
+Child text, MCP and web-search streams remain hidden, and complete transcripts remain available through the child
+history routes. An upstream disconnect in a hidden child stream
 fails that child without leaving a partial root-stream item. Responses still fails the response
 if an upstream disconnect leaves a publicly presented child item unfinished. The tree checkpoint holds
 every agent's inference context, including shared per-agent compaction, so multi-agent sessions store

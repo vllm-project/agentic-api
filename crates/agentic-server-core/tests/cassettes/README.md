@@ -1698,33 +1698,38 @@ the other's note, and that child transcripts stay separate from the root. `tool-
 notes, invalid note paths and an unavailable history session, then verifies successful reuse of those same children.
 Both scenarios validate real child tool results, history references, completed turns and preserved item identities.
 Root memory SSE checks require complete added/done lifecycles, stable identities and arguments, matching saved
-statuses, and an idle terminal event. The new OpenAI recordings also emit some child memory calls and results on the
-root stream, with child turn IDs and a different output-index shape. The gateway retains these in child history but
-currently omits them from the root stream. `validate_agent_memory.py --include-probes` reports this recorded gap;
-the default validates storage, tool results, errors, continuation and root SSE across all 16 scenarios.
-The live test validates those same properties before marking only the specific child SSE mismatch as an expected
-failure. Other validation failures still fail the test. These two scenarios do not establish full streaming parity.
+statuses, and an idle terminal event. Four fresh OpenAI runs of the two multi-agent scenarios show variable child
+coverage: both children streamed in the primary pair, while only one child streamed in each repeat. The repeat pair
+is retained in `sessions-memory-tool-openai-repeat.yaml`; both pairs preserve complete child histories. The lifecycle
+is consistent: unindexed call-added, indexed call-done, and unindexed result-added, all using the child's turn ID.
+The gateway emits each completed child hosted-function pair through its existing relay at round completion. It does
+not mimic the provider's varying omissions. A refreshed `multi-agent-tools` capture still omits child MCP/web-search
+streams. Rust memory replay tests require child lifecycle and saved-item parity by default, with no
+expected-failure exception. This verifies observed event shapes and data, not identical provider event selection or timing.
 OpenAI's public history does not expose the internal tool-search discovery step.
 
 ```bash
 python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --group memory-tool
 python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --scenario note-delete-validation
 
-# Execute fresh requests through the gateway and its real inference server, and save the resulting captures.
-GATEWAY_BASE_URL=http://localhost:9026 GATEWAY_MODEL=YOUR_SERVED_MODEL \
+# Capture fresh requests through the gateway and its real inference server.
 GATEWAY_API_KEY=YOUR_GATEWAY_KEY \
-MEMORY_RECORD_DIR=crates/agentic-server-core/tests/cassettes/agent_sessions \
-python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_memory_live.py
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py \
+  --provider gateway --base-url http://localhost:9026 --model YOUR_SERVED_MODEL --group memory-tool
 
-python crates/agentic-server-core/tests/cassettes/validate_agent_memory.py
+# Replay the recorded memory calls through the Rust gateway; only inference is scripted.
+cargo test -p agentic-server --test agent_sessions_test memory_
 ```
 
-The live memory test runs 16 scenarios, including two child SSE probes, and fails if required tools did not execute. The checked-in reference uses
-`gpt-6-astra`; the gateway uses `Qwen/Qwen3.8-27B-FP8`, with `google/gemma-4-26B-A4B-it` for exact append strings. Without `MEMORY_RECORD_DIR`,
-fresh captures stay in pytest's temporary directory. `RECORDER_PROXY_PORT` overrides its default port 17085.
-The offline validator compares both saved providers; it does not execute inference. The installed Qwen3 XML parser
+The two multi-agent Rust replays execute the recorded child calls, including tool errors and reuse of the same children,
+through the gateway and its real memory store. They compare call arguments, statuses, errors, deterministic results,
+streamed item identities and turn ownership with the recorded contract. Separate Rust assertions check both saved
+providers and the OpenAI repeats. Python records traffic only; it does not own the memory parity tests.
+The checked-in reference uses `gpt-6-astra`; the gateway uses `Qwen/Qwen3.8-27B-FP8`, with
+`google/gemma-4-26B-A4B-it` for the earlier exact-append-string recording.
+The installed Qwen3 XML parser
 used during recording trims trailing whitespace from tool arguments. The exact append case must run with a parser
-that preserves strings; it passes through the existing Gemma server. The validator retains its exact trailing-newline
+that preserves strings; it passes through the existing Gemma server. The Rust replay retains its exact trailing-newline
 comparison. Rust HTTP regressions replay
 OpenAI requests and exact tool arguments through real gateway handlers with scripted inference, including failed
 tools, append persistence, signed line ranges, and SSE events. These checks complement the live recordings. The gateway's existing Agents routes do not require the OpenAI beta

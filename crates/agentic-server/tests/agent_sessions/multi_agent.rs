@@ -293,7 +293,7 @@ fn recorded_gateway_multi_agent_sessions_keep_the_openai_contract() {
     }
 }
 
-fn collaboration(name: &str, arguments: &Value, suffix: &str) -> MockResponse {
+pub(super) fn collaboration(name: &str, arguments: &Value, suffix: &str) -> MockResponse {
     let item = json!({"type":"function_call", "id":format!("fc_{suffix}"), "call_id":format!("call_{suffix}"), "name":name, "arguments":arguments.to_string(), "status":"completed"});
     let events = [
         json!({"type":"response.created", "response":{"id":format!("resp_{suffix}"), "status":"in_progress"}}),

@@ -2,6 +2,8 @@
 mod common;
 #[path = "agent_sessions_test/history_stores.rs"]
 mod history_stores;
+#[path = "agent_sessions_test/memory_multi_agent.rs"]
+mod memory_multi_agent;
 #[path = "agent_sessions_test/memory_stores.rs"]
 mod memory_stores;
 #[path = "agent_sessions/multi_agent.rs"]

@@ -403,14 +403,16 @@ MCP, cancellation, steering, idempotency, disconnects, and stream options. Infer
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
 
-`test_agent_memory_live.py` records fresh memory requests through a real gateway and model, comparing them with
-OpenAI's recorded errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
+`record_agent_sessions.py` captures fresh memory requests through a real gateway and model. Rust Sessions tests
+replay recorded calls through the gateway with scripted inference and compare errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
 signed line ranges, missing notes, invalid paths and revisions, client-tool success/failure/cancellation, streaming,
 deferred functions, and mixed memory/history/web-search/MCP/function turns. Multi-agent recordings also exercise shared memory in children, history at the root,
-delegated tool failures, and reuse of the same children across a client-tool continuation. OpenAI emits some child
-memory calls and results on the root stream; the gateway currently exposes those through child history only. The
-validator's `--include-probes` option reports this streaming gap. Live tests verify storage and tool outcomes before
-marking that exact streaming difference as an expected failure. The cassette README contains the commands.
+delegated tool failures, and reuse of the same children across a client-tool continuation. Child hosted-function calls
+and results are presented at completed round boundaries with the child's turn ID; their complete transcript remains
+in child history. Four OpenAI repeats streamed both children in two runs and one child in two runs. The gateway
+presents every completed child hosted-function pair using the recorded lifecycle, without imitating the varying
+omissions. Child text, MCP and web-search streams remain hidden. Rust replay tests require child SSE lifecycle parity as
+well as matching saved items, errors and tool results. The cassette README contains the commands and repeat evidence.
 The HTTP replay tests additionally execute the captured OpenAI tool arguments against gateway storage with scripted
 inference. Hosted memory results are saved in session items; the root live SSE stream contains the root call's added/done events.
 

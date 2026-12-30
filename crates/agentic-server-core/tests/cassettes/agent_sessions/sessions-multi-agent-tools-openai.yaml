@@ -61,7 +61,7 @@ turns:
     - 'event: agent.session.created
 
       '
-    - 'data: {"type":"agent.session.created","event_id":"evt_280d2922784540418f8e7906956e8a758c28d5446a9e46bf86","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","object":"agent.session","created_at":1798457680,"last_active_at":1798457680,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+    - 'data: {"type":"agent.session.created","event_id":"evt_1fb06ae7e2664bd0bfbbb16b6bd90644aa9977e3c96f4a04a7","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","object":"agent.session","created_at":1798642803,"last_active_at":1798642803,"expires_after":null,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
       the requested delegation. Give each subagent a short task. Wait for its answer,
       then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
       weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none"}}
@@ -73,7 +73,7 @@ turns:
     - 'event: agent.session.turn.created
 
       '
-    - 'data: {"type":"agent.session.turn.created","event_id":"evt_0fd0f78c700152904b8ae76b89458648b6e795c3466573f742","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","turn":{"prompt_cache_options":null,"id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","object":"agent.session.turn","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","subagent_id":null,"status":"queued","created_at":1798457680,"started_at":null,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.created","event_id":"evt_50b6c694fa81261339d28b2b3f3d4a239fc6d0b6de8bcecba1","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","turn":{"prompt_cache_options":null,"id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","object":"agent.session.turn","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","subagent_id":null,"status":"queued","created_at":1798642803,"started_at":null,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -82,7 +82,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_8053f07426a5f580bdc7bd6d513f9f577b91a62a525db7fc07","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":null,"item":{"type":"message","id":"msg_2deab9849085d00aba8b6b4bb343f81fc6e512cd87d82303f3","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","role":"user","content":[{"type":"input_text","text":"Call
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_69b8c3254f0efb49070eec10d88ef21556d54179addb454971","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":null,"item":{"type":"message","id":"msg_85c59ceb1ab3c16390d9a5eb352878ddd112e6a976a6ce2af5","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","role":"user","content":[{"type":"input_text","text":"Call
       get_weather for Paris yourself. Create two subagents: one must use web search
       to find serde_json''s documentation URL; the other must use openai_docs search_openai_docs
       to find the Responses API documentation URL. Wait for both results. Report all
@@ -96,7 +96,7 @@ turns:
     - 'event: agent.session.in_progress
 
       '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_f51cdcc67c87876c3da9848c18bbe0fb5686f115d8055ccad7","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","object":"agent.session","created_at":1798457680,"last_active_at":1798457680,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_35d9c184ddf759ee408f947af35b1dfd16c3375649260fda6a","session":{"spend_control":{"limit":null,"consumed":null},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","object":"agent.session","created_at":1798642803,"last_active_at":1798642803,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
       the requested delegation. Give each subagent a short task. Wait for its answer,
       then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
       weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
@@ -108,7 +108,7 @@ turns:
     - 'event: agent.session.turn.in_progress
 
       '
-    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_9760b9bfa3426821b404a95fbd634e8f4c3df0f23842fee6ae","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","turn":{"prompt_cache_options":null,"id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","object":"agent.session.turn","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","subagent_id":null,"status":"in_progress","created_at":1798457680,"started_at":1798457681,"completed_at":null,"error":null,"usage":null}}
+    - 'data: {"type":"agent.session.turn.in_progress","event_id":"evt_7b7b9704d9b04a299012e9b3c6bab088e9d2fc31150474d465","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","turn":{"prompt_cache_options":null,"id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","object":"agent.session.turn","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","subagent_id":null,"status":"in_progress","created_at":1798642803,"started_at":1798642805,"completed_at":null,"error":null,"usage":null}}
 
       '
     - '
@@ -117,7 +117,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_6c42e53ddedbb3f73421fc25295dc5354744d54cfb6ed956ac","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":0,"item":{"type":"message","id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_fed9e0afc8cb5feb02074399877e2444b54cda676c77dc43f4","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":0,"item":{"type":"message","id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","role":"assistant","content":[],"status":"in_progress","phase":"commentary"}}
 
       '
     - '
@@ -126,7 +126,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_1bf013aa99c1f5f684cc690cb91e44f680463be47061b345bf","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_e0bb7e7b532838cf0ccb052efa4727b770c9a1d4d9694827b4","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"part":{"type":"output_text","text":""}}
 
       '
     - '
@@ -135,8 +135,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ef1ca7c206f6a426e71843ecc6e565888772a56e5c874c2784","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"delta":"I’ll
-      get Paris’s weather and delegate the two documentation look"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_75aec1d3f562cb604be621239d479c47de9e22543301f3f08a","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"I’ll
+      call the Paris"}
 
       '
     - '
@@ -145,8 +145,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_95700313dccd3182fd46dda81ed146260e3555712e0c99090e","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"delta":"ups,
-      then wait for both results. I"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_6f26ccbde336f7e48d20ff778c809d677404687851376842ac","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"
+      weather tool and"}
 
       '
     - '
@@ -155,8 +155,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_05ee749710113e4d40c0e605daca4c935f1abc31eb276a9886","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"delta":"
-      won"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_805359625116440531b400db8403674e5a5d2066f2cb025320","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"
+      delegate the two documentation searches"}
 
       '
     - '
@@ -165,7 +165,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_22e12f7ff573f73572ccacc2a99f9009c9b2666f74603480c6","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"delta":"’t"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_eeda01b46379aebc6d9a49e442218e0d9dc1272cf0e989345f","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":",
+      then wait for"}
 
       '
     - '
@@ -174,8 +175,27 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_ce4687b16032c34e08c6dc2408ddae28201cd582b14463226e","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"delta":"
-      retry any failed tool call.\n"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_2d848b54f20d6a680fba537eadfdacbb1fc2cda8f7789b425e","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"
+      both results. I"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_3b236e0eea4b50a80b49e3704023f27491a5bb66caf7cf683d","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"’ll
+      report any tool failure without retrying it"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_3694cd4e95dd600beeba6defd6728d8dd08a4f2dbd4df62bb7","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"delta":"."}
 
       '
     - '
@@ -184,9 +204,9 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_66847606a1b976c11a9d00b6e63f1d1e911f7a0e30dbd4b406","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"text":"I’ll
-      get Paris’s weather and delegate the two documentation lookups, then wait for
-      both results. I won’t retry any failed tool call.\n"}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_da9dbe4266e0c65ca93bc9b8bbb8f72d0eaabea9602419c406","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"text":"I’ll
+      call the Paris weather tool and delegate the two documentation searches, then
+      wait for both results. I’ll report any tool failure without retrying it."}
 
       '
     - '
@@ -195,9 +215,9 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_9ca6c0c852914d9d77be00949d4381d3fbe3568b0cf91139af","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
-      get Paris’s weather and delegate the two documentation lookups, then wait for
-      both results. I won’t retry any failed tool call.\n"}}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_a76d5d18b1ca0e4640a34e8c9cdac926d2af99088352d686e8","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","output_index":0,"content_index":0,"part":{"type":"output_text","text":"I’ll
+      call the Paris weather tool and delegate the two documentation searches, then
+      wait for both results. I’ll report any tool failure without retrying it."}}
 
       '
     - '
@@ -206,9 +226,9 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_ab977a18fc3129171fbd59f8e8d86290575e153e0d5a9bab7e","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":0,"item":{"type":"message","id":"msg_022910453d80eac5016b324953154487d2932409d870a2c31c","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
-      get Paris’s weather and delegate the two documentation lookups, then wait for
-      both results. I won’t retry any failed tool call.\n"}],"phase":"commentary"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_c549d17068b3b1b7e2bf53918458e30d40415c397d37c39487","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":0,"item":{"type":"message","id":"msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I’ll
+      call the Paris weather tool and delegate the two documentation searches, then
+      wait for both results. I’ll report any tool failure without retrying it."}],"phase":"commentary"}}
 
       '
     - '
@@ -217,7 +237,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_d5eb0f04b76f4c4805473814811b36721f1d0be1eb0646a023","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":1,"item":{"type":"create_subagent_call","id":"call_lYDwGv7dV1n5BMv6fZ6LHV9J","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"in_progress","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_3d64ec79033a6dc65b2e49ad548d59dd6c03a3e09286fddfcf","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":1,"item":{"type":"create_subagent_call","id":"call_oOuPuzwIOu1HBICQKUQJWVbu","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"in_progress","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
 
       '
     - '
@@ -226,7 +246,7 @@ turns:
     - 'event: agent.session.subagent.created
 
       '
-    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_c779f2b63f9a948afb2b22bdbf91ebfffe3d968477936bd90a","subagent":{"id":"subagent_a7c1d612696b43985881a69493c4a4c5","object":"agent.session.subagent","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","name":"Poincare","instructions":null,"parent_agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","status":"active","opened_at":1798457685,"closed_at":null}}
+    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_19362223885b145815aaa3704e8492395c7f5a2095903090e4","subagent":{"id":"subagent_e9e8d1d3ea368d2d3c7cc6ccdd4d7b84","object":"agent.session.subagent","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","name":"Godel","instructions":null,"parent_agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","status":"active","opened_at":1798642809,"closed_at":null}}
 
       '
     - '
@@ -235,7 +255,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_6f88f1b3c9fe8d6b0d4375fbe791cbfd6df2731896aa0b636a","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":1,"item":{"type":"create_subagent_call","id":"call_lYDwGv7dV1n5BMv6fZ6LHV9J","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"completed","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_813641f394412240595a83c4f38222f26daac0a17d1769f7c9","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":1,"item":{"type":"create_subagent_call","id":"call_oOuPuzwIOu1HBICQKUQJWVbu","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"completed","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
 
       '
     - '
@@ -244,7 +264,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_36131d1f2aa6002db921ef15c4a01594a747e0cc25e266baca","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":2,"item":{"type":"create_subagent_call","id":"call_gUBnvDrr5IMr7Scz794fQI06","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"in_progress","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_6c3565eb20fd4957f096d88714170690c2bb1463c2a68bc125","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":2,"item":{"type":"create_subagent_call","id":"call_Cw5fuotIUvp4ACAT5Vj7pP5v","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"in_progress","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
 
       '
     - '
@@ -253,7 +273,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_85b38117c2bb7d73d259fafa8df46ed7df8b3b958e67dfd1fd","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":3,"item":{"type":"function_call","id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","call_id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","name":"get_weather","arguments":{"city":"Paris"},"status":"in_progress"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_980adee510c7288983e6165d57e0301fc4dd10f019e54bab0e","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":3,"item":{"type":"function_call","id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","call_id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","name":"get_weather","arguments":{"city":"Paris"},"status":"in_progress"}}
 
       '
     - '
@@ -262,7 +282,7 @@ turns:
     - 'event: agent.session.requires_action
 
       '
-    - 'data: {"type":"agent.session.requires_action","event_id":"evt_2a1324d3770765b4ca0fcbed60854ef1515723e894fc651129","session":{"spend_control":{"limit":null,"consumed":29},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","object":"agent.session","created_at":1798457680,"last_active_at":1798457689,"status":"requires_action","required_actions":[{"type":"function_call","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","call_id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","name":"get_weather","arguments":{"city":"Paris"}}],"error":null,"agent":{"id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+    - 'data: {"type":"agent.session.requires_action","event_id":"evt_0d0e00ac19cd144b5d36061d93060744ab5b614085103cf614","session":{"spend_control":{"limit":null,"consumed":29},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","object":"agent.session","created_at":1798642803,"last_active_at":1798642814,"status":"requires_action","required_actions":[{"type":"function_call","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","call_id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","name":"get_weather","arguments":{"city":"Paris"}}],"error":null,"agent":{"id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
       the requested delegation. Give each subagent a short task. Wait for its answer,
       then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
       weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
@@ -274,7 +294,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_53a5342d6be6f2ba73ef337f97b1461863658975b0c49ad5df","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":3,"item":{"type":"function_call","id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","call_id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","name":"get_weather","arguments":{"city":"Paris"},"status":"completed"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_dd177285be0b4f2782613cfa799f3a9dd8368d2b41c4f3b6b7","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":3,"item":{"type":"function_call","id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","call_id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","name":"get_weather","arguments":{"city":"Paris"},"status":"completed"}}
 
       '
     - '
@@ -283,7 +303,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1ebb82f73a280a9e3f82abe2f610313a80862fce61bc7d4721","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":null,"item":{"id":"fco_7b616588ea9dc5fe8ea31d4e0e52991c2d4b2669afbe929a64","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","type":"function_call_output","call_id":"exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958","status":"completed","output":[{"type":"input_text","text":"Paris
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_766803d893a757398b605fd3dba8982d248d7f843d76628973","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":null,"item":{"id":"fco_9eb93eadf2bc81520111c7ef6d32f2d853c5a58f3815452101","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","type":"function_call_output","call_id":"exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400","status":"completed","output":[{"type":"input_text","text":"Paris
       is sunny, 20 C."}],"error":null}}
 
       '
@@ -293,7 +313,7 @@ turns:
     - 'event: agent.session.subagent.created
 
       '
-    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_3e7ee19e77b3ebcc116eec09e565fd2dbef54552e7f26d4295","subagent":{"id":"subagent_ce486981c2e6c374b79c6cf2e0c66048","object":"agent.session.subagent","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","name":"Pascal","instructions":null,"parent_agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","status":"active","opened_at":1798457688,"closed_at":null}}
+    - 'data: {"type":"agent.session.subagent.created","event_id":"evt_86eca32355bc84c791f9bff799844bead184fb6238bd3ad2a9","subagent":{"id":"subagent_bd534605119c1488fd59f4c39a8230fe","object":"agent.session.subagent","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","name":"Nash","instructions":null,"parent_agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","status":"active","opened_at":1798642813,"closed_at":null}}
 
       '
     - '
@@ -302,7 +322,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_37502a403a2bc85217d8a91c52b3e299d9917819ac74d41280","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":2,"item":{"type":"create_subagent_call","id":"call_gUBnvDrr5IMr7Scz794fQI06","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"completed","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_e5ef809dfa4f77577850412f5aeb39db83a680cc0eb44409dd","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":2,"item":{"type":"create_subagent_call","id":"call_Cw5fuotIUvp4ACAT5Vj7pP5v","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"completed","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","reasoning_effort":"medium","model":"gpt-6-astra","content":[]}}
 
       '
     - '
@@ -311,7 +331,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_fcafca196b15346fdc7f3578c4c67a534d91e00875d4b281d4","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_H5gZb5IWkoQbBSvq6XG1chaz","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"in_progress","sender_agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","recipient_agent_ids":[]}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_0c3b39bdef354a34cb42ab77ef4df05908ce33c08b57fab345","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_bTDAeM2ZrdM9qKItDPemveov","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"in_progress","sender_agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","recipient_agent_ids":[]}}
 
       '
     - '
@@ -320,19 +340,7 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_c11d987f93921c367cd92964477133115f32c78fd8950924ca","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_H5gZb5IWkoQbBSvq6XG1chaz","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","status":"completed","sender_agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","recipient_agent_ids":[]}}
-
-      '
-    - '
-
-      '
-    - 'event: agent.session.in_progress
-
-      '
-    - 'data: {"type":"agent.session.in_progress","event_id":"evt_93275687c11183579f4ce9d649997aeda7aee1cc94735dabbf","session":{"spend_control":{"limit":null,"consumed":38},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","object":"agent.session","created_at":1798457680,"last_active_at":1798457691,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
-      the requested delegation. Give each subagent a short task. Wait for its answer,
-      then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
-      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_beda06428acf692deec751c481a62d0645d826da0772b49c51","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":4,"item":{"type":"wait_for_subagents_call","id":"call_bTDAeM2ZrdM9qKItDPemveov","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","status":"completed","sender_agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","recipient_agent_ids":[]}}
 
       '
     - '
@@ -341,7 +349,7 @@ turns:
     - 'event: agent.session.turn.item.added
 
       '
-    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_1f0313ada2192ac7503a89ebb0090e235874c4088f6533a9d4","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":5,"item":{"type":"message","id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.added","event_id":"evt_b507c19bc7c17b839f026a5227974a45c0b157908dd113d174","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":5,"item":{"type":"message","id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","role":"assistant","content":[],"status":"in_progress","phase":"final_answer"}}
 
       '
     - '
@@ -350,7 +358,7 @@ turns:
     - 'event: agent.session.turn.content_part.added
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_2b969dc97812e19809c63f42d5dcfcf684ed146bb0a9dff1aa","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"part":{"type":"output_text","text":""}}
+    - 'data: {"type":"agent.session.turn.content_part.added","event_id":"evt_c40fa87729c142ce1f0d3f9cdf96bd6a1d9535dc9010a032ae","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"part":{"type":"output_text","text":""}}
 
       '
     - '
@@ -359,8 +367,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_e5bb4470b22081bb633de9e1e805f56b2670d3cd3cd1af3361","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"delta":"-
-      Paris weather: Sunny, 20°C.\n- serde_json documentation ("}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_31d723d7150ac28574c82cf2f26c31b666af14864fdd3bef89","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"-
+      Paris weather: Sunny"}
 
       '
     - '
@@ -369,8 +377,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_e0a63fb504b7bb400d8fe1b8ca38efcc293f113c30ee0b6b96","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"delta":"web
-      search): [docs.rs/serde_json](https://docs.rs/serde_json).\n"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_f56eaf194df56800b37a0c01db327b59998846d3c1d64e60ef","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":",
+      20°C.\n- serde_json documentation: [docs.rs/serde_json"}
 
       '
     - '
@@ -379,8 +387,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c4f720c5ffabfa0d24de0bc43c39ed6befe99ac85db189f87a","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"delta":"-
-      Responses API documentation (OpenAI docs"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_4424e74a03c0ccbe104b0c2466452d4959e5c157018edb2963","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"](https://docs.rs/serde_json),
+      found by"}
 
       '
     - '
@@ -389,8 +397,8 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_0f86b214d8a3349a985fa449bcdc3d90c1ad131e9d581c8858","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"delta":"
-      search): [Create a model response](https://developers.openai.com/api/reference"}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_099843040444b47aa1d8eb87d948c9d3983710aa1339383b1f","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"
+      the"}
 
       '
     - '
@@ -399,7 +407,57 @@ turns:
     - 'event: agent.session.turn.output_text.delta
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_f74524c3c2c6fbbeced836d1330ad5e19d0281a1b805a66a16","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"delta":"/resources/responses/methods/create)."}
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_6477cb8827f831652d40027119697084402c156486e2f11f04","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"
+      first"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_fa288aaa77cf1cb3ed6e29f856c54d4eafc9272f789d8e5e76","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"
+      subagent via web search.\n- Responses API documentation: [Create a model"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_166162bbef932a107ca78164e6af87ef9f685f9bc5dd4632fe","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"
+      response](https://developers.openai.com/api/reference/resources/responses/method"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_6f902359edab53f0661ad0c783598dc85eda37ed5404020c91","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"s/create),
+      found"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_485146525de5ec8e636e357efb7566b3d02db3c841f94bb457","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"
+      by the second subagent using `openai_docs.search_open"}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.turn.output_text.delta
+
+      '
+    - 'data: {"type":"agent.session.turn.output_text.delta","event_id":"evt_c9ead22a38f0ca0c4f1d9ee993ef31d84e91ec5b99e25dd9b1","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"delta":"ai_docs`."}
 
       '
     - '
@@ -408,9 +466,11 @@ turns:
     - 'event: agent.session.turn.output_text.done
 
       '
-    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_111c9f26a6305fef6d857f58156d20ab38053658566885892f","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"text":"-
-      Paris weather: Sunny, 20°C.\n- serde_json documentation (web search): [docs.rs/serde_json](https://docs.rs/serde_json).\n-
-      Responses API documentation (OpenAI docs search): [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create)."}
+    - 'data: {"type":"agent.session.turn.output_text.done","event_id":"evt_466891c112a5805c0dbae0127f2beb7fb6bf4f54ddb4a59822","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"text":"-
+      Paris weather: Sunny, 20°C.\n- serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+      found by the first subagent via web search.\n- Responses API documentation:
+      [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+      found by the second subagent using `openai_docs.search_openai_docs`."}
 
       '
     - '
@@ -419,9 +479,11 @@ turns:
     - 'event: agent.session.turn.content_part.done
 
       '
-    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_d9a2614488276e87280a8798c57bdc113a91dbc7bac7015f10","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","item_id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","output_index":5,"content_index":0,"part":{"type":"output_text","text":"-
-      Paris weather: Sunny, 20°C.\n- serde_json documentation (web search): [docs.rs/serde_json](https://docs.rs/serde_json).\n-
-      Responses API documentation (OpenAI docs search): [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create)."}}
+    - 'data: {"type":"agent.session.turn.content_part.done","event_id":"evt_daf993d553d4de26dc44e640bb86e5a40fce6b4e095cb04b72","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","item_id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","output_index":5,"content_index":0,"part":{"type":"output_text","text":"-
+      Paris weather: Sunny, 20°C.\n- serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+      found by the first subagent via web search.\n- Responses API documentation:
+      [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+      found by the second subagent using `openai_docs.search_openai_docs`."}}
 
       '
     - '
@@ -430,9 +492,23 @@ turns:
     - 'event: agent.session.turn.item.done
 
       '
-    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_2bb4fa9dacd45867a41c1ef68021a0d9eae932351aba7acee5","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","output_index":5,"item":{"type":"message","id":"msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","role":"assistant","status":"completed","content":[{"type":"output_text","text":"-
-      Paris weather: Sunny, 20°C.\n- serde_json documentation (web search): [docs.rs/serde_json](https://docs.rs/serde_json).\n-
-      Responses API documentation (OpenAI docs search): [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create)."}],"phase":"final_answer"}}
+    - 'data: {"type":"agent.session.turn.item.done","event_id":"evt_128d13e1bcbe0065c718080ca21b8a2e0a7a286b0b0179b3f8","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","output_index":5,"item":{"type":"message","id":"msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","role":"assistant","status":"completed","content":[{"type":"output_text","text":"-
+      Paris weather: Sunny, 20°C.\n- serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+      found by the first subagent via web search.\n- Responses API documentation:
+      [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+      found by the second subagent using `openai_docs.search_openai_docs`."}],"phase":"final_answer"}}
+
+      '
+    - '
+
+      '
+    - 'event: agent.session.in_progress
+
+      '
+    - 'data: {"type":"agent.session.in_progress","event_id":"evt_8f99423c5041dbd555359b6c9139fa1e23b2ecf9af2f7159af","session":{"spend_control":{"limit":null,"consumed":39},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","object":"agent.session","created_at":1798642803,"last_active_at":1798642822,"status":"in_progress","required_actions":[],"error":null,"agent":{"id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+      the requested delegation. Give each subagent a short task. Wait for its answer,
+      then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
+      weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
 
       '
     - '
@@ -441,7 +517,7 @@ turns:
     - 'event: agent.session.turn.completed
 
       '
-    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_51f9c1c5f96555ee0f298272a30c96c9c9ae4e5abb3bfdfa33","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","turn_id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","turn":{"prompt_cache_options":null,"id":"turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951","object":"agent.session.turn","session_id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","agent_id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","subagent_id":null,"status":"completed","created_at":1798457680,"started_at":1798457681,"completed_at":1798457697,"error":null,"usage":null},"usage":null}
+    - 'data: {"type":"agent.session.turn.completed","event_id":"evt_649907aa69b07745f32ac12f18609ca9c29fda8e22b058bb42","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","turn_id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","turn":{"prompt_cache_options":null,"id":"turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430","object":"agent.session.turn","session_id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","agent_id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","subagent_id":null,"status":"completed","created_at":1798642803,"started_at":1798642805,"completed_at":1798642824,"error":null,"usage":null},"usage":null}
 
       '
     - '
@@ -450,7 +526,7 @@ turns:
     - 'event: agent.session.idle
 
       '
-    - 'data: {"type":"agent.session.idle","event_id":"evt_cfa6f113cef824b675387f3715f7a06f0312494a5d6a29adda","session":{"spend_control":{"limit":null,"consumed":39},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5","object":"agent.session","created_at":1798457680,"last_active_at":1798457697,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
+    - 'data: {"type":"agent.session.idle","event_id":"evt_f254b427c04e6ff6a63b1cb8ce6d2f1bd5268ae7282dc6ca86","session":{"spend_control":{"limit":null,"consumed":39},"metadata":{"suite":"agentic-api-sessions-parity"},"id":"sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c","object":"agent.session","created_at":1798642803,"last_active_at":1798642824,"status":"idle","required_actions":[],"error":null,"agent":{"id":"agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5","name":null,"model":"gpt-6-astra","reasoning":{"effort":"medium","summary":null},"text":{"format":{"type":"text"},"verbosity":"medium"},"service_tier":"auto","instructions":"Follow
       the requested delegation. Give each subagent a short task. Wait for its answer,
       then reply briefly.","tools":[{"type":"function","name":"get_weather","description":"Get
       weather for a city.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},"defer_loading":false,"async":false},{"type":"web_search","mode":"live","context_size":"medium","allowed_domains":null,"location":null},{"type":"mcp","server_label":"openai_docs","credential_id":null,"transport":{"type":"http","server_url":"https://developers.openai.com/mcp"},"request_metadata":{},"allowed_tools":["search_openai_docs"],"required":true,"connection_origin":"service"}],"multi_agent":{"enabled":true,"max_concurrent_subagents":2},"compaction":{"async":false},"experimental":{"time_awareness":false}},"environment":{"type":"none"},"vault_ids":[],"usage":null,"review":"none","expires_after":null}}
@@ -463,13 +539,13 @@ turns:
   filename: t2
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/events
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/events
     query_params: {}
     body:
       events:
       - type: agent.session.input.tool_result
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
-        call_id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
+        call_id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
         success: true
         output: Paris is sunny, 20 C.
     headers:
@@ -488,7 +564,7 @@ turns:
   filename: t3
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_bd534605119c1488fd59f4c39a8230fe/items
     query_params:
       order: asc
     body: {}
@@ -505,31 +581,62 @@ turns:
     body:
       object: list
       data:
-      - type: web_search_call
-        id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+      - type: mcp_call
+        id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        server_label: openai_docs
+        name: search_openai_docs
+        arguments:
+          limit: 3
+          query: Responses API reference
         status: completed
-        action:
-          type: search
-          query: serde_json documentation docs.rs
-          queries: null
+        output:
+          _meta: null
+          content:
+          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","anchor":"","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Delete
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","type":"lvl1","objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create","anchor":"","content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Create
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null}}],"nbHits":111,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6M30="}'
+            type: text
+          structuredContent: null
+        error: null
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c83471c87d2aa120fd339675e11
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
+        status: completed
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c851c9c87d29153477bdd1ff8c6
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
+        status: completed
       - type: message
-        id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+        id: msg_065259c7ee821260016b351c85444087d29fc8db7c78c33c59
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
         role: assistant
         content:
         - type: output_text
-          text: 'Web search found serde_json’s documentation: [docs.rs/serde_json](https://docs.rs/serde_json).'
+          text: 'Responses API documentation: [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+            found using `openai_docs.search_openai_docs`.'
         status: completed
         phase: final_answer
-      first_id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
-      last_id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
+      first_id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
+      last_id: msg_065259c7ee821260016b351c85444087d29fc8db7c78c33c59
       has_more: false
 - scenario: multi-agent-tools
   filename: t4
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_a65fb4cc7953b88a326426f3402797b9
     query_params: {}
     body: {}
     headers:
@@ -544,29 +651,29 @@ turns:
       content-type: application/json
     body:
       prompt_cache_options: null
-      id: turn_ab4e241b6073800ab97fd0890c12c5c9
+      id: turn_a65fb4cc7953b88a326426f3402797b9
       object: agent.session.turn
-      session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-      agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
-      subagent_id: subagent_a7c1d612696b43985881a69493c4a4c5
+      session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+      agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
+      subagent_id: subagent_bd534605119c1488fd59f4c39a8230fe
       status: completed
-      created_at: 1798457685
-      started_at: 1798457685
-      completed_at: 1798457689
+      created_at: 1798642814
+      started_at: 1798642814
+      completed_at: 1798642822
       error: null
       usage:
-        input_tokens: 27464
+        input_tokens: 49572
         input_tokens_details:
-          cached_tokens: 21814
-        output_tokens: 68
+          cached_tokens: 46855
+        output_tokens: 225
         output_tokens_details:
-          reasoning_tokens: 0
-        total_tokens: 27532
+          reasoning_tokens: 60
+        total_tokens: 49797
 - scenario: multi-agent-tools
   filename: t5
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_a65fb4cc7953b88a326426f3402797b9/items
     query_params: {}
     body: {}
     headers:
@@ -583,13 +690,13 @@ turns:
       error:
         type: not_found_error
         code: not_found_error
-        message: 'No managed agent resource found: turn_ab4e241b6073800ab97fd0890c12c5c9'
+        message: 'No managed agent resource found: turn_a65fb4cc7953b88a326426f3402797b9'
         param: null
 - scenario: multi-agent-tools
   filename: t6
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/turns/turn_ab4e241b6073800ab97fd0890c12c5c9/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_bd534605119c1488fd59f4c39a8230fe/turns/turn_a65fb4cc7953b88a326426f3402797b9/items
     query_params: {}
     body: {}
     headers:
@@ -606,30 +713,61 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+        id: msg_065259c7ee821260016b351c85444087d29fc8db7c78c33c59
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
         role: assistant
         content:
         - type: output_text
-          text: 'Web search found serde_json’s documentation: [docs.rs/serde_json](https://docs.rs/serde_json).'
+          text: 'Responses API documentation: [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+            found using `openai_docs.search_openai_docs`.'
         status: completed
         phase: final_answer
-      - type: web_search_call
-        id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c851c9c87d29153477bdd1ff8c6
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
         status: completed
-        action:
-          type: search
-          query: serde_json documentation docs.rs
-          queries: null
-      first_id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
-      last_id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c83471c87d2aa120fd339675e11
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
+        status: completed
+      - type: mcp_call
+        id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        server_label: openai_docs
+        name: search_openai_docs
+        arguments:
+          limit: 3
+          query: Responses API reference
+        status: completed
+        output:
+          _meta: null
+          content:
+          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","anchor":"","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Delete
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","type":"lvl1","objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create","anchor":"","content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Create
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null}}],"nbHits":111,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6M30="}'
+            type: text
+          structuredContent: null
+        error: null
+      first_id: msg_065259c7ee821260016b351c85444087d29fc8db7c78c33c59
+      last_id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
       has_more: false
 - scenario: multi-agent-tools
   filename: t7
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_e9e8d1d3ea368d2d3c7cc6ccdd4d7b84/items
     query_params:
       order: asc
     body: {}
@@ -646,70 +784,32 @@ turns:
     body:
       object: list
       data:
-      - type: mcp_call
-        id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        server_label: openai_docs
-        name: search_openai_docs
-        arguments:
-          limit: 5
-          query: Responses API reference
+      - type: web_search_call
+        id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         status: completed
-        output:
-          _meta: null
-          content:
-          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Delete
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","type":"lvl1"},{"anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Create
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create"},{"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Cancel
-              a <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Cancel
-              a response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/cancel"},{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","objectID":"0-https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve"}],"nbHits":107,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6NX0="}'
-            type: text
-          structuredContent: null
-        error: null
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495cee5087d29e1e9aaa60001b04
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
-        status: completed
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495e462087d2af91f24be392ea2a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
-        status: completed
+        action:
+          type: search
+          query: serde_json documentation docs.rs
+          queries: null
       - type: message
-        id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
+        id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         role: assistant
         content:
         - type: output_text
-          text: 'Responses API documentation, found using `openai_docs.search_openai_docs`:
-            [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create).'
+          text: 'serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+            found via web search.'
         status: completed
         phase: final_answer
-      first_id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
-      last_id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
+      first_id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
+      last_id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
       has_more: false
 - scenario: multi-agent-tools
   filename: t8
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_47d202afd7a5f632c787a39184596c0e
     query_params: {}
     body: {}
     headers:
@@ -724,29 +824,29 @@ turns:
       content-type: application/json
     body:
       prompt_cache_options: null
-      id: turn_b54d47ff7a43080ed69d73e92afbf7f6
+      id: turn_47d202afd7a5f632c787a39184596c0e
       object: agent.session.turn
-      session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-      agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
-      subagent_id: subagent_ce486981c2e6c374b79c6cf2e0c66048
+      session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+      agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
+      subagent_id: subagent_e9e8d1d3ea368d2d3c7cc6ccdd4d7b84
       status: completed
-      created_at: 1798457688
-      started_at: 1798457688
-      completed_at: 1798457695
+      created_at: 1798642810
+      started_at: 1798642810
+      completed_at: 1798642814
       error: null
       usage:
-        input_tokens: 50448
+        input_tokens: 27395
         input_tokens_details:
-          cached_tokens: 47289
-        output_tokens: 225
+          cached_tokens: 21819
+        output_tokens: 69
         output_tokens_details:
-          reasoning_tokens: 60
-        total_tokens: 50673
+          reasoning_tokens: 0
+        total_tokens: 27464
 - scenario: multi-agent-tools
   filename: t9
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_47d202afd7a5f632c787a39184596c0e/items
     query_params: {}
     body: {}
     headers:
@@ -763,13 +863,13 @@ turns:
       error:
         type: not_found_error
         code: not_found_error
-        message: 'No managed agent resource found: turn_b54d47ff7a43080ed69d73e92afbf7f6'
+        message: 'No managed agent resource found: turn_47d202afd7a5f632c787a39184596c0e'
         param: null
 - scenario: multi-agent-tools
   filename: t10
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/turns/turn_b54d47ff7a43080ed69d73e92afbf7f6/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_e9e8d1d3ea368d2d3c7cc6ccdd4d7b84/turns/turn_47d202afd7a5f632c787a39184596c0e/items
     query_params: {}
     body: {}
     headers:
@@ -786,69 +886,31 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
+        id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         role: assistant
         content:
         - type: output_text
-          text: 'Responses API documentation, found using `openai_docs.search_openai_docs`:
-            [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create).'
+          text: 'serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+            found via web search.'
         status: completed
         phase: final_answer
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495e462087d2af91f24be392ea2a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
+      - type: web_search_call
+        id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         status: completed
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495cee5087d29e1e9aaa60001b04
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
-        status: completed
-      - type: mcp_call
-        id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        server_label: openai_docs
-        name: search_openai_docs
-        arguments:
-          limit: 5
-          query: Responses API reference
-        status: completed
-        output:
-          _meta: null
-          content:
-          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Delete
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","type":"lvl1"},{"anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Create
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create"},{"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Cancel
-              a <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Cancel
-              a response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/cancel"},{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","objectID":"0-https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve"}],"nbHits":107,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6NX0="}'
-            type: text
-          structuredContent: null
-        error: null
-      first_id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
-      last_id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
+        action:
+          type: search
+          query: serde_json documentation docs.rs
+          queries: null
+      first_id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
+      last_id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
       has_more: false
 - scenario: multi-agent-tools
   filename: t11
   request:
     method: POST
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/events
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/events
     query_params: {}
     body:
       events:
@@ -876,7 +938,7 @@ turns:
   filename: t12
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_a7c1d612696b43985881a69493c4a4c5/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_bd534605119c1488fd59f4c39a8230fe/items
     query_params:
       order: asc
     body: {}
@@ -893,31 +955,76 @@ turns:
     body:
       object: list
       data:
-      - type: web_search_call
-        id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+      - type: mcp_call
+        id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        server_label: openai_docs
+        name: search_openai_docs
+        arguments:
+          limit: 3
+          query: Responses API reference
         status: completed
-        action:
-          type: search
-          query: serde_json documentation docs.rs
-          queries: null
+        output:
+          _meta: null
+          content:
+          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","anchor":"","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Delete
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete"},{"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","type":"lvl1","objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
+              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
+              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
+              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create","anchor":"","content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Create
+              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null}}],"nbHits":111,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6M30="}'
+            type: text
+          structuredContent: null
+        error: null
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c83471c87d2aa120fd339675e11
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
+        status: completed
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c851c9c87d29153477bdd1ff8c6
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
+        summary: []
+        status: completed
       - type: message
-        id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
-        turn_id: turn_ab4e241b6073800ab97fd0890c12c5c9
+        id: msg_065259c7ee821260016b351c85444087d29fc8db7c78c33c59
+        turn_id: turn_a65fb4cc7953b88a326426f3402797b9
         role: assistant
         content:
         - type: output_text
-          text: 'Web search found serde_json’s documentation: [docs.rs/serde_json](https://docs.rs/serde_json).'
+          text: 'Responses API documentation: [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+            found using `openai_docs.search_openai_docs`.'
         status: completed
         phase: final_answer
-      first_id: exec_a1b16e383cea19a1ee2bbe34cf94778a9dd80ea49f01d49e78
-      last_id: msg_07e6ee938f5b63ab016b3249580cb487d2b9d8ea396a94925b
+      - type: reasoning
+        id: rs_065259c7ee821260016b351c96552c87d2bf0efeb8ac5169e5
+        turn_id: turn_4f10671e95cc4c6f6a9ad3264a508d9e
+        summary: []
+        status: completed
+      - type: message
+        id: msg_065259c7ee821260016b351c9668e087d286059ad1d1e59e85
+        turn_id: turn_4f10671e95cc4c6f6a9ad3264a508d9e
+        role: assistant
+        content:
+        - type: output_text
+          text: '667'
+        status: completed
+        phase: final_answer
+      first_id: exec_ad5b17ddc5fdc2d337be0f4457dfe7d9f78a208b9aeefe421e
+      last_id: msg_065259c7ee821260016b351c9668e087d286059ad1d1e59e85
       has_more: false
 - scenario: multi-agent-tools
   filename: t13
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_ce486981c2e6c374b79c6cf2e0c66048/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_e9e8d1d3ea368d2d3c7cc6ccdd4d7b84/items
     query_params:
       order: asc
     body: {}
@@ -934,84 +1041,32 @@ turns:
     body:
       object: list
       data:
-      - type: mcp_call
-        id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        server_label: openai_docs
-        name: search_openai_docs
-        arguments:
-          limit: 5
-          query: Responses API reference
+      - type: web_search_call
+        id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         status: completed
-        output:
-          _meta: null
-          content:
-          - text: '{"hits":[{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/retrieve","content":null,"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/retrieve"},{"content":null,"hierarchy":{"lvl0":"Documentation","lvl1":"Delete
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/delete","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Delete
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/delete","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/delete","anchor":"","type":"lvl1"},{"anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Create
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/create","_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Create
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/create","url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/create"},{"url_without_anchor":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","content":null,"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Cancel
-              a <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url":"https://developers.openai.com/api/reference/resources/responses/methods/cancel","anchor":"","type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Cancel
-              a response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"objectID":"0-https://developers.openai.com/api/reference/resources/responses/methods/cancel"},{"_highlightResult":{"hierarchy":{"lvl0":{"value":"Documentation","matchLevel":"none","matchedWords":[]},"lvl1":{"value":"Get
-              a model <span class=\"algolia-docsearch-suggestion--highlight\">response</span>
-              | OpenAI <span class=\"algolia-docsearch-suggestion--highlight\">API</span>
-              <span class=\"algolia-docsearch-suggestion--highlight\">Reference</span>","matchLevel":"full","fullyHighlighted":false,"matchedWords":["responses","api","reference"]}}},"url_without_anchor":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","anchor":"","content":null,"type":"lvl1","hierarchy":{"lvl0":"Documentation","lvl1":"Get
-              a model response | OpenAI API Reference","lvl2":null,"lvl3":null,"lvl4":null,"lvl5":null,"lvl6":null},"url":"https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve","objectID":"0-https://developers.openai.com/api/reference/resources/beta/subresources/responses/methods/retrieve"}],"nbHits":107,"page":0,"nextCursor":"eyJwYWdlIjoxLCJvZmZzZXRzIjpbMF0sImhpdHNQZXJJbmRleCI6NX0="}'
-            type: text
-          structuredContent: null
-        error: null
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495cee5087d29e1e9aaa60001b04
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
-        status: completed
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b32495e462087d2af91f24be392ea2a
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
-        summary: []
-        status: completed
+        action:
+          type: search
+          query: serde_json documentation docs.rs
+          queries: null
       - type: message
-        id: msg_05f47a255ce8ab6c016b32495ea16887d2893f49860920e646
-        turn_id: turn_b54d47ff7a43080ed69d73e92afbf7f6
+        id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
+        turn_id: turn_47d202afd7a5f632c787a39184596c0e
         role: assistant
         content:
         - type: output_text
-          text: 'Responses API documentation, found using `openai_docs.search_openai_docs`:
-            [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create).'
+          text: 'serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+            found via web search.'
         status: completed
         phase: final_answer
-      - type: reasoning
-        id: rs_05f47a255ce8ab6c016b324970eab087d2a932409bf862c049
-        turn_id: turn_bbd425541c8d3e06c682ce030ea4d18b
-        summary: []
-        status: completed
-      - type: message
-        id: msg_05f47a255ce8ab6c016b324971015887d2b3046bd30f5e6ff2
-        turn_id: turn_bbd425541c8d3e06c682ce030ea4d18b
-        role: assistant
-        content:
-        - type: output_text
-          text: '667'
-        status: completed
-        phase: final_answer
-      first_id: exec_bc74ae72cc39fe031180f22e57375d6d0b1835fae042252a3a
-      last_id: msg_05f47a255ce8ab6c016b324971015887d2b3046bd30f5e6ff2
+      first_id: exec_ff9dee92b1a3f6cb8260551ce33962ef416d2319e2065de7ab
+      last_id: msg_0302e899e93573d0016b351c7d9e8c87d29ee3f9baba3cc94c
       has_more: false
 - scenario: multi-agent-tools
   filename: t14
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
     query_params: {}
     body: {}
     headers:
@@ -1030,16 +1085,16 @@ turns:
         consumed: 45
       metadata:
         suite: agentic-api-sessions-parity
-      id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
+      id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
       object: agent.session
-      created_at: 1798457680
-      last_active_at: 1798457715
+      created_at: 1798642803
+      last_active_at: 1798642841
       expires_after: null
       status: idle
       required_actions: []
       error: null
       agent:
-        id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         name: null
         model: gpt-6-astra
         reasoning:
@@ -1093,19 +1148,19 @@ turns:
         type: none
       vault_ids: []
       usage:
-        input_tokens: 181194
+        input_tokens: 179999
         input_tokens_details:
-          cached_tokens: 160448
-        output_tokens: 681
+          cached_tokens: 159768
+        output_tokens: 706
         output_tokens_details:
-          reasoning_tokens: 84
-        total_tokens: 181875
+          reasoning_tokens: 68
+        total_tokens: 180705
       review: none
 - scenario: multi-agent-tools
   filename: t15
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/items
     query_params:
       order: asc
       limit: '100'
@@ -1124,8 +1179,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_2deab9849085d00aba8b6b4bb343f81fc6e512cd87d82303f3
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_85c59ceb1ab3c16390d9a5eb352878ddd112e6a976a6ce2af5
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: user
         content:
         - type: input_text
@@ -1137,72 +1192,73 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_022910453d80eac5016b324953154487d2932409d870a2c31c
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: assistant
         content:
         - type: output_text
-          text: 'I’ll get Paris’s weather and delegate the two documentation lookups,
-            then wait for both results. I won’t retry any failed tool call.
-
-            '
+          text: I’ll call the Paris weather tool and delegate the two documentation
+            searches, then wait for both results. I’ll report any tool failure without
+            retrying it.
         status: completed
         phase: commentary
       - type: create_subagent_call
-        id: call_lYDwGv7dV1n5BMv6fZ6LHV9J
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_oOuPuzwIOu1HBICQKUQJWVbu
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         reasoning_effort: medium
         model: gpt-6-astra
         content: []
       - type: create_subagent_call
-        id: call_gUBnvDrr5IMr7Scz794fQI06
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_Cw5fuotIUvp4ACAT5Vj7pP5v
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         reasoning_effort: medium
         model: gpt-6-astra
         content: []
       - type: function_call
-        id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
-        call_id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
+        id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
+        call_id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
         name: get_weather
         arguments:
           city: Paris
         status: completed
-      - id: fco_7b616588ea9dc5fe8ea31d4e0e52991c2d4b2669afbe929a64
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+      - id: fco_9eb93eadf2bc81520111c7ef6d32f2d853c5a58f3815452101
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         type: function_call_output
-        call_id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
+        call_id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
         status: completed
         output:
         - type: input_text
           text: Paris is sunny, 20 C.
         error: null
       - type: wait_for_subagents_call
-        id: call_H5gZb5IWkoQbBSvq6XG1chaz
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_bTDAeM2ZrdM9qKItDPemveov
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         recipient_agent_ids: []
       - type: message
-        id: msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: assistant
         content:
         - type: output_text
           text: '- Paris weather: Sunny, 20°C.
 
-            - serde_json documentation (web search): [docs.rs/serde_json](https://docs.rs/serde_json).
+            - serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+            found by the first subagent via web search.
 
-            - Responses API documentation (OpenAI docs search): [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create).'
+            - Responses API documentation: [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+            found by the second subagent using `openai_docs.search_openai_docs`.'
         status: completed
         phase: final_answer
       - type: message
-        id: msg_21ce2f023265f8fe199d19104e6afa51eded239b77d7979d74
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_13b9231f81e808f28a80b5c2973a0bf0ba9eface7aa76959b3
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: user
         content:
         - type: input_text
@@ -1211,53 +1267,46 @@ turns:
             or compute it yourself.
         status: completed
         phase: null
-      - type: reasoning
-        id: rs_022910453d80eac5016b32496f63a487d29765309a421dfe72
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
-        summary: []
-        status: completed
       - type: message
-        id: msg_022910453d80eac5016b32496f9c4487d2a7a5060b1ae5a2ab
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_0b3f7962778b1df2016b351c94ca6c87d2ab7ba13c7fc32fe0
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: assistant
         content:
         - type: output_text
-          text: 'I’ll ask the Responses API documentation subagent and wait for its
-            answer.
-
-            '
+          text: I’ll ask the Responses API subagent to calculate it and wait for its
+            reply.
         status: completed
         phase: commentary
       - type: send_subagent_input_call
-        id: call_AnlNXlpH0OKhS6CikOUXWiww
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: call_jXEMXK7yQDagObWpKjHuIiVB
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
-        recipient_agent_id: subagent_ce486981c2e6c374b79c6cf2e0c66048
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
+        recipient_agent_id: subagent_bd534605119c1488fd59f4c39a8230fe
         content: []
       - type: wait_for_subagents_call
-        id: call_RWwAQyfkR1AyaMY99J9Ckc1r
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: call_OP41fi3KR9PaT8h6SQ3kGbVx
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         recipient_agent_ids: []
       - type: message
-        id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_0b3f7962778b1df2016b351c98d9fc87d29ac96e5801774db0
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: assistant
         content:
         - type: output_text
           text: 'The subagent answered: **667**.'
         status: completed
         phase: final_answer
-      first_id: msg_2deab9849085d00aba8b6b4bb343f81fc6e512cd87d82303f3
-      last_id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
+      first_id: msg_85c59ceb1ab3c16390d9a5eb352878ddd112e6a976a6ce2af5
+      last_id: msg_0b3f7962778b1df2016b351c98d9fc87d29ac96e5801774db0
       has_more: false
 - scenario: multi-agent-tools
   filename: t16
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns
     query_params:
       order: asc
       limit: '100'
@@ -1276,51 +1325,51 @@ turns:
       object: list
       data:
       - prompt_cache_options: null
-        id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         object: agent.session.turn
-        session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         subagent_id: null
         status: completed
-        created_at: 1798457680
-        started_at: 1798457681
-        completed_at: 1798457697
+        created_at: 1798642803
+        started_at: 1798642805
+        completed_at: 1798642824
         error: null
         usage:
-          input_tokens: 133244
+          input_tokens: 132412
           input_tokens_details:
-            cached_tokens: 113077
-          output_tokens: 555
+            cached_tokens: 112740
+          output_tokens: 593
           output_tokens_details:
             reasoning_tokens: 60
-          total_tokens: 133799
+          total_tokens: 133005
       - prompt_cache_options: null
-        id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         object: agent.session.turn
-        session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         subagent_id: null
         status: completed
-        created_at: 1798457709
-        started_at: 1798457710
-        completed_at: 1798457715
+        created_at: 1798642834
+        started_at: 1798642835
+        completed_at: 1798642841
         error: null
         usage:
-          input_tokens: 47950
+          input_tokens: 47587
           input_tokens_details:
-            cached_tokens: 47371
-          output_tokens: 126
+            cached_tokens: 47028
+          output_tokens: 113
           output_tokens_details:
-            reasoning_tokens: 24
-          total_tokens: 48076
-      first_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
-      last_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+            reasoning_tokens: 8
+          total_tokens: 47700
+      first_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
+      last_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
       has_more: false
 - scenario: multi-agent-tools
   filename: t17
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
     query_params: {}
     body: {}
     headers:
@@ -1335,29 +1384,29 @@ turns:
       content-type: application/json
     body:
       prompt_cache_options: null
-      id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+      id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
       object: agent.session.turn
-      session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-      agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+      session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+      agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
       subagent_id: null
       status: completed
-      created_at: 1798457680
-      started_at: 1798457681
-      completed_at: 1798457697
+      created_at: 1798642803
+      started_at: 1798642805
+      completed_at: 1798642824
       error: null
       usage:
-        input_tokens: 133244
+        input_tokens: 132412
         input_tokens_details:
-          cached_tokens: 113077
-        output_tokens: 555
+          cached_tokens: 112740
+        output_tokens: 593
         output_tokens_details:
           reasoning_tokens: 60
-        total_tokens: 133799
+        total_tokens: 133005
 - scenario: multi-agent-tools
   filename: t18
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430/items
     query_params:
       order: asc
     body: {}
@@ -1375,8 +1424,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_2deab9849085d00aba8b6b4bb343f81fc6e512cd87d82303f3
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_85c59ceb1ab3c16390d9a5eb352878ddd112e6a976a6ce2af5
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: user
         content:
         - type: input_text
@@ -1388,77 +1437,78 @@ turns:
         status: completed
         phase: null
       - type: message
-        id: msg_022910453d80eac5016b324953154487d2932409d870a2c31c
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_0b3f7962778b1df2016b351c7710a487d290e1bdf5c2b057b8
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: assistant
         content:
         - type: output_text
-          text: 'I’ll get Paris’s weather and delegate the two documentation lookups,
-            then wait for both results. I won’t retry any failed tool call.
-
-            '
+          text: I’ll call the Paris weather tool and delegate the two documentation
+            searches, then wait for both results. I’ll report any tool failure without
+            retrying it.
         status: completed
         phase: commentary
       - type: create_subagent_call
-        id: call_lYDwGv7dV1n5BMv6fZ6LHV9J
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_oOuPuzwIOu1HBICQKUQJWVbu
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         reasoning_effort: medium
         model: gpt-6-astra
         content: []
       - type: create_subagent_call
-        id: call_gUBnvDrr5IMr7Scz794fQI06
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_Cw5fuotIUvp4ACAT5Vj7pP5v
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         reasoning_effort: medium
         model: gpt-6-astra
         content: []
       - type: function_call
-        id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
-        call_id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
+        id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
+        call_id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
         name: get_weather
         arguments:
           city: Paris
         status: completed
-      - id: fco_7b616588ea9dc5fe8ea31d4e0e52991c2d4b2669afbe929a64
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+      - id: fco_9eb93eadf2bc81520111c7ef6d32f2d853c5a58f3815452101
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         type: function_call_output
-        call_id: exec_60e7315ab6d0f0d612e315ae344196b4af062930b2a8941958
+        call_id: exec_b4af3a3a235976c6a5f8d8b25a01f20281f4d6ae9534d8d400
         status: completed
         output:
         - type: input_text
           text: Paris is sunny, 20 C.
         error: null
       - type: wait_for_subagents_call
-        id: call_H5gZb5IWkoQbBSvq6XG1chaz
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: call_bTDAeM2ZrdM9qKItDPemveov
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         recipient_agent_ids: []
       - type: message
-        id: msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15
-        turn_id: turn_0fd69ac67c679da1806b32495047d881a1b954fa75d6609951
+        id: msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63
+        turn_id: turn_0a20fa7474a8a6b6806b351c737da0819c86d8bdc84a83c430
         role: assistant
         content:
         - type: output_text
           text: '- Paris weather: Sunny, 20°C.
 
-            - serde_json documentation (web search): [docs.rs/serde_json](https://docs.rs/serde_json).
+            - serde_json documentation: [docs.rs/serde_json](https://docs.rs/serde_json),
+            found by the first subagent via web search.
 
-            - Responses API documentation (OpenAI docs search): [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create).'
+            - Responses API documentation: [Create a model response](https://developers.openai.com/api/reference/resources/responses/methods/create),
+            found by the second subagent using `openai_docs.search_openai_docs`.'
         status: completed
         phase: final_answer
-      first_id: msg_2deab9849085d00aba8b6b4bb343f81fc6e512cd87d82303f3
-      last_id: msg_022910453d80eac5016b324960524c87d2b66a5ddfc1cd7d15
+      first_id: msg_85c59ceb1ab3c16390d9a5eb352878ddd112e6a976a6ce2af5
+      last_id: msg_0b3f7962778b1df2016b351c87055c87d2a39d9a0090ed1c63
       has_more: false
 - scenario: multi-agent-tools
   filename: t19
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
     query_params: {}
     body: {}
     headers:
@@ -1473,29 +1523,29 @@ turns:
       content-type: application/json
     body:
       prompt_cache_options: null
-      id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+      id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
       object: agent.session.turn
-      session_id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
-      agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+      session_id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
+      agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
       subagent_id: null
       status: completed
-      created_at: 1798457709
-      started_at: 1798457710
-      completed_at: 1798457715
+      created_at: 1798642834
+      started_at: 1798642835
+      completed_at: 1798642841
       error: null
       usage:
-        input_tokens: 47950
+        input_tokens: 47587
         input_tokens_details:
-          cached_tokens: 47371
-        output_tokens: 126
+          cached_tokens: 47028
+        output_tokens: 113
         output_tokens_details:
-          reasoning_tokens: 24
-        total_tokens: 48076
+          reasoning_tokens: 8
+        total_tokens: 47700
 - scenario: multi-agent-tools
   filename: t20
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/turns/turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/turns/turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c/items
     query_params:
       order: asc
     body: {}
@@ -1513,8 +1563,8 @@ turns:
       object: list
       data:
       - type: message
-        id: msg_21ce2f023265f8fe199d19104e6afa51eded239b77d7979d74
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_13b9231f81e808f28a80b5c2973a0bf0ba9eface7aa76959b3
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: user
         content:
         - type: input_text
@@ -1523,53 +1573,46 @@ turns:
             or compute it yourself.
         status: completed
         phase: null
-      - type: reasoning
-        id: rs_022910453d80eac5016b32496f63a487d29765309a421dfe72
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
-        summary: []
-        status: completed
       - type: message
-        id: msg_022910453d80eac5016b32496f9c4487d2a7a5060b1ae5a2ab
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_0b3f7962778b1df2016b351c94ca6c87d2ab7ba13c7fc32fe0
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: assistant
         content:
         - type: output_text
-          text: 'I’ll ask the Responses API documentation subagent and wait for its
-            answer.
-
-            '
+          text: I’ll ask the Responses API subagent to calculate it and wait for its
+            reply.
         status: completed
         phase: commentary
       - type: send_subagent_input_call
-        id: call_AnlNXlpH0OKhS6CikOUXWiww
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: call_jXEMXK7yQDagObWpKjHuIiVB
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
-        recipient_agent_id: subagent_ce486981c2e6c374b79c6cf2e0c66048
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
+        recipient_agent_id: subagent_bd534605119c1488fd59f4c39a8230fe
         content: []
       - type: wait_for_subagents_call
-        id: call_RWwAQyfkR1AyaMY99J9Ckc1r
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: call_OP41fi3KR9PaT8h6SQ3kGbVx
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         status: completed
-        sender_agent_id: agent_cc8588e63c38464e904a0ccea8b1006fd4c80008ea5840f38f
+        sender_agent_id: agent_4e6c1f59e0394fe7a522d7bc4a23be1bc606398e8c324b33a5
         recipient_agent_ids: []
       - type: message
-        id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
-        turn_id: turn_0fd69ac67c679da1806b32496d3c5481a1b0d5536f2d5c3dc0
+        id: msg_0b3f7962778b1df2016b351c98d9fc87d29ac96e5801774db0
+        turn_id: turn_0a20fa7474a8a6b6806b351c92a928819c8f7205657a780a7c
         role: assistant
         content:
         - type: output_text
           text: 'The subagent answered: **667**.'
         status: completed
         phase: final_answer
-      first_id: msg_21ce2f023265f8fe199d19104e6afa51eded239b77d7979d74
-      last_id: msg_022910453d80eac5016b32497270bc87d28388ac5d0bcfe341
+      first_id: msg_13b9231f81e808f28a80b5c2973a0bf0ba9eface7aa76959b3
+      last_id: msg_0b3f7962778b1df2016b351c98d9fc87d29ac96e5801774db0
       has_more: false
 - scenario: multi-agent-tools
   filename: t21
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_missing/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_missing/items
     query_params: {}
     body: {}
     headers:
@@ -1592,7 +1635,7 @@ turns:
   filename: t22
   request:
     method: GET
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5/subagents/subagent_missing/turns/turn_missing/items
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c/subagents/subagent_missing/turns/turn_missing/items
     query_params: {}
     body: {}
     headers:
@@ -1615,7 +1658,7 @@ turns:
   filename: t23
   request:
     method: DELETE
-    path: /v1/agents/sessions/sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
+    path: /v1/agents/sessions/sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
     query_params: {}
     body: {}
     headers:
@@ -1629,7 +1672,7 @@ turns:
     headers:
       content-type: application/json
     body:
-      id: sess_0fd69ac67c679da1806b32495047c881a18f31b59d3e1794e5
+      id: sess_0a20fa7474a8a6b6806b351c737d90819c89f35e84560f943c
       object: agent.session.deleted
       deleted: true
 - scenario: multi-agent-tool-error

@@ -77,7 +77,7 @@ impl Default for RelayLimits {
 enum RelaySink {
     /// Collect-only and JSON execution present nothing and defer nothing.
     Detached,
-    Session(SessionPresentation),
+    Session(Box<SessionPresentation>),
     /// SSE: this relay stamps each frame and awaits the bounded client queue.
     Client(Sender<StreamEvent>),
     /// A retained WebSocket response: the sink shares its sequence with
@@ -141,7 +141,7 @@ impl StreamRelay {
         limits: RelayLimits,
     ) -> Self {
         Self::with_sink(
-            RelaySink::Session(SessionPresentation::new(identity, channel, output_offset)),
+            RelaySink::Session(Box::new(SessionPresentation::new(identity, channel, output_offset))),
             limits,
         )
     }
