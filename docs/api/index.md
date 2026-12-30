@@ -604,6 +604,7 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | `service_tier` | Allowed current request tier forwarded; actual final answer/root tier retained in response and storage. | Unknown values or configured exclusion; upstream account/region errors preserved; [#389](https://github.com/vllm-project/agentic-api/pull/389) and capability tests. |
 | `metadata` | Forwarded unchanged on the current request and retained in the response snapshot. | Non-string members. |
 | `truncation` | Forwarded unchanged; an omitted value is reported as `disabled` in the response. | Non-string values. |
+| `max_output_tokens` | One limit for the whole response. After a built-in tool call, the next inference round is sent what the earlier rounds left, by the upstream's `usage.output_tokens`; the response echoes the client's value. When a tool call uses up the rest, the response ends `incomplete` with reason `max_output_tokens`. Multi-agent runs, and upstreams that report no usage, apply the limit to each inference call. | Non-integer values. |
 | `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
 | `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
 | `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is forwarded as the server's discovered functions. | Unknown variants, undeclared tool names and MCP servers; capability and WebSocket tests. |

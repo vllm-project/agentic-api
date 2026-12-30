@@ -71,6 +71,9 @@ All notable changes to Agentic API are documented here.
 
 ### Fixed
 
+- `max_output_tokens` bounds the whole Responses response. A round after a built-in tool call used to get the full limit
+  again, so a tool loop could generate several times the requested maximum; it now gets what the earlier rounds left, and
+  a response whose tool call uses up the rest ends `incomplete` with reason `max_output_tokens`.
 - Responses report the sampling values the model server used (#434). An omitted `temperature` or `top_p` shows the
   served model's default, where it used to show `1.0`, and `presence_penalty`, `frequency_penalty` and `top_logprobs`
   show the values in effect, where they used to show `0`. JSON, SSE, WebSocket and stored responses agree, over HTTP

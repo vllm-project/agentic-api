@@ -1,0 +1,9 @@
+[
+  {
+    "type": "mcp",
+    "server_label": "learn",
+    "server_url": "https://learn.microsoft.com/api/mcp",
+    "allowed_tools": ["microsoft_docs_search"],
+    "require_approval": "never"
+  }
+]

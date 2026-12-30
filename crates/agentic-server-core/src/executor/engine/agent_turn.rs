@@ -7,9 +7,11 @@
 
 mod approvals;
 mod hosted_search;
+mod output_allowance;
 mod round_policy;
 
 use super::accumulate_usage;
+use output_allowance::OutputAllowance;
 use round_policy::{AsyncContinuations, ClientCalls, classify_round};
 use std::{collections::HashMap, num::NonZeroUsize};
 
@@ -116,6 +118,7 @@ pub(super) struct AgentTurn<'a> {
     max_rounds: NonZeroUsize,
     next_round: usize,
     tool_call_budget: BuiltInToolCallBudget,
+    output_allowance: OutputAllowance,
     async_continuations: AsyncContinuations,
 }
 
@@ -127,6 +130,7 @@ pub(super) struct AgentExecutionState {
     max_rounds: NonZeroUsize,
     next_round: usize,
     tool_call_budget: BuiltInToolCallBudget,
+    output_allowance: OutputAllowance,
     async_continuations: AsyncContinuations,
 }
 
@@ -177,6 +181,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds: state.max_rounds,
             next_round: state.next_round,
             tool_call_budget: state.tool_call_budget,
+            output_allowance: state.output_allowance,
             async_continuations: state.async_continuations,
         }
     }
@@ -187,6 +192,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds: self.max_rounds,
             next_round: self.next_round,
             tool_call_budget: self.tool_call_budget.clone(),
+            output_allowance: self.output_allowance,
             async_continuations: self.async_continuations,
         }
     }
@@ -200,6 +206,7 @@ impl<'a> AgentTurn<'a> {
         let registry = build_tool_registry(agent, exec_ctx, response_budget, history).await?;
         hosted_search::reject_failed_mcp_listing(&registry)?;
         let tool_call_budget = BuiltInToolCallBudget::new(agent.request.original_request.max_tool_calls_limit()?);
+        let output_allowance = OutputAllowance::of(&agent.request);
         Ok(Self {
             pipeline: agent,
             registry,
@@ -207,6 +214,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds,
             next_round: 0,
             tool_call_budget,
+            output_allowance,
             async_continuations: AsyncContinuations::default(),
         })
     }
@@ -241,6 +249,7 @@ impl<'a> AgentTurn<'a> {
             continuation.mark_outputs_compacted(output_offset);
         }
         let output_offset = output_offset + usize::from(compaction.is_some());
+        self.output_allowance.apply(&mut self.pipeline.request.enriched_request);
         let round_span = inference_round(round);
         let timer = self.exec_ctx.metrics.stage(Stage::Inference);
         let stream_upstream = self.pipeline.is_streaming();
@@ -267,6 +276,7 @@ impl<'a> AgentTurn<'a> {
         // Only what this round's upstream response reported; an absent
         // `usage` records nothing.
         self.exec_ctx.metrics.record_response_usage(payload.usage.as_ref());
+        self.output_allowance.spend(payload.usage.as_ref());
         let mut round_usage = compaction_usage;
         accumulate_usage(&mut round_usage, payload.usage.take());
         payload.usage = round_usage;
@@ -369,13 +379,13 @@ impl<'a> AgentTurn<'a> {
             // been emitted. Do not start another inference round after steering.
             RoundDecision::Incomplete("steered".to_owned())
         } else {
-            classify_round(
+            self.output_allowance.decide(classify_round(
                 client_calls,
                 gateway_results,
                 round,
                 self.max_rounds.get(),
                 &mut self.async_continuations,
-            )
+            ))
         }
     }
 
