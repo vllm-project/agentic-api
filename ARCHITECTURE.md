@@ -674,6 +674,9 @@ do not see notes, because they select by session or require `session_id IS NULL`
 The `memory` tool follows `history`: `MemoryHandler` and `MemoryProvider` live in `tool/memory`, `AgentSessionHandler`
 implements the provider, and each turn binds a `MemoryAccess` grant for one store. Both tools attach their functions to the
 registry through the same helper.
+Memory writes and appends share the note revision check; a retry recomputes an append from the latest saved text.
+The model-facing read/list/search/write/append contracts live in `types/agent_sessions/memory/tool`, while tool
+declarations stay in `tool/memory`. API and tool operations use the same persisted notes.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has

@@ -44,6 +44,12 @@ pub struct AgentMemory {
     pub instructions: Option<String>,
 }
 
+impl AgentMemory {
+    /// Default behavior from the Agents memory guide; custom instructions replace this guidance.
+    const DEFAULT_INSTRUCTIONS: &str = "Consult relevant saved notes when they can help answer the user. \
+        Save or update useful information for future sessions. Read an existing note before changing it.";
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -206,9 +212,22 @@ impl AgentTool {
 
     /// The agent's instructions, followed by those of its memory tool.
     pub(super) fn instructions(agent: Option<String>, tools: &[Self]) -> Option<String> {
-        let memory = Self::memory(tools).and_then(|memory| memory.instructions.clone());
-        let instructions: Vec<_> = agent.into_iter().chain(memory).collect();
-        (!instructions.is_empty()).then(|| instructions.join("\n\n"))
+        let Some(memory) = Self::memory(tools).map(|memory| {
+            memory
+                .instructions
+                .as_deref()
+                .unwrap_or(AgentMemory::DEFAULT_INSTRUCTIONS)
+        }) else {
+            return agent;
+        };
+        Some(match agent {
+            Some(mut agent) => {
+                agent.push_str("\n\n");
+                agent.push_str(memory);
+                agent
+            }
+            None => memory.to_owned(),
+        })
     }
 
     pub(super) fn responses(tools: &[Self]) -> Vec<ResponsesTool> {

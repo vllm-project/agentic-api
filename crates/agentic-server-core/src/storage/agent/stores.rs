@@ -80,7 +80,7 @@ impl AgentStore {
             .into_iter()
             .map(HistoryStore::try_from)
             .collect::<StoreResult<Vec<_>>>()?;
-        Ok(page.finish(kind.as_str(), stores, |store| &store.id))
+        Ok(page.finish(kind.cursor_scope(), stores, |store| &store.id))
     }
 
     pub(crate) async fn history_members(

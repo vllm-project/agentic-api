@@ -1632,8 +1632,8 @@ Each group has a separate output path for each provider.
 | `requires-action` | tools-message: user input sent while the turn waits for a client tool result |
 | `history-stores` | history-stores, history-validation, history-api-boundary, history-membership, history-retrieval, history-continuation, history-store-switch, history-delete-pending, history-unhappy-tools, history-function, history-function-error, history-function-cancel, history-stream, history-tool-search, history-custom, history-mcp-error, history-multi-agent |
 | `memory-stores` | store-lifecycle, store-pages, store-validation: the memory store routes, without a model call |
-| `memory-notes` | note-lifecycle, note-paths, note-pages, note-conflicts, note-retries, note-validation: the notes of a store, without a model call |
-| `memory-tool` | tool-notes: three sessions read, save and revise notes of one store; tool-stores: omitted, repeated, unknown and wrong store IDs. Recorded from OpenAI only so far |
+| `memory-notes` | note-lifecycle, note-paths, note-pages, note-conflicts, note-retries, note-validation, note-delete-validation: the notes of a store, without a model call |
+| `memory-tool` | tool-notes, tool-stores, tool-read-options, tool-errors, tool-function, tool-function-error, tool-function-cancel, tool-stream, tool-search, tool-mixed, tool-api-boundary, tool-line-ranges, tool-append |
 
 Use an isolated project and database for the history scenarios. The recorder lists
 stores and stops before saving a page with unrelated resources. It probes metadata
@@ -1671,6 +1671,38 @@ OpenAI reference timed out. The offline validator checks the 16 supported scenar
 `history-api-boundary` records malformed or misplaced `agent.tools` declarations and rejects the Agents-only
 history tool on Responses and Conversations. Server tests replay those OpenAI requests before inference.
 Concurrent recordings require separate gateway databases and proxy ports, with one writer per output file.
+
+The memory suite uses the same recorder and client-tool drivers. It covers shared notes, read/list/search options,
+append with and without trailing newlines, empty appends, missing notes, invalid paths, negative and out-of-range
+line numbers, and invalid DELETE revisions on live, deleted and missing notes. Mixed turns execute memory, history,
+web search, MCP and a client function; separate cases cover failed and cancelled client calls and deferred functions.
+Memory SSE checks require complete added/done lifecycles, stable identities and arguments, matching saved statuses,
+and an idle terminal event. OpenAI's public history does not expose the internal tool-search discovery step.
+
+```bash
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --group memory-tool
+python crates/agentic-server-core/tests/cassettes/record_agent_sessions.py --provider openai --scenario note-delete-validation
+
+# Execute fresh requests through the gateway and its real inference server, and save the resulting captures.
+GATEWAY_BASE_URL=http://localhost:9026 GATEWAY_MODEL=YOUR_SERVED_MODEL \
+GATEWAY_API_KEY=YOUR_GATEWAY_KEY \
+MEMORY_RECORD_DIR=crates/agentic-server-core/tests/cassettes/agent_sessions \
+python -m pytest -q -s crates/agentic-server-core/tests/cassettes/test_agent_memory_live.py
+
+python crates/agentic-server-core/tests/cassettes/validate_agent_memory.py
+```
+
+The live memory test runs 14 scenarios and fails if required tools did not execute. The checked-in reference uses
+`gpt-6-astra`; the gateway uses `Qwen/Qwen3.8-27B-FP8`, with `google/gemma-4-26B-A4B-it` for exact append strings. Without `MEMORY_RECORD_DIR`,
+fresh captures stay in pytest's temporary directory. `RECORDER_PROXY_PORT` overrides its default port 17085.
+The offline validator compares both saved providers; it does not execute inference. The installed Qwen3 XML parser
+used during recording trims trailing whitespace from tool arguments. The exact append case must run with a parser
+that preserves strings; it passes through the existing Gemma server. The validator retains its exact trailing-newline
+comparison. Rust HTTP regressions replay
+OpenAI requests and exact tool arguments through real gateway handlers with scripted inference, including failed
+tools, append persistence, signed line ranges, and SSE events. These checks complement the live recordings. The gateway's existing Agents routes do not require the OpenAI beta
+header. The store-validation capture retains OpenAI's rejection without that header, and HTTP parity tests explicitly
+exclude this header-only difference.
 
 ```bash
 # OPENAI_API_KEY must be set in the environment.

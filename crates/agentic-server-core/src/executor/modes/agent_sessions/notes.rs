@@ -1,5 +1,6 @@
 //! Memory notes. A write names the revision it is based on, and the database decides between two writers.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -108,6 +109,7 @@ impl AgentSessionHandler {
         id: String,
         expected_revision: i64,
     ) -> SessionResult<HistoryStoreDeleted> {
+        MemoryNote::validate_revision(expected_revision)?;
         if !self.store.delete_note(tenant, store, &id, expected_revision).await? {
             if self.store.note(tenant, store, &id).await?.is_some() {
                 return Err(SessionError::NoteChanged);
@@ -144,21 +146,26 @@ impl AgentSessionHandler {
     }
 
     /// Write the whole note. The revision that was read decides whether another writer came first; then read again.
-    async fn write_note(&self, access: &MemoryAccess, write: NoteWrite) -> StoreResult<Option<MemoryAnswer>> {
+    async fn write_note(
+        &self,
+        access: &MemoryAccess,
+        write: NoteWrite,
+        append: bool,
+    ) -> StoreResult<Option<MemoryAnswer>> {
         let (tenant, store) = (access.tenant.as_str(), access.store.as_str());
         let id = MemoryNote::id_at(store, &write.path);
         for _ in 0..8 {
             let before = self.store.note(tenant, store, &id).await?;
-            let written = match &before {
-                Some(note) => {
-                    self.store
-                        .update_note(tenant, store, &id, note.revision, &write.text)
-                        .await?
-                }
-                None => self.store.create_note(tenant, store, &write.path, &write.text).await?,
+            let text = match before.as_ref().filter(|_| append) {
+                Some(note) => Cow::Owned(format!("{}{}", note.content.as_deref().unwrap_or_default(), write.text)),
+                None => Cow::Borrowed(write.text.as_str()),
             };
-            if written.is_some() {
-                return Ok(Some(write.answer(before.as_ref())));
+            let written = match &before {
+                Some(note) => self.store.update_note(tenant, store, &id, note.revision, &text).await?,
+                None => self.store.create_note(tenant, store, &write.path, &text).await?,
+            };
+            if let Some(after) = written {
+                return Ok(Some(write.answer(before.as_ref(), &after)));
             }
         }
         Ok(None)
@@ -173,6 +180,7 @@ impl MemoryProvider for AgentSessionHandler {
     ) -> BoxFuture<'_, Result<MemoryAnswer, ToolError>> {
         Box::pin(async move {
             let unavailable = |_| ToolError::Execution("Memory is unavailable.".into());
+            let append = matches!(call, MemoryCall::Append(_));
             match call {
                 MemoryCall::Search(search) => {
                     let found = self.pick_notes(&access, |note| search.matches(note)).await;
@@ -186,12 +194,12 @@ impl MemoryProvider for AgentSessionHandler {
                     let id = MemoryNote::id_at(&access.store, &read.path);
                     let note = self.store.note(&access.tenant, &access.store, &id).await;
                     let note = note.map_err(unavailable)?;
-                    let note = note.ok_or_else(|| ToolError::Execution("Memory note not found.".into()))?;
-                    Ok(read.answer(&note))
+                    let note = note.ok_or_else(|| ToolError::Execution("Note file not found".into()))?;
+                    read.answer(&note).map_err(ToolError::Execution)
                 }
-                MemoryCall::Write(write) => {
+                MemoryCall::Write(write) | MemoryCall::Append(write) => {
                     MemoryNote::validate_path(&write.path).map_err(|error| ToolError::Execution(error.message))?;
-                    let written = self.write_note(&access, write).await.map_err(unavailable)?;
+                    let written = self.write_note(&access, write, append).await.map_err(unavailable)?;
                     written.ok_or_else(|| ToolError::Execution("Memory revision changed.".into()))
                 }
             }

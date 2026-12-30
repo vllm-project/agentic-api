@@ -1,5 +1,7 @@
 //! Memory note routes share Sessions authentication, body limits and errors.
 
+use std::num::IntErrorKind;
+
 use agentic_core::types::agent_sessions::history::HistoryPageRequest;
 #[cfg(feature = "openapi")]
 use agentic_core::types::agent_sessions::history::HistoryStoreDeleted;
@@ -97,15 +99,25 @@ pub(crate) async fn delete_note(
 ) -> Response {
     const REVISION: &str = "expected_revision";
     let mut query = url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes());
-    let revision = query.find(|(key, _)| key == REVISION);
-    let revision = match revision.map(|(_, value)| value.parse()) {
-        Some(Ok(revision)) => revision,
-        Some(Err(_)) => {
-            let message = format!("Invalid integer for '{REVISION}'.");
-            return error_response(SessionRequestError::invalid(message, Some(REVISION)).into());
-        }
-        None => {
-            let message = format!("Missing required parameter: '{REVISION}'.");
+    let Some((_, value)) = query.find(|(key, _)| key == REVISION) else {
+        let message = format!("Missing required parameter: '{REVISION}'.");
+        return error_response(SessionRequestError::invalid(message, Some(REVISION)).into());
+    };
+    let revision = match value.parse::<i64>() {
+        Ok(revision) => revision,
+        Err(error) => {
+            let message = match error.kind() {
+                IntErrorKind::PosOverflow => format!(
+                    "Invalid '{REVISION}': integer above maximum value. Expected a value <= {}, but got {value} instead.",
+                    i64::MAX
+                ),
+                IntErrorKind::NegOverflow => format!(
+                    "Invalid '{REVISION}': integer below minimum value. Expected a value >= 0, but got {value} instead."
+                ),
+                _ => format!(
+                    "Invalid type for '{REVISION}': expected an integer, but got a string value that could not be converted into an integer."
+                ),
+            };
             return error_response(SessionRequestError::invalid(message, Some(REVISION)).into());
         }
     };

@@ -39,6 +39,18 @@ impl MemoryNote {
         }
         Ok(())
     }
+
+    pub(crate) fn validate_revision(revision: i64) -> Result<(), SessionRequestError> {
+        if revision < 0 {
+            return Err(SessionRequestError::invalid(
+                format!(
+                    "Invalid 'expected_revision': integer below minimum value. Expected a value >= 0, but got {revision} instead."
+                ),
+                Some("expected_revision"),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,17 +85,9 @@ pub struct UpdateMemoryNote {
 impl UpdateMemoryNote {
     pub(crate) fn validate(&self) -> Result<(), SessionRequestError> {
         SessionRequestError::reject_unknown(&self.extra, "")?;
-        if self.expected_revision < 0 {
-            let mut error = SessionRequestError::invalid(
-                format!(
-                    "Invalid 'expected_revision': integer below minimum value. Expected a value >= 0, but got {} instead.",
-                    self.expected_revision
-                ),
-                Some("expected_revision"),
-            );
+        MemoryNote::validate_revision(self.expected_revision).map_err(|mut error| {
             error.code = Some("integer_below_min_value".into());
-            return Err(error);
-        }
-        Ok(())
+            error
+        })
     }
 }

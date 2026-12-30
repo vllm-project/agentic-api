@@ -105,21 +105,26 @@ impl MemoryOperation {
         let (description, properties, required) = match self {
             Self::Search => (
                 "Search the text of the saved notes. Returns matching lines with their line numbers.",
-                json!({"query":{"type":"string","minLength":1},"path_prefix":{"type":["string","null"]},"max_files":{"type":"integer","minimum":1,"default":20},"max_matches_per_file":{"type":"integer","minimum":1,"default":10},"recent_file_first":{"type":"boolean","default":true}}),
+                json!({"query":{"type":"string"},"path_prefix":{"type":["string","null"]},"max_files":{"type":"integer","minimum":1,"default":20},"max_matches_per_file":{"type":"integer","minimum":1,"default":10},"recent_file_first":{"type":"boolean","default":true}}),
                 vec!["query"],
             ),
             Self::List => (
                 "List the saved notes with their size.",
-                json!({"prefix":{"type":["string","null"]},"max_results":{"type":"integer","minimum":1,"default":100},"file_order_by":{"type":"string","enum":["updated_at","path"],"default":"updated_at"},"file_order":{"type":"string","enum":["ascending","descending"],"default":"descending"}}),
+                json!({"prefix":{"type":["string","null"]},"max_results":{"type":"integer","minimum":1,"default":100},"file_order_by":{"type":"string","enum":["updated_at","name"],"default":"updated_at"},"file_order":{"type":"string","enum":["ascending","descending"],"default":"descending"}}),
                 vec![],
             ),
             Self::ReadFile => (
-                "Read a saved note, or the lines from start_line to stop_line. Lines count from 1.",
-                json!({"path":path,"start_line":{"type":["integer","null"],"minimum":1},"stop_line":{"type":["integer","null"],"minimum":1}}),
+                "Read a saved note, or the inclusive range from start_line to stop_line. Positive lines count from 1; negative lines count back from the end.",
+                json!({"path":path,"start_line":{"type":["integer","null"]},"stop_line":{"type":["integer","null"]}}),
                 vec!["path"],
             ),
             Self::WriteFile => (
                 "Save a note, replacing the whole text of an existing one. Read a note before you change it.",
+                json!({"path":path,"text":{"type":"string"}}),
+                vec!["path", "text"],
+            ),
+            Self::AppendToFile => (
+                "Append text to a saved note, creating it if it does not exist. Text is appended without an extra newline.",
                 json!({"path":path,"text":{"type":"string"}}),
                 vec!["path", "text"],
             ),

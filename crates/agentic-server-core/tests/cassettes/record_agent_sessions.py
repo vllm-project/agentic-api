@@ -34,8 +34,9 @@ GROUPS = {
     "requires-action": ("tools-message",),
     "history-stores": ("history-stores", "history-validation", "history-api-boundary", "history-membership", "history-retrieval", "history-continuation", "history-store-switch", "history-delete-pending", "history-unhappy-tools", *HISTORY_TOOL_SCENARIOS, "history-multi-agent"),
     "memory-stores": ("store-lifecycle", "store-pages", "store-validation"),
-    "memory-notes": ("note-lifecycle", "note-paths", "note-pages", "note-conflicts", "note-retries", "note-validation"),
-    "memory-tool": ("tool-notes", "tool-stores"),
+    "memory-notes": ("note-lifecycle", "note-paths", "note-pages", "note-conflicts", "note-retries", "note-validation", "note-delete-validation"),
+    "memory-tool": ("tool-notes", "tool-stores", "tool-read-options", "tool-errors", "tool-function", "tool-function-error",
+                    "tool-function-cancel", "tool-stream", "tool-search", "tool-mixed", "tool-api-boundary", "tool-line-ranges", "tool-append"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 
@@ -399,8 +400,8 @@ def tools_stream(client, direct, model, _stream=False, message=False, *, additio
                     if message:
                         send(client, "message-while-waiting", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.message", "input": [{"role": "user", "content": [{"type": "input_text", "text": "Also say which city you checked."}]}]}]})
                     for action in event["session"]["required_actions"]:
-                        if action.get("name", "").startswith("history."):
-                            raise RuntimeError("Hosted history was routed to the client")
+                        if action.get("name", "").startswith(("history.", "notes.")):
+                            raise RuntimeError("A hosted store tool was routed to the client")
                         send(client, "tool-result", "POST", f"{PATH}/{session_id}/events", json={"events": [{"type": "agent.session.input.tool_result", "turn_id": action["turn_id"], "call_id": action["call_id"], "success": True, "output": "Paris is sunny, 20 C."}]}).raise_for_status()
                 elif event["type"] == "agent.session.idle":
                     break
@@ -638,8 +639,8 @@ def finish_session_tools(client, direct, path, step, outputs=None, after_turn=No
         if actions:
             send(client, step + "-required", "GET", path).raise_for_status()
         for action in actions:
-            if action.get("name", "").startswith("history."):
-                raise RuntimeError("Hosted history was routed to the client")
+            if action.get("name", "").startswith(("history.", "notes.")):
+                raise RuntimeError("A hosted store tool was routed to the client")
             if before_result is not None:
                 before_result()
                 before_result = None
@@ -1423,6 +1424,23 @@ def note_validation(client, _direct, _model, _stream):
     send(client, f"{step}/missing-store-create", "POST", missing, json={"path": "a.md", "content": "Text."})
 
 
+def note_delete_validation(client, _direct, _model, _stream):
+    """Observe query validation before lookup, for live, deleted and missing notes."""
+    step = "note-delete-validation"
+    store = create_store(client, f"{step}/create-store", {"name": "Delete validation", "metadata": SUITE})
+    notes = f"{MEMORY_STORES}/{store}/notes"
+    note = create_note(client, f"{step}/create-note", notes, "revision.md")
+    path = f"{notes}/{note['id']}"
+    for state in ("live", "deleted", "missing"):
+        target = f"{notes}/note_missing" if state == "missing" else path
+        for label, value in (("negative", -1), ("invalid", "invalid"), ("overflow", 2**63),
+                             ("underflow", -2**63 - 1), ("fraction", "1.5")):
+            send(client, f"{step}/{state}-{label}", "DELETE", target, params={"expected_revision": value})
+        if state == "live":
+            send(client, f"{step}/retrieve-unchanged", "GET", path).raise_for_status()
+            send(client, f"{step}/delete", "DELETE", path, params={"expected_revision": note["revision"]}).raise_for_status()
+
+
 def run_session(client, step, tools, prompt, model):
     """Run one streamed turn with `tools`, capture its session, items and turn, and return the session's tools."""
     if client.provider == "openai":
@@ -1503,6 +1521,110 @@ def tool_stores(client, _direct, model, _stream):
         send(client, f"{step}/delete-history", "DELETE", f"{STORES}/{history}")
 
 
+def run_memory_scenario(name, client, direct, model):
+    """Use the shared tool/continuation drivers with memory attached."""
+    if name == "tool-notes":
+        return tool_notes(client, direct, model, False)
+    if name == "tool-stores":
+        return tool_stores(client, direct, model, False)
+    if name == "tool-api-boundary":
+        memory = {"type": "memory"}
+        for label, path, body in (
+            ("responses", "/v1/responses", {"model": model, "input": "Reply OK.", "tools": [memory]}),
+            ("conversation", "/v1/conversations", {"tools": [memory]}),
+            ("top-level-tools", PATH, {**creation(model), "tools": [memory]}),
+            ("unknown-field", PATH, {**creation(model), "agent": {"model": model, "tools": [{**memory, "unexpected": True}]}}),
+            ("invalid-instructions", PATH, {**creation(model), "agent": {"model": model, "tools": [{**memory, "instructions": 7}]}}),
+            ("invalid-store-id", PATH, {**creation(model), "agent": {"model": model, "tools": [{**memory, "store_id": 7}]}}),
+            ("invalid-store-alias", PATH, {**creation(model), "agent": {"model": model, "tools": [{**memory, "memory_store_id": False}]}}),
+        ):
+            response = send(client, f"{name}/{label}", "POST", path, json=body)
+            if response.is_success and isinstance(response.json(), dict) and response.json().get("id"):
+                send(client, f"{name}/{label}-delete", "DELETE", f"{path}/{response.json()['id']}")
+        return
+    store = create_store(client, f"{name}/create-store", {"name": name, "metadata": SUITE})
+    notes = f"{MEMORY_STORES}/{store}/notes"
+    create_note(client, f"{name}/create-note", notes, "travel/preferences.md", "Seat: aisle.\nUnits: Celsius.\nMarker: cobalt-527.\n")
+    memory = {"type": "memory", "store_id": store}
+    declarations = [memory]
+    if client.provider == "openai":
+        declarations.append({"type": "programmatic_tool_calling", "enabled": False})
+    prompt = ("First call notes.read_file for travel/preferences.md, then call get_weather for Paris. "
+              "Report the saved seat preference and weather. If a tool fails, report it without retrying.")
+    if name == "tool-read-options":
+        run_session(client, name, [memory],
+                    "Call notes.list with prefix travel/, max_results 1, file_order_by name, file_order ascending. "
+                    "Then notes.search with query Celsius, path_prefix travel/, max_files 1 and max_matches_per_file 1. "
+                    "Then notes.read_file for travel/preferences.md with start_line 2 and stop_line 2. "
+                    "Execute all three calls and report their results briefly.", model)
+    elif name == "tool-errors":
+        for label, instruction in (
+            ("missing", "Call notes.read_file with path missing.md exactly once. Report the actual error without retrying or creating the file."),
+            ("invalid-path", "Call notes.write_file with path ../outside.md and text probe exactly once to check path validation. Report the tool error; do not fix the path or retry."),
+            ("past-end", "Call notes.read_file for travel/preferences.md with start_line 100 and stop_line 110. Report the actual result without retrying."),
+        ):
+            run_session(client, f"{name}/{label}", [memory], instruction, model)
+    elif name == "tool-line-ranges":
+        create_note(client, f"{name}/empty-note", notes, "empty.md", "")
+        for label, path, bounds in (
+            ("end-beyond", "travel/preferences.md", "start_line 2 and stop_line 100"),
+            ("reversed", "travel/preferences.md", "start_line 3 and stop_line 1"),
+            ("zero", "travel/preferences.md", "start_line 0 and stop_line 1"),
+            ("last-line", "travel/preferences.md", "start_line -1 and stop_line -1"),
+            ("before-start", "travel/preferences.md", "start_line -10 and stop_line 1"),
+            ("past-end-default", "travel/preferences.md", "start_line 9 and stop_line null"),
+            ("empty", "empty.md", "start_line null and stop_line null"),
+            ("empty-explicit", "empty.md", "start_line 1 and stop_line 1"),
+            ("empty-start", "empty.md", "start_line 1 and stop_line null"),
+            ("empty-stop", "empty.md", "start_line null and stop_line 1"),
+        ):
+            run_session(client, f"{name}/{label}", [memory],
+                        f"Call notes.read_file for {path} with {bounds} exactly once to check the tool's line-range handling. "
+                        "Use precisely those arguments, report the result or error, and do not retry or write notes.", model)
+    elif name == "tool-append":
+        create_note(client, f"{name}/no-newline-note", notes, "joined.md", "first")
+        for label, path, text in (
+            ("existing", "travel/preferences.md", "Budget: 100.\n"),
+            ("no-newline", "joined.md", "second"),
+            ("new", "new.md", "Created by append.\n"),
+            ("empty", "joined.md", ""),
+            ("invalid-path", "../outside.md", "probe"),
+        ):
+            run_session(client, f"{name}/{label}", [memory],
+                        f"Call notes.append_to_file exactly once with these JSON arguments: {json.dumps({'path': path, 'text': text})}. "
+                        "Decode JSON escapes literally, preserve every character including any trailing newline, and keep empty text empty. "
+                        "Do not substitute write_file, retry, or change the arguments. Report the actual result or error.", model)
+    elif name == "tool-stream":
+        tools_stream(client, direct, model, additional_tools=declarations, prompt=prompt)
+    elif name.startswith("tool-function"):
+        tools(client, direct, model, failure=name.endswith("-error"), cancel=name.endswith("-cancel"),
+              additional_tools=declarations, prompt=prompt)
+    elif name == "tool-search":
+        deferred = json.loads((Path(__file__).parent / "hosted_tool_search/inputs/tools-query.json").read_text())
+        function = {key: value for key, value in deferred[1].items() if key != "strict"}
+        run_mixed_tools(client, direct, model, name, [*declarations, {"type": "tool_search"}, function],
+                        "Discover get_weather using tool search. " + prompt)
+    elif name == "tool-mixed":
+        with ExitStack() as cleanup:
+            history = create_store(client, f"{name}/history-store", {"name": name}, STORES)
+            cleanup.callback(lambda: send(client, f"{name}/delete-history", "DELETE", f"{STORES}/{history}").raise_for_status())
+            body = creation(model)
+            body["agent"]["tools"] = [{"type": "history", "store_id": history}]
+            body["input"] = "My travel code is amber-917. Reply OK, without using tools."
+            source = send(client, f"{name}/source", "POST", json=body).raise_for_status().json()["id"]
+            cleanup.callback(lambda: send(client, f"{name}/delete-source", "DELETE", f"{PATH}/{source}").raise_for_status())
+            wait_idle(direct, source)
+            mixed, builtin = mixed_fixtures()
+            declarations.extend([{"type": "history", "store_id": history}, *mixed_agent_tools(mixed, builtin)])
+            prompt += (f" Also use history.search for amber-917 restricted to session {source}; "
+                       "web search for serde_json documentation; and MCP search_tiktoken_documentation for tokenizer encoding. "
+                       "Use each requested tool before answering.")
+            run_mixed_tools(client, direct, model, name, declarations, prompt)
+    else:
+        raise ValueError(f"Unknown memory scenario: {name}")
+    capture_notes(client, f"{name}/after", notes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=["openai", "gateway"], default="openai")
@@ -1534,7 +1656,11 @@ def main():
             with httpx.Client(base_url=f"http://127.0.0.1:{args.proxy_port}", headers=headers, timeout=300) as client, httpx.Client(base_url=base, headers=headers, timeout=300) as direct:
                 client.provider = args.provider
                 scenario = {"store-lifecycle": store_lifecycle, "store-pages": store_pages, "store-validation": store_validation, "note-lifecycle": note_lifecycle, "note-paths": note_paths, "note-pages": note_pages, "note-conflicts": note_conflicts, "note-retries": note_retries, "note-validation": note_validation, "tool-notes": tool_notes, "tool-stores": tool_stores, "history-stores": history_stores, "history-validation": history_validation, "history-membership": history_membership, "history-retrieval": history_retrieval, "history-multi-agent": history_multi_agent, "validation": validation, "cross-api-history": cross_api_history, "compaction": compaction, "tools": tools, "tools-stream": tools_stream, "tools-reconnect": tools_reconnect, "controls": controls, "disconnect": disconnect, "stream-options": stream_options, "history": history, "initial-input": initial_input, "reasoning": reasoning, "responses-tools": responses_tools}.get(name, lifecycle)
-                if name in GROUPS["history-stores"]:
+                if name in GROUPS["memory-tool"]:
+                    run_memory_scenario(name, client, direct, model)
+                elif name == "note-delete-validation":
+                    note_delete_validation(client, direct, model, False)
+                elif name in GROUPS["history-stores"]:
                     run_history_scenario(name, client, direct, model)
                 elif name == "tools-cancel":
                     tools(client, direct, model, cancel=True)

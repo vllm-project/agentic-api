@@ -20,13 +20,22 @@ pub enum AgentRecordType {
 }
 
 impl AgentRecordType {
-    /// The stored kind. It also scopes the page cursors of a store list.
+    /// The stored kind.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Session => "session",
             Self::HistoryStore => "history_store",
             Self::MemoryStore => "memory_store",
+        }
+    }
+
+    /// Store pagination scope. History retains the namespace issued before memory stores were added.
+    #[must_use]
+    pub const fn cursor_scope(self) -> &'static str {
+        match self {
+            Self::HistoryStore => "stores",
+            Self::Session | Self::MemoryStore => self.as_str(),
         }
     }
 

@@ -13,6 +13,40 @@ from record_agent_sessions import PATH, STORES, history_pages, history_retrieval
 from record_cassette import _append_turn
 
 
+def test_recorded_memory_parity():
+    from validate_agent_memory import verify_pair
+
+    assert verify_pair() == 14
+
+
+@pytest.mark.parametrize("scenario", ["tool-errors", "tool-line-ranges", "tool-append", "tool-stream"])
+def test_memory_validation_rejects_corrupted_traffic(scenario):
+    from validate_agent_memory import DIRECTORY, compare_memory, load
+
+    reference = [turn for turn in load(DIRECTORY, "openai") if turn["scenario"] == scenario]
+    compare_memory(reference, reference)
+    changed = copy.deepcopy(reference)
+    stream = next(turn["response"]["sse"] for turn in changed if turn["response"].get("sse"))
+    index = next(index for index, line in enumerate(stream) if line.startswith("data: {")
+                 and json.loads(line[6:])["type"] == "agent.session.turn.item.done"
+                 and json.loads(line[6:]).get("item", {}).get("name", "").startswith("notes."))
+    stream.pop(index)
+    with pytest.raises(ValueError, match="lifecycle"):
+        compare_memory(reference, changed)
+
+
+def test_memory_validation_rejects_a_different_tool_error():
+    from validate_agent_memory import DIRECTORY, compare_memory, load
+
+    reference = [turn for turn in load(DIRECTORY, "openai") if turn["scenario"] == "tool-errors"]
+    changed = copy.deepcopy(reference)
+    turn = next(turn for turn in changed if turn["request"]["headers"]["x-run-id"] == "tool-errors/missing/items")
+    output = next(item for item in turn["response"]["body"]["data"] if item["type"] == "function_call_output")
+    output["error"] = "Incorrect missing-note error"
+    with pytest.raises(ValueError, match="tool output differs"):
+        compare_memory(reference, changed)
+
+
 def test_recorded_history_parity_and_separate_multi_agent_probe():
     from validate_agent_history import verify_pair
 

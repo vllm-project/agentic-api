@@ -2410,3 +2410,477 @@ turns:
         code: not_found_error
         message: Memory store not found.
         param: null
+- scenario: note-delete-validation
+  filename: t91
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Delete validation
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b34cb806b308191bca2fbe55ad0e0b1
+      created_at: 1798622080
+      name: Delete validation
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-delete-validation
+  filename: t92
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes
+    query_params: {}
+    body:
+      path: revision.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/create-note
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      path: revision.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798622081
+      updated_at: 1798622081
+- scenario: note-delete-validation
+  filename: t93
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t94
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t95
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t96
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t97
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t98
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/retrieve-unchanged
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      path: revision.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798622081
+      updated_at: 1798622081
+- scenario: note-delete-validation
+  filename: t99
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      deleted: true
+- scenario: note-delete-validation
+  filename: t100
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t101
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t102
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t103
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t104
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t105
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t106
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t107
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t108
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t109
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision

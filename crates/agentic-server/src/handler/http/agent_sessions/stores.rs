@@ -57,7 +57,7 @@ async fn create(kind: AgentRecordType, state: &AppState, req: Request) -> Respon
 
 async fn list(kind: AgentRecordType, state: &AppState, query: Option<&str>, tenant: &str) -> Response {
     let query = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
-    let page = match HistoryPageRequest::parse(query, kind.as_str()) {
+    let page = match HistoryPageRequest::parse(query, kind.cursor_scope()) {
         Ok(page) => page,
         Err(error) => return error_response(error.into()),
     };

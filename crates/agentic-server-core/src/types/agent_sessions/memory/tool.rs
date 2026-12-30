@@ -31,10 +31,17 @@ pub(crate) enum MemoryOperation {
     List,
     ReadFile,
     WriteFile,
+    AppendToFile,
 }
 
 impl MemoryOperation {
-    pub(crate) const ALL: [Self; 4] = [Self::Search, Self::List, Self::ReadFile, Self::WriteFile];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Search,
+        Self::List,
+        Self::ReadFile,
+        Self::WriteFile,
+        Self::AppendToFile,
+    ];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
@@ -42,6 +49,7 @@ impl MemoryOperation {
             Self::List => "notes.list",
             Self::ReadFile => "notes.read_file",
             Self::WriteFile => "notes.write_file",
+            Self::AppendToFile => "notes.append_to_file",
         }
     }
 
@@ -51,6 +59,7 @@ impl MemoryOperation {
             Self::List => deserialize_from_str(arguments).map(MemoryCall::List),
             Self::ReadFile => deserialize_from_str(arguments).map(MemoryCall::Read),
             Self::WriteFile => deserialize_from_str(arguments).map(MemoryCall::Write),
+            Self::AppendToFile => deserialize_from_str(arguments).map(MemoryCall::Append),
         };
         call.map_err(|_| "Invalid memory arguments.")
     }
@@ -61,6 +70,7 @@ pub(crate) enum MemoryCall {
     List(NoteList),
     Read(NoteRead),
     Write(NoteWrite),
+    Append(NoteWrite),
 }
 
 #[derive(Deserialize)]
@@ -113,7 +123,7 @@ impl NoteSearch {
 pub(crate) enum NoteOrder {
     #[default]
     UpdatedAt,
-    Path,
+    Name,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -161,23 +171,41 @@ impl NoteList {
 #[derive(Deserialize)]
 pub(crate) struct NoteRead {
     pub path: String,
-    /// Lines count from 1, and `stop_line` is part of the answer.
-    pub start_line: Option<usize>,
-    pub stop_line: Option<usize>,
+    /// Positive lines count from 1; negative lines count back from the end. The stop line is inclusive.
+    pub start_line: Option<i64>,
+    pub stop_line: Option<i64>,
 }
 
 impl NoteRead {
-    pub(crate) fn answer(&self, note: &MemoryNote) -> MemoryAnswer {
-        let skipped = self.start_line.unwrap_or(1).saturating_sub(1);
-        let lines = note
-            .text()
-            .split_inclusive('\n')
-            .take(self.stop_line.unwrap_or(usize::MAX));
+    pub(crate) fn answer(&self, note: &MemoryNote) -> Result<MemoryAnswer, String> {
+        let count = i64::try_from(note.text().lines().count()).map_err(|_| "Note has too many lines.".to_owned())?;
+        if count == 0 && self.start_line.is_none() && self.stop_line.is_none() {
+            return Ok(MemoryAnswer::Text {
+                text: String::new(),
+                returned_lines: 0,
+            });
+        }
+        let resolve = |line: i64| if line < 0 { count + line + 1 } else { line };
+        let start = resolve(self.start_line.unwrap_or(1));
+        let stop = resolve(self.stop_line.unwrap_or(count));
+        if start < 1 {
+            return Err("start_line must resolve to line 1 or later".into());
+        }
+        if stop < start {
+            return Err("stop_line must resolve to a line at or after start_line".into());
+        }
+        let outside = || format!("Line range falls outside the note ({count} lines)");
+        if start > count {
+            return Err(outside());
+        }
+        let skipped = usize::try_from(start - 1).map_err(|_| outside())?;
+        let stop = usize::try_from(stop.min(count)).map_err(|_| outside())?;
+        let lines = note.text().split_inclusive('\n').take(stop);
         let lines: Vec<_> = lines.skip(skipped).collect();
-        MemoryAnswer::Text {
+        Ok(MemoryAnswer::Text {
             text: lines.concat(),
             returned_lines: lines.len(),
-        }
+        })
     }
 }
 
@@ -189,15 +217,15 @@ pub(crate) struct NoteWrite {
 
 impl NoteWrite {
     /// What the write changed, compared with the note that was there before.
-    pub(crate) fn answer(self, before: Option<&MemoryNote>) -> MemoryAnswer {
+    pub(crate) fn answer(self, before: Option<&MemoryNote>, after: &MemoryNote) -> MemoryAnswer {
         let old_line_count = before.map_or(0, |note| note.text().lines().count());
-        let new_line_count = self.text.lines().count();
+        let new_line_count = after.text().lines().count();
         MemoryAnswer::Written {
             path: self.path,
             old_line_count,
             new_line_count,
             line_delta: new_line_count.cast_signed() - old_line_count.cast_signed(),
-            size_in_bytes: self.text.len(),
+            size_in_bytes: after.text().len(),
         }
     }
 }

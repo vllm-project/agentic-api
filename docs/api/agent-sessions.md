@@ -268,6 +268,8 @@ A note is a short file with a path that is unique in its store.
 `revision` starts at 1 and rises with every write. A write whose `expected_revision` is not the current one gets
 HTTP 409 with code `conflict_error` and changes nothing. After a `503`, read the note before sending the edit again:
 it may have taken effect. An `Idempotency-Key` is not replayed, as with OpenAI.
+The DELETE query requires a nonnegative signed 64-bit integer. Invalid values return HTTP 400 before note lookup,
+including for deleted or missing notes.
 
 The list takes `limit` (1–100, default 20) and `after`, the `last_id` of the page before. It is in the order of the
 note IDs. An ID derives from the store and the path, so a note created again at a path has the ID, the creation time
@@ -295,20 +297,30 @@ A session reads and writes the notes of one store with the `memory` tool:
 ```
 
 Without `store_id`, saving the session creates a store. An update of the tools that omits it keeps the store in use.
-The model gets `instructions` after the agent's own. Only one memory tool is accepted; a missing store returns HTTP 400.
+The model gets `instructions` after the agent's own. Without custom instructions, it receives guidance to consult
+relevant notes and save useful information; custom instructions replace this default. Only one memory tool is accepted;
+a missing store returns HTTP 400.
 
 The gateway runs these functions in the shared tool loop, like those of `history`:
 
 | Function | Arguments | Result |
 | --- | --- | --- |
 | `notes.search` | `query`, optional `path_prefix`, `max_files`, `max_matches_per_file`, `recent_file_first` | `results` with `path`, `matches` (line number and text) and `match_count`, plus `returned_files` |
-| `notes.list` | optional `prefix`, `max_results`, `file_order_by` (`updated_at` or `path`), `file_order` | `files` with `path`, `n_lines` and `size_in_bytes`, plus `returned_files` |
+| `notes.list` | optional `prefix`, `max_results`, `file_order_by` (`updated_at` or `name`), `file_order` | `files` with `path`, `n_lines` and `size_in_bytes`, plus `returned_files` |
 | `notes.read_file` | `path`, optional `start_line` and `stop_line` | `text`, `returned_lines` |
 | `notes.write_file` | `path`, `text` | `path`, `old_line_count`, `new_line_count`, `line_delta`, `size_in_bytes` |
+| `notes.append_to_file` | `path`, `text` | The same write result, after appending the text |
 
 A write replaces the whole note and raises its revision. If the API or another session changed the note since it was
 read for this write, the gateway reads it again and repeats the write. Search looks for a substring in the lines of
 the notes, in any case, and does not look at paths. It reads every note of the store.
+Append creates a missing note and concatenates text without inserting a newline. Concurrent appends use the same
+revision check and retry against the latest content.
+
+Read ranges include both endpoints. Positive line numbers count from 1; negative numbers count back from the end.
+A stop beyond the last line is clamped. Invalid starts, reversed ranges, and explicit ranges outside an empty note
+return failed tool results. Reading an empty note without a range succeeds with empty text. Missing notes also produce
+failed tool results, allowing the model to continue the turn.
 
 ## Parity evidence
 
@@ -327,6 +339,13 @@ streaming, continuation, historical input, client-tool success/failure, web sear
 MCP, cancellation, steering, idempotency, disconnects, and stream options. Inference
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
+
+`test_agent_memory_live.py` records fresh memory requests through a real gateway and model, comparing them with
+OpenAI's recorded errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
+signed line ranges, missing notes, invalid paths and revisions, client-tool success/failure/cancellation, streaming,
+deferred functions, and mixed memory/history/web-search/MCP/function turns. The cassette README contains the commands.
+The HTTP replay tests additionally execute the captured OpenAI tool arguments against gateway storage with scripted
+inference. Hosted memory results are saved in session items; the live SSE stream contains the call's added/done events.
 
 The compaction scenario covers accepted settings and continuation; it has not yet
 triggered automatic context compaction. Cross-API history captures distinguish copying

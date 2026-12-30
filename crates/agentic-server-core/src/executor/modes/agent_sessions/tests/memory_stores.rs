@@ -205,7 +205,7 @@ async fn memory_tool_contract(pool: Arc<DbPool>) {
         .await
         .unwrap();
     assert_eq!(every["returned_files"], 102);
-    let list = json!({"prefix":"b/","file_order_by":"path","file_order":"ascending","max_results":2});
+    let list = json!({"prefix":"b/","file_order_by":"name","file_order":"ascending","max_results":2});
     assert_eq!(
         call(MemoryOperation::List, list).await.unwrap(),
         json!({"files":[{"path":"b/000.md","n_lines":1,"size_in_bytes":4},{"path":"b/001.md","n_lines":1,"size_in_bytes":4}],"returned_files":2})
@@ -213,21 +213,38 @@ async fn memory_tool_contract(pool: Arc<DbPool>) {
     for (range, text, lines) in [
         (json!({}), text, 3),
         (json!({"start_line":2,"stop_line":2}), "Meal: vegan\n", 1),
-        (json!({"start_line":9}), "", 0),
+        (json!({"start_line":-1}), "seat map: 12C", 1),
     ] {
         let mut arguments = range;
         arguments["path"] = json!("a/log.md");
         let read = call(MemoryOperation::ReadFile, arguments).await.unwrap();
         assert_eq!(read, json!({"text":text,"returned_lines":lines}));
     }
-    assert!(
-        call(MemoryOperation::ReadFile, json!({"path":"missing.md"}))
+    assert_eq!(
+        call(MemoryOperation::ReadFile, json!({"path":"a/log.md", "start_line":9}))
             .await
-            .is_err()
+            .unwrap_err()
+            .into_call_failure_message()
+            .unwrap(),
+        "stop_line must resolve to a line at or after start_line"
     );
-    assert!(
-        call(MemoryOperation::WriteFile, json!({"path":"../up.md","text":""}))
-            .await
-            .is_err()
-    );
+    let missing = call(MemoryOperation::ReadFile, json!({"path":"missing.md"})).await;
+    assert!(missing.is_err());
+    let invalid_path = call(MemoryOperation::WriteFile, json!({"path":"../up.md","text":""})).await;
+    assert!(invalid_path.is_err());
+    let writers = (0..8).map(|n| {
+        call(
+            MemoryOperation::AppendToFile,
+            json!({"path":"append.md", "text":format!("{n}\n")}),
+        )
+    });
+    assert!(join_all(writers).await.iter().all(Result::is_ok));
+    let note = handler
+        .retrieve_note(&tenant, &store, &MemoryNote::id_at(&store, "append.md"))
+        .await
+        .unwrap();
+    assert_eq!(note.revision, 8);
+    let mut lines: Vec<_> = note.content.as_deref().unwrap().lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["0", "1", "2", "3", "4", "5", "6", "7"]);
 }

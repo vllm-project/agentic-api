@@ -1,4 +1,6 @@
-//! Memory stores and their notes answer as recorded from `OpenAI`. No request reaches a model.
+//! Recorded memory API and tool contracts run through the gateway with scripted inference.
+use reqwest::Client;
+
 use super::support::replay::{IdPairs, compare_value, remap_ids};
 use super::*;
 
@@ -80,7 +82,20 @@ async fn recorded_store_requests_get_openais_answers() {
 async fn recorded_note_requests_get_openais_answers() {
     let recording =
         include_str!("../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-memory-notes-openai.yaml");
-    assert_eq!(replay(recording).await, 90);
+    assert_eq!(replay(recording).await, 109);
+}
+
+#[tokio::test]
+async fn memory_declaration_errors_match_openai_before_inference() {
+    let mut capture: Value = serde_yaml::from_str(include_str!(
+        "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-memory-tool-openai.yaml"
+    ))
+    .unwrap();
+    capture["turns"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|turn| turn["scenario"] == "tool-api-boundary");
+    assert_eq!(replay(&capture.to_string()).await, 7);
 }
 
 /// The recorded turn of `step`, without the declaration the gateway does not support.
@@ -94,60 +109,89 @@ fn recorded(capture: &Value, name: &str) -> Value {
 }
 
 /// The calls of a session with their answers, in order.
-fn calls(items: &Value) -> Vec<(Value, Value, Value, Value)> {
+fn calls(items: &Value) -> Vec<(Value, Value, Value, Value, Value)> {
     let items = items["data"].as_array().unwrap();
-    let outputs = items.iter().filter(|item| item["type"] == "function_call_output");
-    let calls = items.iter().filter(|item| item["type"] == "function_call");
-    let calls = calls.zip(outputs).map(|(call, output)| {
-        assert_eq!(call["call_id"], output["call_id"]);
-        let output = (output["output"].clone(), output["status"].clone());
-        (call["name"].clone(), call["arguments"].clone(), output.0, output.1)
+    let outputs: Vec<_> = items
+        .iter()
+        .filter(|item| item["type"] == "function_call_output")
+        .collect();
+    let calls: Vec<_> = items.iter().filter(|item| item["type"] == "function_call").collect();
+    assert_eq!(calls.len(), outputs.len(), "Every hosted call must have an output");
+    let calls = calls.into_iter().map(|call| {
+        let output = outputs
+            .iter()
+            .find(|output| call["call_id"] == output["call_id"])
+            .unwrap();
+        assert_eq!(call["turn_id"], output["turn_id"]);
+        assert_eq!(call["status"], output["status"]);
+        (
+            call["name"].clone(),
+            call["arguments"].clone(),
+            output["output"].clone(),
+            output["status"].clone(),
+            output["error"].clone(),
+        )
     });
     calls.collect()
 }
 
-#[tokio::test]
-async fn recorded_memory_calls_get_openais_answers() {
+async fn replay_memory_calls(scenario: &str, names: &[&str]) -> Vec<Value> {
     let capture: Value = serde_yaml::from_str(include_str!(
         "../../../agentic-server-core/tests/cassettes/agent_sessions/sessions-memory-tool-openai.yaml"
     ))
     .unwrap();
     // The model repeats the recorded calls, one per round, and then answers.
-    let sessions = ["read", "save", "revise"].map(|name| {
-        let items = recorded(&capture, &format!("tool-notes/{name}/items"));
-        (name, items["response"]["body"].clone())
-    });
+    let sessions: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let prefix = format!("{scenario}/{name}").trim_end_matches('/').to_owned();
+            let items = recorded(&capture, &format!("{prefix}/items"));
+            (prefix, items["response"]["body"].clone())
+        })
+        .collect();
     let mut responses = Vec::new();
-    for (name, items) in &sessions {
+    for (session, (_, items)) in sessions.iter().enumerate() {
         for (index, (function, arguments, ..)) in calls(items).iter().enumerate() {
-            let (id, call) = (format!("fc_{name}_{index}"), format!("call_{name}_{index}"));
+            let (id, call) = (format!("fc_{session}_{index}"), format!("call_{session}_{index}"));
             let function = function.as_str().unwrap();
             responses.push(named_function_response(&id, &call, function, &arguments.to_string()));
         }
-        responses.push(answer("Done.", name));
+        responses.push(answer("Done.", &session.to_string()));
     }
+    let rounds = responses.len();
     let model = MockServer::start_deque(responses).await;
-    let (state, _directory) = stored_state(model.url()).await;
+    let (state, directory) = stored_state(model.url()).await;
+    let db = format!("sqlite://{}", directory.path().join("sessions.db").display());
+    let pool = create_pool_with_schema(Some(&db)).await.unwrap();
     let exec = Arc::clone(&state.exec_ctx);
     let (url, server) = spawn_gateway(state).await;
     let client = client();
     let stores = format!("{url}/v1/agents/memory_stores");
-    let store = recorded(&capture, "tool-notes/create-store");
+    let store = recorded(&capture, &format!("{scenario}/create-store"));
     let theirs = store["response"]["body"]["id"].as_str().unwrap();
     let store = read_json(client.post(&stores).json(&store["request"]["body"])).await;
     let ours = store["id"].as_str().unwrap();
     let notes = format!("{stores}/{ours}/notes");
-    let note = recorded(&capture, "tool-notes/create-note");
-    read_json(client.post(&notes).json(&note["request"]["body"])).await;
+    seed_notes(&capture, scenario, &client, &notes, &pool).await;
 
     for (name, items) in &sessions {
-        let create = recorded(&capture, &format!("tool-notes/{name}/create"));
+        let create = recorded(&capture, &format!("{name}/create"));
         let mut body = create["request"]["body"].clone();
-        body["stream"] = json!(false);
-        body["stream_options"].take();
         body["agent"]["tools"][0]["store_id"] = json!(ours);
-        let session = read_json(client.post(format!("{url}{PATH}")).json(&body)).await;
-        let expected = recorded(&capture, &format!("tool-notes/{name}/session"));
+        let response = client.post(format!("{url}{PATH}")).json(&body).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with("text/event-stream")
+        );
+        let events = support::named_sse_events(response.text().await.unwrap().lines());
+        let session = &events
+            .iter()
+            .find(|event| event["type"] == "agent.session.created")
+            .unwrap()["session"];
+        let expected = recorded(&capture, &format!("{name}/session"));
         let expected = &expected["response"]["body"]["agent"]["tools"][0];
         let expected = expected.to_string().replace(theirs, ours);
         assert_eq!(
@@ -158,8 +202,17 @@ async fn recorded_memory_calls_get_openais_answers() {
         wait_idle(&client, &path).await;
         let actual = read_json(client.get(format!("{path}/items?order=asc"))).await;
         assert_eq!(calls(&actual), calls(items), "{name}");
+        let expected = support::named_sse_events(
+            create["response"]["sse"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|line| line.as_str().unwrap().lines()),
+        );
+        assert_memory_stream(&expected, &events, items, &actual);
     }
-    let listed = recorded(&capture, "tool-notes/revised/notes")["response"]["body"].clone();
+    let step = if scenario == "tool-notes" { "revised" } else { "after" };
+    let listed = recorded(&capture, &format!("{scenario}/{step}/notes"))["response"]["body"].clone();
     let revisions = |list: &Value| {
         let notes = list["data"].as_array().unwrap().iter();
         let mut notes: Vec<_> = notes
@@ -171,23 +224,152 @@ async fn recorded_memory_calls_get_openais_answers() {
     assert_eq!(revisions(&read_json(client.get(&notes)).await), revisions(&listed));
 
     let requests = model.request_bodies().await;
-    assert_eq!(requests.len(), 9);
-    assert_eq!(
-        requests[0]["instructions"],
-        "Answer briefly.\n\nRead the user's saved seat preference. Leave the notes unchanged."
-    );
-    assert_eq!(requests[2]["instructions"], "Answer briefly.");
-    for request in &requests {
+    assert_eq!(requests.len(), rounds);
+    assert_memory_upstream(&requests);
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    requests
+}
+
+async fn seed_notes(capture: &Value, scenario: &str, client: &Client, notes: &str, pool: &DbPool) {
+    for note in capture["turns"].as_array().unwrap().iter().filter(|turn| {
+        turn["scenario"] == scenario
+            && turn["request"]["method"] == "POST"
+            && turn["request"]["path"].as_str().unwrap().ends_with("/notes")
+    }) {
+        let created = read_json(client.post(notes).json(&note["request"]["body"])).await;
+        // Preserve the recorded age of seeded notes. Scripted rounds otherwise collapse distinct writes into
+        // one clock second, changing recent-first search order even though the recorded writes were separate.
+        sqlx::query("UPDATE items SET metadata = $1 WHERE id = $2")
+            .bind(json!({"updated_at": note["response"]["body"]["updated_at"]}).to_string())
+            .bind(created["id"].as_str().unwrap())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+fn assert_memory_upstream(requests: &[Value]) {
+    for request in requests {
         let tools = request["tools"].as_array().unwrap().iter();
         let names: Vec<_> = tools.map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["notes.search", "notes.list", "notes.read_file", "notes.write_file"]
+            [
+                "notes.search",
+                "notes.list",
+                "notes.read_file",
+                "notes.write_file",
+                "notes.append_to_file"
+            ]
         );
         assert!(!request.to_string().contains("memstore_"));
     }
-    exec.agent_sessions.shutdown().await;
-    server.abort();
+}
+
+fn assert_memory_stream(expected: &[Value], actual: &[Value], expected_items: &Value, actual_items: &Value) {
+    assert_eq!(actual.last().unwrap()["type"], "agent.session.idle");
+    assert_eq!(
+        actual
+            .iter()
+            .filter(|event| event["type"] == "agent.session.turn.completed")
+            .count(),
+        1
+    );
+    assert!(
+        !actual
+            .iter()
+            .any(|event| event["type"] == "agent.session.requires_action")
+    );
+    let profile = |events: &[Value], call: &Value| {
+        let mut index = None;
+        events
+            .iter()
+            .filter(|event| event["item"]["call_id"] == call["call_id"])
+            .map(|event| {
+                assert_eq!(event["turn_id"], event["item"]["turn_id"]);
+                if let Some(previous) = index.replace(event["output_index"].clone()) {
+                    assert_eq!(previous, event["output_index"], "An item's output index changed");
+                }
+                json!({"type":event["type"],"item_type":event["item"]["type"],"name":event["item"]["name"],
+                "arguments":event["item"]["arguments"],"status":event["item"]["status"],
+                "output":event["item"]["output"],"error":event["item"]["error"],
+                "has_index":event["output_index"].is_number()})
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected_calls = expected_items["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["type"] == "function_call");
+    let actual_calls = actual_items["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["type"] == "function_call");
+    for (expected_call, actual_call) in expected_calls.zip(actual_calls) {
+        let expected = profile(expected, expected_call);
+        assert!(
+            !expected.is_empty(),
+            "The reference must contain a streamed call lifecycle"
+        );
+        assert_eq!(expected, profile(actual, actual_call));
+    }
+}
+
+#[tokio::test]
+async fn recorded_memory_calls_get_openais_answers_and_stream_lifecycles() {
+    let requests = replay_memory_calls("tool-notes", &["read", "save", "revise"]).await;
+    assert_eq!(
+        requests[0]["instructions"],
+        "Answer briefly.\n\nRead the user's saved seat preference. Leave the notes unchanged."
+    );
+    assert!(requests.iter().any(|request| {
+        request["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Consult relevant saved notes")
+    }));
+}
+
+#[tokio::test]
+async fn recorded_memory_read_options_match_openai() {
+    replay_memory_calls("tool-read-options", &[""]).await;
+}
+
+#[tokio::test]
+async fn recorded_memory_failures_match_openai() {
+    replay_memory_calls("tool-errors", &["missing", "invalid-path", "past-end"]).await;
+}
+
+#[tokio::test]
+async fn recorded_memory_line_ranges_match_openai() {
+    replay_memory_calls(
+        "tool-line-ranges",
+        &[
+            "end-beyond",
+            "reversed",
+            "zero",
+            "last-line",
+            "before-start",
+            "past-end-default",
+            "empty",
+            "empty-explicit",
+            "empty-start",
+            "empty-stop",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn recorded_memory_append_matches_openai() {
+    replay_memory_calls(
+        "tool-append",
+        &["existing", "no-newline", "new", "empty", "invalid-path"],
+    )
+    .await;
 }
 
 #[tokio::test]

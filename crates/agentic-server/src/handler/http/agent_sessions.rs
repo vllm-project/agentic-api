@@ -14,14 +14,16 @@ use axum::response::{IntoResponse, Response};
 use http::{Extensions, StatusCode, request::Parts};
 use rand::distributions::{Alphanumeric, DistString};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Deserializer, Error as JsonError};
+use serde_json::{Deserializer, Error as JsonError, Value};
 
 use agentic_core::executor::modes::agent_sessions::{SessionError, SessionSubscription};
 use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
 use agentic_core::types::agent_sessions::events::CreateSessionEvents;
 use agentic_core::types::agent_sessions::requests::SessionRequestError;
+use agentic_core::types::agent_sessions::tools::{AgentHistory, AgentMcp, AgentMemory, AgentWebSearch};
 use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionEvent, UpdateSession};
 use agentic_core::types::session_id::ScopedSessionId;
+use agentic_core::types::tools::FunctionToolParam;
 
 use super::super::common::{read_bytes, sse_response};
 use super::session_identity::session_tenant;
@@ -126,7 +128,8 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Box<Response>> {
                 param: Some(param),
             }
         } else {
-            wire_error(&path, &message)
+            tool_field_error(bytes, &path)
+                .or_else(|| wire_error(&path, &message))
                 .or_else(|| invalid_tool_kind(&path, &message))
                 .unwrap_or_else(|| SessionRequestError::invalid(message, None))
         };
@@ -138,6 +141,36 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Box<Response>> {
         ))
     })?;
     Ok(value)
+}
+
+/// Serde's internally tagged enums lose the field path inside their variant. On rejection only,
+/// diagnose the same derived payload type directly so errors identify the actual tool field.
+fn tool_field_error(bytes: &[u8], path: &str) -> Option<SessionRequestError> {
+    fn diagnose<T: DeserializeOwned>(tool: Value, path: &str) -> Option<SessionRequestError> {
+        let error = serde_path_to_error::deserialize::<_, T>(tool).err()?;
+        let field = error.path().to_string();
+        let message = error.inner().to_string();
+        if field == "." || !message.starts_with("invalid type: ") {
+            return None;
+        }
+        wire_error(&format!("{path}.{field}"), &message)
+    }
+    let index = path
+        .strip_prefix("agent.tools[")?
+        .strip_suffix(']')?
+        .parse::<usize>()
+        .ok()?;
+    let body: Value = serde_json::from_slice(bytes).ok()?;
+    let mut tool = body.pointer(&format!("/agent/tools/{index}"))?.clone();
+    let kind = tool.as_object_mut()?.remove("type")?;
+    match kind.as_str()? {
+        "function" => diagnose::<FunctionToolParam>(tool, path),
+        "web_search" => diagnose::<AgentWebSearch>(tool, path),
+        "mcp" => diagnose::<AgentMcp>(tool, path),
+        "history" => diagnose::<AgentHistory>(tool, path),
+        "memory" => diagnose::<AgentMemory>(tool, path),
+        _ => None,
+    }
 }
 
 fn wire_error(path: &str, message: &str) -> Option<SessionRequestError> {
