@@ -9,7 +9,7 @@ use agentic_core::config::{
     DEFAULT_MAX_UPSTREAM_SSE_LINE_BYTES, FailureStatuses, MAX_RETAINED_RESPONSE_BYTES_ENV, MAX_STREAM_EVENT_BYTES_ENV,
     MAX_UPSTREAM_JSON_BYTES_ENV, MAX_UPSTREAM_SSE_LINE_BYTES_ENV, ResponsesConfig,
     UPSTREAM_BREAKER_FAILURE_STATUSES_ENV, UPSTREAM_BREAKER_FAILURE_THRESHOLD_ENV, UPSTREAM_BREAKER_OPEN_SECONDS_ENV,
-    UPSTREAM_BREAKER_WINDOW_SECONDS_ENV, UpstreamBreakerConfig,
+    UPSTREAM_BREAKER_WINDOW_SECONDS_ENV, UPSTREAM_JSON_TIMEOUT_SECONDS_ENV, UpstreamBreakerConfig,
 };
 use agentic_core::error::Error;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
@@ -34,6 +34,15 @@ fn resolve_background_config(
     };
     config.validate()?;
     Ok(config)
+}
+
+/// Resolves the non-streaming round bound as environment variable > configuration file > disabled.
+fn resolve_upstream_json_timeout(
+    file: &ResponsesFileConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Duration, Error> {
+    let seconds = env_parsed::<u64>(&env, UPSTREAM_JSON_TIMEOUT_SECONDS_ENV)?.or(file.upstream_json_timeout_seconds);
+    Ok(Duration::from_secs(seconds.unwrap_or(0)))
 }
 
 /// Resolves the upstream breaker as environment variable > configuration file > default.
@@ -104,6 +113,7 @@ pub(crate) fn resolve_responses_config(file: &ResponsesFileConfig) -> Result<Res
         max_upstream_json_bytes,
         max_upstream_sse_line_bytes,
         max_stream_event_bytes,
+        upstream_json_timeout: resolve_upstream_json_timeout(file, environment_value)?,
         background: resolve_background_config(file, environment_value)?,
         upstream_breaker: resolve_upstream_breaker_config(file, environment_value)?,
     };
@@ -122,6 +132,8 @@ pub(crate) fn generated_responses_file_config() -> ResponsesFileConfig {
             .and_then(|value| value.parse::<NonZeroUsize>().ok()),
         max_stream_event_bytes: environment_value(MAX_STREAM_EVENT_BYTES_ENV)
             .and_then(|value| value.parse::<NonZeroUsize>().ok()),
+        upstream_json_timeout_seconds: environment_value(UPSTREAM_JSON_TIMEOUT_SECONDS_ENV)
+            .and_then(|value| value.parse::<u64>().ok()),
         background_max_concurrent: environment_value(BACKGROUND_MAX_CONCURRENT_ENV)
             .and_then(|value| value.parse::<NonZeroUsize>().ok()),
         background_max_queued: environment_value(BACKGROUND_MAX_QUEUED_ENV)
@@ -240,6 +252,33 @@ mod tests {
         assert_eq!(from_env.max_concurrent.get(), 3);
         assert_eq!(from_env.max_queued, 5);
         assert_eq!(from_env.timeout, Duration::from_secs(7));
+    }
+
+    #[test]
+    fn upstream_json_timeout_is_off_by_default_then_file_then_environment() {
+        let default = ResponsesFileConfig::default();
+        assert_eq!(resolve_upstream_json_timeout(&default, no_env).unwrap(), Duration::ZERO);
+        let file: ResponsesFileConfig = toml::from_str("upstream_json_timeout_seconds = 120").unwrap();
+        assert_eq!(
+            resolve_upstream_json_timeout(&file, no_env).unwrap(),
+            Duration::from_secs(120)
+        );
+        assert!(
+            toml::to_string(&file)
+                .unwrap()
+                .contains("upstream_json_timeout_seconds = 120")
+        );
+        let env = |value: &'static str| {
+            move |name: &str| (name == UPSTREAM_JSON_TIMEOUT_SECONDS_ENV).then(|| value.to_owned())
+        };
+        assert_eq!(
+            resolve_upstream_json_timeout(&file, env("30")).unwrap(),
+            Duration::from_secs(30)
+        );
+        assert_eq!(resolve_upstream_json_timeout(&file, env("0")).unwrap(), Duration::ZERO);
+        let error = resolve_upstream_json_timeout(&file, env("-1")).unwrap_err();
+        assert!(error.to_string().contains(UPSTREAM_JSON_TIMEOUT_SECONDS_ENV), "{error}");
+        assert!(toml::from_str::<ResponsesFileConfig>("upstream_json_timeout_seconds = -1").is_err());
     }
 
     #[test]

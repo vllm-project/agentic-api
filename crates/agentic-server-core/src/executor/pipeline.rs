@@ -20,6 +20,7 @@ use crate::types::io::InputMessage;
 use crate::types::request_response::ResponsePayload;
 use crate::types::tools::ResponsesTool;
 use futures::{Stream, StreamExt};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -44,6 +45,8 @@ pub(super) struct AgentPipeline {
     pub(super) control: Option<RunControlReceiver>,
     pub(super) steering: Option<ResponseEventSink>,
     pub(super) request: RequestContext,
+    /// Hosted tool failures carried to session persistence without altering model-facing items.
+    pub(super) tool_failures: HashMap<String, String>,
     tool_search_state: Option<ToolSearchState>,
     relay: StreamRelay,
     round: Option<RoundIngestion>,
@@ -101,6 +104,10 @@ impl AgentPipeline {
     pub(super) fn cancellation_token(&self) -> CancellationToken {
         self.cancellation.clone()
     }
+
+    pub(super) fn set_cancellation_token(&mut self, cancellation: CancellationToken) {
+        self.cancellation = cancellation;
+    }
     /// One pipeline per response or agent round. The relay's sink decides whether
     /// and where its frames are presented; every upstream call it makes sends `upstream_headers`.
     pub(super) fn new(
@@ -111,6 +118,7 @@ impl AgentPipeline {
     ) -> Self {
         Self {
             request,
+            tool_failures: HashMap::new(),
             tool_search_state,
             relay,
             round: None,

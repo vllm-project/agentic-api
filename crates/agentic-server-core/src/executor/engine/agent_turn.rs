@@ -5,6 +5,7 @@
 //! pipeline. The pipeline owns ingestion, not tool-loop or agent-tree decisions.
 //! These steps neither spawn agents nor finalize/persist a public response.
 
+mod approvals;
 mod hosted_search;
 mod round_policy;
 
@@ -17,7 +18,7 @@ use tracing::Instrument as _;
 use crate::executor::compaction::maybe_compact_context;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway::{
-    BuiltInToolCallBudget, GatewayCallResult, GatewayScheduler, emit_gateway_start_events,
+    BuiltInToolCallBudget, GatewayCallResult, GatewayPublicOutputSource, GatewayScheduler, emit_gateway_start_events,
     execute_and_emit_output_calls, public_output_items, relay_round_events,
 };
 use crate::executor::pipeline::AgentPipeline;
@@ -27,8 +28,8 @@ use crate::executor::response_budget::ExecutorResponseBudget;
 use crate::executor::telemetry::metrics::Stage;
 use crate::executor::telemetry::stages::inference_round;
 use crate::executor::upstream::{fetch_blocking_payload, fetch_stream_payload};
-use crate::tool::{ToolRegistry, record_discovered_mcp_tools, responses_declarations};
-use crate::types::io::{OutputItem, ResponseUsage, ResponsesInput};
+use crate::tool::{ToolRegistry, record_discovered_mcp_tools};
+use crate::types::io::{InputItem, OutputItem, ResponseUsage, ResponsesInput};
 use crate::types::request_response::ResponsePayload;
 
 /// Outcome of inspecting one inference round's output, deciding whether the
@@ -71,14 +72,14 @@ pub(super) async fn build_tool_registry(
         .include
         .as_ref()
         .is_some_and(|include| include.iter().any(|field| field == "file_search_call.results"));
+    executors.mcp_approvals = agent.request.enriched_request.supports_mcp_approval();
     let history = history.unwrap_or(&agent.request.enriched_request.input);
-    let mut registry: ToolRegistry = match agent.request.enriched_request.tools.as_mut() {
-        Some(tools) => {
+    let mut registry: ToolRegistry = match agent.request.enriched_request.tool_declarations() {
+        Some(mut declarations) => {
             // The Responses adapter boundary: the registry is built from the
             // converted declarations, and what MCP discovery recorded on them
             // is written back into the request's wire tools so the discovered
             // tools go upstream and are stored with the request.
-            let mut declarations = responses_declarations(tools);
             let policy = exec_ctx.gateway_scheduler_policy.clone();
             let registry = ToolRegistry::build_with_handlers_guarded(
                 &mut declarations,
@@ -88,11 +89,19 @@ pub(super) async fn build_tool_registry(
                 move || policy.acquire_materialization_permit(),
             )
             .await?;
-            record_discovered_mcp_tools(declarations, tools);
+            if let Some(tools) = &mut agent.request.enriched_request.tools {
+                record_discovered_mcp_tools(declarations, tools);
+            }
             registry
         }
         None => ToolRegistry::default(),
     };
+    if let Some(access) = &agent.request.original_request.history_access {
+        exec_ctx.agent_sessions.bind_history(&mut registry, access)?;
+    }
+    if let Some(access) = &agent.request.original_request.memory_access {
+        exec_ctx.agent_sessions.bind_memory(&mut registry, access)?;
+    }
     registry.cache_listed_mcp_tools(history);
     hosted_search::attach_tool_search(agent, &mut registry)?;
     Ok(registry)
@@ -276,8 +285,9 @@ impl<'a> AgentTurn<'a> {
             });
         }
 
-        let current_output = std::mem::take(&mut payload.output);
+        let mut current_output = std::mem::take(&mut payload.output);
         self.registry.ensure_loaded_calls(&current_output)?;
+        self.registry.request_approvals(&mut current_output);
         let client_calls = ClientCalls::of(&current_output, &self.registry);
         let gateway_results = self
             .execute_round_output(&current_output, output_offset, response_budget)
@@ -291,6 +301,7 @@ impl<'a> AgentTurn<'a> {
 
         let decision = self.round_decision(&mut payload, client_calls, &gateway_results, round);
         if matches!(decision, RoundDecision::Continue) || multi_agent {
+            self.pipeline.request.relax_tool_choice();
             self.append_round_input(&current_output, &payload.output, multi_agent);
         }
         let hosted_loads = hosted_search::hosted_search_loads(&gateway_results);
@@ -372,7 +383,6 @@ impl<'a> AgentTurn<'a> {
     }
 
     fn append_round_input(&mut self, output: &[OutputItem], public: &[OutputItem], multi_agent: bool) {
-        self.pipeline.request.relax_tool_choice();
         if multi_agent {
             // Preserve client-call kinds for checkpoint validation and output routing.
             // Reuse the public projection; built-in calls retain their canonical history.
@@ -408,6 +418,19 @@ impl<'a> AgentTurn<'a> {
     /// Give the model each built-in tool's output; history keeps the public output items.
     fn record_gateway_results(&mut self, results: Vec<GatewayCallResult>) {
         for result in results {
+            if self.pipeline.request.original_request.session_id.is_some()
+                && let Some(output) = result.function_output()
+            {
+                if let Some(error) = &result.error {
+                    self.pipeline
+                        .tool_failures
+                        .insert(output.call_id.clone(), error.clone());
+                }
+                self.pipeline
+                    .request
+                    .new_input_items
+                    .push(InputItem::FunctionCallOutput(output.clone()).into());
+            }
             self.pipeline.request.enriched_request.input.extend(result.input);
         }
     }

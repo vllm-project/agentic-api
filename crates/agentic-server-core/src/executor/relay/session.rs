@@ -2,12 +2,14 @@
 //! Item assembly, tool translation, and completion remain in shared ingestion.
 
 use super::projection::{AgentRoundId, SourceProjection};
+use super::{RelaySink, StreamRelay};
 use crate::events::{EventFrame, EventPayload, SSEEventType};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_events::session::SessionChannel;
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurnIdentity};
 use crate::types::event::MessageStatus;
+use crate::types::io::FunctionToolCall;
 use crate::types::io::{InOutItem, InputContent};
 use crate::types::io::{OutputItem, ReasoningSummaryContent};
 use crate::utils::common::deserialize_from_value;
@@ -17,7 +19,7 @@ use std::sync::Arc;
 
 pub(super) struct SessionPresentation {
     channel: Arc<SessionChannel>,
-    identity: SessionTurnIdentity,
+    pub(super) identity: SessionTurnIdentity,
     addresses: SourceProjection,
 }
 
@@ -32,6 +34,10 @@ impl SessionPresentation {
 
     pub(super) fn present(&mut self, frame: &EventFrame) -> ExecutorResult<()> {
         emit(frame, &self.channel, &self.identity, &mut self.addresses)
+    }
+
+    pub(super) fn event(&self, event: SessionEventData) -> ExecutorResult<()> {
+        self.channel.emit(event)
     }
 }
 
@@ -109,6 +115,7 @@ fn emit_item(
     let id = output.id().ok_or_else(missing_item)?.to_owned();
     let function = matches!(output, OutputItem::FunctionCall(_));
     if function && frame.event_type == SSEEventType::OutputItemAdded {
+        addresses.added(source, local, &id)?;
         return Ok(());
     }
     let Some(mut item) = SessionItem::from_output(output, &identity.turn_id)
@@ -117,7 +124,7 @@ fn emit_item(
         return Ok(());
     };
     let added = frame.event_type == SSEEventType::OutputItemAdded || function;
-    let index = if added {
+    let index = if added && !function {
         addresses.added(source, local, &id)?
     } else {
         addresses.index(source, local)?
@@ -300,4 +307,44 @@ fn missing_item() -> ExecutorError {
 }
 fn checked_index(index: usize) -> ExecutorResult<u32> {
     u32::try_from(index).map_err(|_| ExecutorError::StreamError("session output index overflow".into()))
+}
+
+impl StreamRelay {
+    pub(in crate::executor) fn session_channel(&self) -> Option<Arc<SessionChannel>> {
+        match &self.sink {
+            RelaySink::Session(session) => Some(Arc::clone(&session.channel)),
+            _ => None,
+        }
+    }
+
+    /// Complete a gateway-executed function at its existing output index. Its answer is
+    /// an input item, just like an answer submitted by a client.
+    pub(in crate::executor) fn complete_function(
+        &self,
+        local: u32,
+        call: &FunctionToolCall,
+        error: Option<&str>,
+    ) -> ExecutorResult<()> {
+        let RelaySink::Session(session) = &self.sink else {
+            return Ok(());
+        };
+        let identity = &session.identity;
+        let source = AgentRoundId {
+            agent: AgentIdentity::root(),
+            round: 0,
+        };
+        let index = session.addresses.index(&source, u64::from(local))?;
+        let mut call = SessionItem::from_output(OutputItem::FunctionCall(call.clone()), &identity.turn_id)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .ok_or_else(missing_item)?;
+        call.failed = error.is_some();
+        call.tool_error = error.map(str::to_owned);
+        session.channel.emit(SessionEventData::ItemDone {
+            session_id: identity.session_id.clone(),
+            turn_id: identity.turn_id.clone(),
+            output_index: Some(checked_index(index)?),
+            item: call,
+        })?;
+        Ok(())
+    }
 }

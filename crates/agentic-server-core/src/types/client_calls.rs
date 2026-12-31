@@ -57,8 +57,9 @@ impl Borrow<str> for ClientCallId {
     }
 }
 
-/// Client-executed call kinds the call ledger tracks. All but `Computer` are qualified by the multi-agent HTTP
-/// reference recordings; multi-agent requests reject the computer tool and its items.
+/// What the call ledger expects the client to answer: the calls it executes, and the MCP calls it approves. All but
+/// `Computer` and `McpApproval` are qualified by the multi-agent HTTP reference recordings; multi-agent requests reject
+/// the computer tool, MCP approval and their items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientCallKind {
     Function,
@@ -66,6 +67,8 @@ pub enum ClientCallKind {
     Custom,
     ToolSearch,
     Computer,
+    /// The client decides whether the call may run. The ID of the `mcp_approval_request` item stands for its `call_id`.
+    McpApproval,
 }
 
 impl ClientCallKind {
@@ -78,6 +81,7 @@ impl ClientCallKind {
             Self::Shell => "shell_call",
             Self::ToolSearch => "tool_search_call",
             Self::Computer => "computer_call",
+            Self::McpApproval => "mcp_approval_request",
         }
     }
 
@@ -90,6 +94,7 @@ impl ClientCallKind {
             Self::Shell => "shell_call_output",
             Self::ToolSearch => "tool_search_output",
             Self::Computer => "computer_call_output",
+            Self::McpApproval => "mcp_approval_response",
         }
     }
 }

@@ -1,8 +1,13 @@
 //! HTTP transport for managed agent sessions.
 
+pub(crate) mod notes;
 pub(crate) mod pages;
+mod request;
+pub(crate) mod stores;
 
 use std::sync::Arc;
+
+use request::decode;
 
 #[cfg(feature = "openapi")]
 use agentic_core::types::agent_sessions::SessionResource;
@@ -12,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use http::{Extensions, StatusCode, request::Parts};
 use rand::distributions::{Alphanumeric, DistString};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Deserializer, Error as JsonError};
+use serde_json::Error as JsonError;
 
 use agentic_core::executor::modes::agent_sessions::{SessionError, SessionSubscription};
 use agentic_core::proxy::{ProxyAuth, upstream_request_headers};
@@ -39,18 +44,47 @@ struct ErrorEnvelope {
 fn error_response(error: SessionError) -> Response {
     let (status, error) = match error {
         SessionError::Request(error) => (StatusCode::BAD_REQUEST, error),
-        SessionError::NotFound { .. } => (
+        SessionError::NotFound { .. } | SessionError::SubagentNotFound | SessionError::SubagentTurnNotFound => (
             StatusCode::NOT_FOUND,
             SessionRequestError {
                 kind: "not_found_error".into(),
                 code: Some("not_found_error".into()),
-                message: error.to_string(),
+                message: match &error {
+                    SessionError::NotFound {
+                        kind: "history store", ..
+                    } => "History store not found.".into(),
+                    SessionError::NotFound {
+                        kind: "memory store", ..
+                    } => "Memory store not found.".into(),
+                    SessionError::NotFound {
+                        kind: "memory note", ..
+                    } => "Memory note not found.".into(),
+                    _ => error.to_string(),
+                },
                 param: None,
             },
         ),
         SessionError::Conflict => (
             StatusCode::CONFLICT,
             SessionRequestError::invalid(error.to_string(), None),
+        ),
+        SessionError::NoteChanged => (
+            StatusCode::CONFLICT,
+            SessionRequestError {
+                kind: "conflict_error".into(),
+                code: Some("conflict_error".into()),
+                message: error.to_string(),
+                param: None,
+            },
+        ),
+        SessionError::Failed => (
+            StatusCode::CONFLICT,
+            SessionRequestError {
+                kind: "conflict_error".into(),
+                code: Some("session_failed".into()),
+                message: error.to_string(),
+                param: None,
+            },
         ),
         error => {
             tracing::warn!(%error, "managed session request failed");
@@ -71,74 +105,7 @@ fn error_response(error: SessionError) -> Response {
 async fn read<T: DeserializeOwned>(req: Request, state: &AppState) -> Result<(Parts, T), Box<Response>> {
     let (parts, body) = req.into_parts();
     let bytes = read_bytes(body, state.max_request_body_size).await.map_err(Box::new)?;
-    let mut decoder = Deserializer::from_slice(&bytes);
-    let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
-        let path = error.path().to_string();
-        let message = error.inner().to_string();
-        let rejection = if let Some(field) = message
-            .strip_prefix("missing field `")
-            .and_then(|rest| rest.split('`').next())
-        {
-            let param = if path == "." {
-                field.to_owned()
-            } else {
-                format!("{path}.{field}")
-            };
-            SessionRequestError {
-                kind: "invalid_request_error".into(),
-                code: Some("missing_required_parameter".into()),
-                message: format!("Missing required parameter: '{param}'."),
-                param: Some(param),
-            }
-        } else {
-            invalid_tool_kind(&path, &message).unwrap_or_else(|| SessionRequestError::invalid(message, None))
-        };
-        Box::new(error_response(rejection.into()))
-    })?;
-    decoder.end().map_err(|error| {
-        Box::new(error_response(
-            SessionRequestError::invalid(error.to_string(), None).into(),
-        ))
-    })?;
-    Ok((parts, value))
-}
-
-fn invalid_tool_kind(path: &str, message: &str) -> Option<SessionRequestError> {
-    let (index, field) = path.strip_prefix("agent.tools[")?.split_once(']')?;
-    if !matches!(field, "" | ".type") {
-        return None;
-    }
-    index.parse::<usize>().ok()?;
-    let kind = message.strip_prefix("unknown variant `")?.split('`').next()?;
-    // The provider's wire kinds include capabilities outside this environment-free implementation.
-    let supported = [
-        "function",
-        "tool_search",
-        "programmatic_tool_calling",
-        "mcp",
-        "web_search",
-        "computer_use",
-        "automations",
-        "memory",
-        "history",
-    ];
-    let param = format!("agent.tools[{index}].type");
-    if supported.contains(&kind) {
-        return Some(SessionRequestError {
-            kind: "invalid_request_error".into(),
-            code: Some("unsupported_value".into()),
-            message: format!("Session tool '{kind}' is not supported yet."),
-            param: Some(param),
-        });
-    }
-    Some(SessionRequestError {
-        kind: "invalid_request_error".into(),
-        code: Some("invalid_value".into()),
-        message: format!(
-            "Invalid value: '{kind}'. Supported values are: 'function', 'tool_search', 'programmatic_tool_calling', 'mcp', 'web_search', 'computer_use', 'automations', 'memory', and 'history'."
-        ),
-        param: Some(param),
-    })
+    decode(&bytes).map(|value| (parts, value))
 }
 
 #[derive(Serialize)]

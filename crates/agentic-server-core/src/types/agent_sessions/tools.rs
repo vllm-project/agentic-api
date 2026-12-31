@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+use super::history::tool::HistoryOperation;
+use super::memory::tool::MemoryOperation;
 use super::requests::SessionRequestError;
 use crate::types::tools::{
     DomainFilters, FunctionToolParam, McpApprovalMode, McpApprovalPolicy, McpResultFormat, McpToolParam, ResponsesTool,
@@ -18,6 +20,34 @@ pub enum AgentTool {
     WebSearch(AgentWebSearch),
     Mcp(AgentMcp),
     ToolSearch,
+    History(AgentHistory),
+    Memory(AgentMemory),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentHistory {
+    /// Attach an existing store in this project. Omit to create a store when the session is saved.
+    pub store_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentMemory {
+    /// Attach an existing store in this project. Omit to create a store when the session is saved.
+    pub store_id: Option<String>,
+    /// `OpenAI` returns the store ID under this name too, so a returned declaration can be sent back.
+    pub memory_store_id: Option<String>,
+    /// When to read and write notes. The model gets this after the agent's own instructions.
+    pub instructions: Option<String>,
+}
+
+impl AgentMemory {
+    /// Default behavior from the Agents memory guide; custom instructions replace this guidance.
+    const DEFAULT_INSTRUCTIONS: &str = "Consult relevant saved notes when they can help answer the user. \
+        Save or update useful information for future sessions. Read an existing note before changing it.";
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,9 +174,70 @@ impl AgentTool {
         self
     }
 
-    #[must_use]
-    pub(super) fn responses(&self) -> ResponsesTool {
-        match self {
+    pub(crate) fn validate_all(tools: &[Self]) -> Result<(), SessionRequestError> {
+        let history_count = tools.iter().filter(|tool| matches!(tool, Self::History(_))).count();
+        if history_count > 1 {
+            return Err(SessionRequestError::invalid("duplicate history tool", None));
+        }
+        let history = history_count == 1;
+        let memory = tools.iter().filter(|tool| matches!(tool, Self::Memory(_))).count();
+        if memory > 1 {
+            return Err(SessionRequestError::invalid("duplicate memory tool", None));
+        }
+        for (index, tool) in tools.iter().enumerate() {
+            tool.validate(index)?;
+            let Self::Function(function) = tool else { continue };
+            let name = function.name.as_str();
+            let owner = if history && HistoryOperation::ALL.iter().any(|op| op.name() == name) {
+                "history"
+            } else if memory == 1 && MemoryOperation::ALL.iter().any(|op| op.name() == name) {
+                "memory"
+            } else {
+                continue;
+            };
+            return Err(SessionRequestError::invalid(
+                format!("Function name conflicts with {owner}."),
+                Some(&format!("agent.tools[{index}].name")),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn memory(tools: &[Self]) -> Option<&AgentMemory> {
+        tools.iter().find_map(|tool| match tool {
+            Self::Memory(memory) => Some(memory),
+            _ => None,
+        })
+    }
+
+    /// The agent's instructions, followed by those of its memory tool.
+    pub(super) fn instructions(agent: Option<String>, tools: &[Self]) -> Option<String> {
+        let Some(memory) = Self::memory(tools).map(|memory| {
+            memory
+                .instructions
+                .as_deref()
+                .unwrap_or(AgentMemory::DEFAULT_INSTRUCTIONS)
+        }) else {
+            return agent;
+        };
+        Some(match agent {
+            Some(mut agent) => {
+                agent.push_str("\n\n");
+                agent.push_str(memory);
+                agent
+            }
+            None => memory.to_owned(),
+        })
+    }
+
+    pub(super) fn responses(tools: &[Self]) -> Vec<ResponsesTool> {
+        tools.iter().filter_map(Self::single_declaration).collect()
+    }
+
+    /// History and memory are admitted separately and normalized through the shared tool declaration path.
+    fn single_declaration(&self) -> Option<ResponsesTool> {
+        Some(match self {
+            Self::History(_) | Self::Memory(_) => return None,
             Self::Function(function) => ResponsesTool::Function(function.clone()),
             Self::ToolSearch => ResponsesTool::ToolSearch(ToolSearchToolParam {
                 execution: ToolSearchExecution::Server,
@@ -186,6 +277,6 @@ impl AgentTool {
                     ..McpToolParam::default()
                 })
             }
-        }
+        })
     }
 }

@@ -210,8 +210,13 @@ pub(in crate::executor) async fn emit_gateway_start_events<'a>(
             | OutputItem::CustomToolCall(_)
             | OutputItem::ShellCall(_)
             | OutputItem::ComputerCall(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Reasoning(_)
             | OutputItem::Compaction(_)
+            | OutputItem::CreateSubagentCall(_)
+            | OutputItem::SendSubagentInputCall(_)
+            | OutputItem::WaitForSubagentsCall(_)
+            | OutputItem::InterruptSubagentCall(_)
             | OutputItem::MultiAgentCall(_)
             | OutputItem::MultiAgentCallOutput(_)
             | OutputItem::AgentMessage(_)
@@ -260,10 +265,23 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
             | OutputItem::ComputerCall(_)
             | OutputItem::ToolSearchCall(_)
             | OutputItem::ToolSearchOutput(_) => None,
+            OutputItem::FunctionCall(_)
+                if results
+                    .get(index)
+                    .and_then(GatewayPublicOutputSource::function_output)
+                    .is_some() =>
+            {
+                None
+            }
             OutputItem::Message(_)
             | OutputItem::FunctionCall(_)
             | OutputItem::CustomToolCall(_)
+            | OutputItem::McpApprovalRequest(_)
             | OutputItem::Reasoning(_)
+            | OutputItem::CreateSubagentCall(_)
+            | OutputItem::SendSubagentInputCall(_)
+            | OutputItem::WaitForSubagentsCall(_)
+            | OutputItem::InterruptSubagentCall(_)
             | OutputItem::MultiAgentCall(_)
             | OutputItem::MultiAgentCallOutput(_)
             | OutputItem::AgentMessage(_)
@@ -292,6 +310,18 @@ pub(in crate::executor) async fn emit_gateway_completed_events<'a, T: GatewayPub
         }
         let mut done_event = item_done_frame(public_output, u64::from(output_index))?;
         relay.emit_local(&mut done_event).await?;
+        if let OutputItem::FunctionCall(call) = public_output
+            && results
+                .get(index)
+                .and_then(GatewayPublicOutputSource::function_output)
+                .is_some()
+        {
+            relay.complete_function(
+                output_index,
+                call,
+                results.get(index).and_then(GatewayPublicOutputSource::function_error),
+            )?;
+        }
         if let Some(follow_up) = &plan.follow_up_output {
             emit_follow_up_events(output_index.saturating_add(1), follow_up, relay).await?;
         }

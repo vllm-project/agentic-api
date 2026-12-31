@@ -129,6 +129,10 @@ pub(in crate::storage) fn encode(item: &InOutItem) -> StoreResult<StorageDbItem>
         turn_id: None,
         agent_id: None,
         session_visibility: None,
+        session_input_state: None,
+        session_input_id: None,
+        note_path: None,
+        note_revision: None,
         tenant_id: None,
     })
 }

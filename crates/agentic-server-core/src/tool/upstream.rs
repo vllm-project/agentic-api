@@ -6,6 +6,7 @@
 //! summary show the model its history the same way.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use super::async_execution::lower_async_calls;
 use super::computer::ComputerHandler;
@@ -32,11 +33,22 @@ pub enum UpstreamRequestError {
 }
 
 impl RequestPayload {
-    /// The Responses adapter boundary: this request's declared tools as the
-    /// tool layer's declarations, with the wire tools left in place.
+    /// The adapter boundary: wire tools and admitted Agents history and memory become shared declarations.
+    /// Private access never enters the Responses wire tool enum.
     #[must_use]
     pub fn tool_declarations(&self) -> Option<Vec<ToolDeclaration>> {
-        self.tools.as_deref().map(responses_declarations)
+        let mut declarations = self.tools.as_deref().map(responses_declarations);
+        if let Some(access) = &self.history_access {
+            declarations
+                .get_or_insert_with(Vec::new)
+                .push(ToolDeclaration::History(Arc::clone(access)));
+        }
+        if let Some(access) = &self.memory_access {
+            declarations
+                .get_or_insert_with(Vec::new)
+                .push(ToolDeclaration::Memory(Arc::clone(access)));
+        }
+        declarations
     }
 
     /// Validates the selectors in `tool_choice` that reach the upstream as functions. `function` selectors — a single
@@ -183,6 +195,8 @@ impl RequestPayload {
             text: self.text.as_deref(),
             temperature: self.temperature,
             top_p: self.top_p,
+            presence_penalty: self.presence_penalty,
+            frequency_penalty: self.frequency_penalty,
             top_logprobs: &self.top_logprobs,
             max_output_tokens: self.max_output_tokens,
             ignore_eos: self.ignore_eos,

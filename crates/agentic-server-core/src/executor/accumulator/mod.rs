@@ -17,7 +17,7 @@ use crate::executor::error::ExecutorResult;
 use crate::executor::response_budget::{ExecutorResponseBudget, RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedAccount};
 use crate::types::event::ResponseStatus;
 use crate::types::io::{FunctionToolCall, OutputItem, ResponseUsage};
-use crate::types::request_response::IncompleteDetails;
+use crate::types::request_response::{IncompleteDetails, ResponseSampling};
 
 mod active;
 mod active_text;
@@ -102,6 +102,8 @@ pub struct ResponseAccumulator {
     usage: Option<ResponseUsage>,
     service_tier: Option<String>,
     service_tier_account: RetainedAccount,
+    /// The latest values the upstream reported.
+    sampling: ResponseSampling,
     status: ResponseStatus,
     incomplete_details: Option<IncompleteDetails>,
     error: Option<serde_json::Value>,
@@ -124,6 +126,7 @@ impl ResponseAccumulator {
             usage: None,
             service_tier: None,
             service_tier_account: RetainedAccount::default(),
+            sampling: ResponseSampling::default(),
             status: ResponseStatus::InProgress,
             incomplete_details: None,
             error: None,
@@ -196,6 +199,10 @@ impl ResponseAccumulator {
             }
             Validation::Lenient => None,
         };
+        // Every lifecycle event reports these, so a stream cut before its terminal event keeps them.
+        if let EventPayload::Response { sampling, .. } = &frame.payload {
+            self.sampling = sampling.or(self.sampling);
+        }
         self.capture_terminal_details_if_needed(frame)?;
         self.process_event_checked(frame, validated.as_ref())
     }

@@ -1,13 +1,17 @@
-//! Typed persistence for managed sessions. Only the session mode calls this store.
+//! Typed persistence for Agents sessions and history stores. Only the Agents mode calls this store.
 
 mod history;
+mod input;
+mod notes;
+mod stores;
 
-use super::models::agent_session_request::{self, RequestAdmission, TurnCompletion};
+use crate::types::agent_sessions::history::Enrollment;
+
 use super::models::background::Claim;
-use super::types::agent_session::{Admission, PendingSessionRequest};
-use crate::types::agent_sessions::events::CreateSessionEvents;
+use crate::types::agent_sessions::SessionSubagent;
 use crate::utils::common::uuid7_str;
 
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,11 +21,11 @@ use super::models::item;
 use super::types::agent_session::SessionItemRecord;
 use super::types::item::{ItemKind, ItemMetadata, SessionItemMetadata, encode};
 use super::{DbPool, StoreResult};
-use crate::types::agent_sessions::events::SessionInputEvent;
 use crate::types::agent_sessions::{SessionItem, SessionResource, SessionStatus, SessionTurn, TurnError, TurnStatus};
 use crate::types::io::InOutItem;
 use crate::utils::common::utcnow_str;
 
+/// Agents storage service, sharing the item store for session history and rehydration.
 #[derive(Clone, Debug)]
 pub struct AgentStore {
     pool: Option<Arc<DbPool>>,
@@ -63,12 +67,14 @@ impl AgentStore {
         session: &SessionResource,
         turn: &SessionTurn,
         context: &[InOutItem],
+        enrollment: &Enrollment,
     ) -> StoreResult<()> {
         let row = AgentSession::try_from((session, tenant, 0))?;
         let turn = AgentSessionTurn::try_from(turn)?;
         let items = context.iter().map(encode).collect::<StoreResult<Vec<_>>>()?;
         let mut tx = self.pool()?.begin().await?;
         agent_session::create_in_tx(&mut tx, &row).await?;
+        stores::enroll(&mut tx, tenant, &session.id, enrollment).await?;
         agent_session::write_turn_in_tx(&mut tx, &turn).await?;
         agent_session::claim_in_tx(&mut tx, &turn.session_id, self.claim()).await?;
         for mut row in item::create_in_tx(&mut tx, items, None).await? {
@@ -83,8 +89,17 @@ impl AgentStore {
         Ok(())
     }
 
-    pub(crate) async fn discard(&self, tenant: &str, id: &str) -> StoreResult<()> {
-        Ok(agent_session::discard(self.pool()?, id, tenant).await?)
+    pub(crate) async fn discard(&self, tenant: &str, id: &str, enrollment: &Enrollment) -> StoreResult<()> {
+        let mut tx = self.pool()?.begin().await?;
+        agent_session::discard_in_tx(&mut tx, id, tenant).await?;
+        for store in &enrollment.created {
+            stores::discard_unused(&mut tx, tenant, &store.id, id).await?;
+        }
+        if let Some(store) = &enrollment.created_memory {
+            stores::discard_memory(&mut tx, tenant, &store.id).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     pub(crate) async fn get(&self, tenant: &str, id: &str) -> StoreResult<Option<(SessionResource, i64, bool)>> {
@@ -106,10 +121,19 @@ impl AgentStore {
             .collect()
     }
 
-    pub(crate) async fn update(&self, tenant: &str, revision: i64, session: &SessionResource) -> StoreResult<bool> {
+    pub(crate) async fn update(
+        &self,
+        tenant: &str,
+        revision: i64,
+        session: &SessionResource,
+        enrollment: Option<&Enrollment>,
+    ) -> StoreResult<bool> {
         let row = AgentSession::try_from((session, tenant, revision))?;
         let mut tx = self.pool()?.begin().await?;
         let updated = agent_session::update_in_tx(&mut tx, &row).await?;
+        if updated && let Some(enrollment) = enrollment {
+            stores::enroll(&mut tx, tenant, &session.id, enrollment).await?;
+        }
         tx.commit().await?;
         Ok(updated)
     }
@@ -132,6 +156,58 @@ impl AgentStore {
             .await?
             .into_iter()
             .map(TryInto::try_into)
+            .collect()
+    }
+
+    pub(crate) async fn turn(&self, session: &str, turn: &str) -> StoreResult<Option<SessionTurn>> {
+        agent_session::turn(self.pool()?, session, turn)
+            .await?
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    pub(crate) async fn subagents(&self, session: &str) -> StoreResult<Vec<SessionSubagent>> {
+        let mut agents = IndexMap::<String, SessionSubagent>::new();
+        for row in agent_session::subagents(self.pool()?, session).await? {
+            let id = row
+                .subagent_id
+                .as_ref()
+                .ok_or_else(|| StorageError::Validation("child turn has no subagent".into()))?
+                .clone();
+            if let Some(details) = &row.subagent_details {
+                agents.insert(id.clone(), SessionSubagent::try_from(details.as_str())?);
+            }
+            if let Some(usage) = SessionTurn::try_from(row)?.usage
+                && let Some(agent) = agents.get_mut(&id)
+            {
+                agent.usage = Some(agent.usage.unwrap_or_default().saturating_add(usage));
+            }
+        }
+        Ok(agents.into_values().collect())
+    }
+
+    pub(crate) async fn has_subagent(&self, session: &str, subagent: &str) -> StoreResult<bool> {
+        Ok(agent_session::has_subagent(self.pool()?, session, subagent).await?)
+    }
+
+    pub(crate) async fn active_subagents(&self, session: &str) -> StoreResult<Vec<SessionTurn>> {
+        agent_session::active_subagents(self.pool()?, session)
+            .await?
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    pub(crate) async fn subagent_items(
+        &self,
+        session: &str,
+        subagent: &str,
+        turn: Option<&str>,
+    ) -> StoreResult<Vec<SessionItem>> {
+        item::subagent_items(self.pool()?, session, subagent, turn)
+            .await?
+            .iter()
+            .map(SessionItem::try_from)
             .collect()
     }
 
@@ -181,123 +257,6 @@ impl AgentStore {
         item::set_metadata_in_tx(&mut tx, id, &String::try_from(&metadata)?).await?;
         tx.commit().await?;
         Ok(())
-    }
-}
-
-impl AgentStore {
-    pub(crate) async fn admit(
-        &self,
-        tenant: &str,
-        revision: i64,
-        session: &SessionResource,
-        turn: Option<&SessionTurn>,
-        key: &str,
-        input: &CreateSessionEvents,
-    ) -> StoreResult<Admission> {
-        let turn = turn.map(AgentSessionTurn::try_from).transpose()?;
-        let events = input
-            .events
-            .iter()
-            .filter(|event| !matches!(event, SessionInputEvent::Cancel))
-            .cloned()
-            .collect();
-        let queued = CreateSessionEvents { events };
-        let payload = (!queued.events.is_empty() && session.status != SessionStatus::Idle)
-            .then(|| String::try_from(&queued))
-            .transpose()?;
-        Ok(agent_session_request::admit(
-            self.pool()?,
-            RequestAdmission {
-                id: &uuid7_str("input_"),
-                state: &AgentSession::try_from((session, tenant, revision))?,
-                key,
-                payload: payload.as_deref(),
-                cancel: session.status != SessionStatus::Idle
-                    && input
-                        .events
-                        .iter()
-                        .any(|event| matches!(event, SessionInputEvent::Cancel)),
-                limited: payload.is_some()
-                    && input
-                        .events
-                        .iter()
-                        .any(|event| matches!(event, SessionInputEvent::Message { .. })),
-                turn: turn.as_ref(),
-                claim: self.claim(),
-            },
-        )
-        .await?)
-    }
-
-    pub(crate) async fn pending(&self, session: &str) -> StoreResult<Vec<PendingSessionRequest>> {
-        agent_session_request::pending(self.pool()?, session)
-            .await?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
-    }
-
-    pub(crate) async fn has_queued_input(&self, session: &str) -> StoreResult<bool> {
-        Ok(agent_session_request::has_queued_input(self.pool()?, session).await?)
-    }
-
-    pub(crate) async fn held(&self, session: &str) -> StoreResult<Vec<PendingSessionRequest>> {
-        agent_session_request::held(self.pool()?, session)
-            .await?
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect()
-    }
-
-    pub(crate) async fn cancel_requested(&self, session: &str, turn: &str) -> StoreResult<bool> {
-        Ok(agent_session_request::cancel_requested(self.pool()?, session, turn).await?)
-    }
-
-    pub(crate) async fn finish(
-        &self,
-        tenant: &str,
-        revision: i64,
-        session: &SessionResource,
-        turn: &SessionTurn,
-        require_empty: bool,
-    ) -> StoreResult<bool> {
-        let mut tx = self.pool()?.begin().await?;
-        if !agent_session_request::finish_in_tx(
-            &mut tx,
-            TurnCompletion {
-                state: &AgentSession::try_from((session, tenant, revision))?,
-                turn: &AgentSessionTurn::try_from(turn)?,
-                require_empty,
-                owner: &self.owner,
-            },
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        // Admission holds this same parent lock. Retire results addressed to the terminal
-        // turn, preserving queued messages and the request keys used for idempotency.
-        if !require_empty {
-            for row in agent_session_request::pending(&mut *tx, &session.id).await? {
-                let mut pending = PendingSessionRequest::try_from(row)?;
-                let before = pending.input.events.len();
-                pending.input.events.retain(
-                    |event| !matches!(event, SessionInputEvent::ToolResult { turn_id, .. } if turn_id == &turn.id),
-                );
-                if pending.input.events.len() != before {
-                    let payload = (!pending.input.events.is_empty())
-                        .then(|| String::try_from(&pending.input))
-                        .transpose()?;
-                    agent_session_request::set_payload_in_tx(&mut tx, &pending.id, payload.as_deref()).await?;
-                }
-            }
-        }
-        tx.commit().await?;
-        Ok(true)
-    }
-
-    pub(crate) async fn admitted(&self, session: &str, key: &str) -> StoreResult<bool> {
-        Ok(agent_session_request::admitted(self.pool()?, session, key).await?)
     }
 }
 
@@ -378,7 +337,10 @@ impl AgentStore {
         if let Some(usage) = turn.usage {
             session.usage = Some(session.usage.unwrap_or_default().saturating_add(usage));
         }
-        agent_session::write_turn_in_tx(&mut tx, &AgentSessionTurn::try_from(&turn)?).await?;
+        let row = AgentSessionTurn::try_from(&turn)?;
+        agent_session::write_turn_in_tx(&mut tx, &row).await?;
+        // Interrupted root output is published below; its unfinished subagents' output matches it.
+        agent_session::close_subagents_in_tx(&mut tx, &row, false).await?;
         agent_session::update_in_tx(&mut tx, &AgentSession::try_from((&session, tenant, revision))?).await?;
         agent_session::finish_interrupted_in_tx(&mut tx, id, &turn.id).await?;
         tx.commit().await?;

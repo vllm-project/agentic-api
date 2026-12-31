@@ -15,7 +15,9 @@ pub mod executors;
 pub mod file_search;
 pub mod function;
 pub mod handler;
+pub(crate) mod history;
 pub mod mcp;
+pub(crate) mod memory;
 pub mod messages;
 pub mod normalize;
 pub mod ownership;
@@ -37,7 +39,10 @@ pub(crate) use function::{McpDiscoveryState, SelectedNames};
 pub use handler::{
     GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputStatus,
 };
-pub use mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
+pub use mcp::{
+    McpApprovalError, McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation,
+    McpServerEntry,
+};
 pub use ownership::{GatewayBinding, ToolOwnership};
 pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
 pub use shell::ShellHandler;

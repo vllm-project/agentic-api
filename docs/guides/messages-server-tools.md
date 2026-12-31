@@ -70,7 +70,7 @@ setting requires an upstream that implements the selected tools.
 
 Current Claude Code versions declare Anthropic's native `web_search_20250305` server tool. Agentic API translates that
 declaration for the upstream model and executes the resulting search server-side against the configured search backend
-(You.com, Brave Search, Tavily, Serply, Keenable, Sofya, or SearXNG, see [Web search providers](web-search.md)); no MCP server or tool
+(You.com, Brave Search, Tavily, Serply, Keenable, Sofya, SearchApi, or SearXNG, see [Web search providers](web-search.md)); no MCP server or tool
 alias is required:
 
 ```bash
@@ -163,7 +163,8 @@ of a page, and the message of a refusal. Sent back in a later turn, it gives the
 Fetches are bounded and never reach internal networks:
 
 - Only a URL that already appeared in the conversation can be fetched: in a user message, a client `tool_result`, or a
-  gateway web search or fetch result, and only as that whole URL, not as the prefix of a longer one. A URL the model
+  gateway web search or fetch result, and only as that whole URL, not as the prefix of a longer one. Common full-width
+  Chinese and Japanese punctuation, CJK brackets, and curly quotes after a URL are not part of it. A URL the model
   produced itself, or one that appears only in the system prompt, is refused with `url_not_in_prior_context`, matching
   Anthropic's rule.
 - Only absolute `http`/`https` URLs of at most 250 characters without embedded credentials are accepted.

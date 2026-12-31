@@ -220,6 +220,10 @@ The comparison normalizes absent/null output-text
 concurrent capacity/status notices. Legacy expected input is upgraded through the
 existing `ResponsesInput::into_canonical_items` conversion; actual result statuses
 remain strictly compared, including missing, null, or non-completed values.
+For messages replayed by the client, expected phases come from that live continuation's
+public history, matched by message ID. This checks phase preservation despite older
+dependency traces omitting the field; missing, null, or changed phases in the actual
+model request still fail. Messages not replayed by the client retain their recorded expectations.
 Unsupported MCP polling/teardown returns 405 without
 requiring timing-dependent request counts. No external services or credentials
 are needed to run the tests.

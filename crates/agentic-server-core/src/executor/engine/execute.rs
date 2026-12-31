@@ -8,6 +8,7 @@ use crate::types::io::InOutItem;
 use std::sync::Arc;
 
 use either::Either;
+use tokio_util::sync::CancellationToken;
 use tracing::{Instrument as _, debug};
 
 use super::background::BackgroundRequest;
@@ -443,10 +444,11 @@ impl ExecuteRequest {
         self,
         relay: StreamRelay,
         identity: &SessionTurnIdentity,
+        cancellation: CancellationToken,
     ) -> ExecutorResult<ResponsePayload> {
         let (ctx, tools) = prepare(self.payload, &self.exec_ctx, None, false).await?;
         let auth = self.client_auth.map(Arc::new);
-        let target = TurnTarget::AgentSession(identity);
+        let target = TurnTarget::AgentSession(identity, cancellation);
         Box::pin(run_blocking(ctx, tools, &self.exec_ctx, auth, relay, target)).await
     }
 }

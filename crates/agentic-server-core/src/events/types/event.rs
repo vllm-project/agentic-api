@@ -13,6 +13,7 @@ pub enum SSEEventType {
     Error,
     // Managed session and turn lifecycle. Item envelopes carry session-specific shapes.
     SessionCreated,
+    SessionSubagentCreated,
     SessionInProgress,
     SessionIdle,
     SessionRequiresAction,
@@ -107,6 +108,7 @@ impl From<&str> for SSEEventType {
         match value {
             "error" => Self::Error,
             "agent.session.created" => Self::SessionCreated,
+            "agent.session.subagent.created" => Self::SessionSubagentCreated,
             "agent.session.in_progress" => Self::SessionInProgress,
             "agent.session.idle" => Self::SessionIdle,
             "agent.session.requires_action" => Self::SessionRequiresAction,
@@ -186,6 +188,7 @@ impl TryFrom<SSEEventType> for &'static str {
         match value {
             SSEEventType::Error => Ok("error"),
             SSEEventType::SessionCreated => Ok("agent.session.created"),
+            SSEEventType::SessionSubagentCreated => Ok("agent.session.subagent.created"),
             SSEEventType::SessionInProgress => Ok("agent.session.in_progress"),
             SSEEventType::SessionIdle => Ok("agent.session.idle"),
             SSEEventType::SessionRequiresAction => Ok("agent.session.requires_action"),
@@ -258,6 +261,7 @@ impl SSEEventType {
         match self {
             Self::Error => Some("error"),
             Self::SessionCreated => Some("agent.session.created"),
+            Self::SessionSubagentCreated => Some("agent.session.subagent.created"),
             Self::SessionInProgress => Some("agent.session.in_progress"),
             Self::SessionIdle => Some("agent.session.idle"),
             Self::SessionRequiresAction => Some("agent.session.requires_action"),
@@ -287,6 +291,7 @@ impl SessionEventData {
         match self {
             Self::Error { .. } => SSEEventType::Error,
             Self::Created { .. } => SSEEventType::SessionCreated,
+            Self::SubagentCreated { .. } => SSEEventType::SessionSubagentCreated,
             Self::InProgress { .. } => SSEEventType::SessionInProgress,
             Self::Idle { .. } => SSEEventType::SessionIdle,
             Self::RequiresAction { .. } => SSEEventType::SessionRequiresAction,

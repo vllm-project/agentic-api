@@ -25,6 +25,9 @@ pub enum AgentState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredAgent {
+    /// Stable child identity for Agents Sessions continuation; absent in Responses trees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_subagent_id: Option<String>,
     pub identity: AgentIdentity,
     pub parent: Option<AgentIdentity>,
     pub turn: AgentTurnId,

@@ -311,4 +311,65 @@ mod tests {
             "the conversation revision is dropped"
         );
     }
+
+    #[tokio::test]
+    async fn memory_stores_join_a_database_with_sessions_and_history_stores() {
+        let pool = create_pool(Some("sqlite://?mode=memory"))
+            .await
+            .expect("create database");
+        let mut migrator = sqlx::migrate!("./migrations");
+        migrator.migrations.to_mut().retain(|migration| migration.version < 18);
+        migrator.run(pool.as_ref()).await.expect("apply earlier migrations");
+        sqlx::raw_sql(
+            "INSERT INTO agent_sessions (id, tenant_id, created_at, agent_id, agent_settings, last_active_at, status, \
+             metadata, required_actions) VALUES ('sess_a', 'owner', 0, 'agent_a', '{}', 0, 'idle', 'null', '[]'); \
+             INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status) \
+             VALUES ('turn_a', 'sess_a', 'agent_a', 0, 'completed'); \
+             INSERT INTO agent_session_turns (id, session_id, agent_id, created_at, status, subagent_id, subagent_details) \
+             VALUES ('turn_child', 'sess_a', 'agent_a', 0, 'completed', 'subagent_a', '{}'); \
+             INSERT INTO agent_sessions (id, tenant_id, created_at, metadata, record_type, store_name, store_members) \
+             VALUES ('histstore_a', 'owner', 0, 'null', 'history_store', 'Trips', '[\"sess_a\"]')",
+        )
+        .execute(pool.as_ref())
+        .await
+        .expect("store a session and a history store");
+
+        schema(&pool, false)
+            .ensure_schema_ready_with_marker(false)
+            .await
+            .expect("upgrade the database");
+
+        let records: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, record_type, store_name FROM agent_sessions ORDER BY id")
+                .fetch_all(pool.as_ref())
+                .await
+                .expect("read the records");
+        let expected = [
+            ("histstore_a", "history_store", Some("Trips")),
+            ("sess_a", "session", None),
+        ];
+        assert_eq!(
+            records,
+            expected.map(|(id, kind, name)| (id.into(), kind.into(), name.map(Into::into)))
+        );
+        let turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_session_turns")
+            .fetch_one(pool.as_ref())
+            .await
+            .expect("count turns");
+        assert_eq!(turns, 2);
+        let child: (String, String) =
+            sqlx::query_as("SELECT subagent_id, subagent_details FROM agent_session_turns WHERE id = 'turn_child'")
+                .fetch_one(pool.as_ref())
+                .await
+                .expect("read the existing child turn after the memory migration");
+        assert_eq!(child, ("subagent_a".into(), "{}".into()));
+        // A memory store has no members.
+        for (members, accepted) in [("'[]'", false), ("NULL", true)] {
+            let insert = format!(
+                "INSERT INTO agent_sessions (id, tenant_id, created_at, metadata, record_type, store_members) \
+                 VALUES ('memstore_a', 'owner', 0, 'null', 'memory_store', {members})"
+            );
+            assert_eq!(sqlx::raw_sql(&insert).execute(pool.as_ref()).await.is_ok(), accepted);
+        }
+    }
 }

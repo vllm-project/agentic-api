@@ -17,9 +17,9 @@ const MAX_ITEMS_PER_INSERT: usize = (MAX_BIND_PARAMETERS - 3) / (ITEM_COLUMN_COU
 ///
 /// Maps to the `items` table and represents a single message/event
 /// in response history, a conversation, or an agent session.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct Item {
-    /// Optional session owner, mutually exclusive with `conversation_id`.
+    /// Optional session owner, mutually exclusive with `conversation_id`. A memory note is owned by its store.
     /// History-store membership must not change this ownership or the public item ID.
     #[sqlx(default)]
     pub session_id: Option<String>,
@@ -36,6 +36,18 @@ pub struct Item {
     /// turn completion. Initial context is retained without becoming new public output.
     #[sqlx(default)]
     pub session_visibility: Option<String>,
+    /// Accepted session input waiting to be applied: `queued` or `held`. Absent once published.
+    #[sqlx(default)]
+    pub session_input_state: Option<String>,
+    /// Groups items accepted in one submission for queue limits; cleared when applied.
+    #[sqlx(default)]
+    pub session_input_id: Option<String>,
+    /// Path of a memory note in its store; absent on other items and on deleted notes.
+    #[sqlx(default)]
+    pub note_path: Option<String>,
+    /// Revision of a memory note, compared and raised by each write; absent on other items.
+    #[sqlx(default)]
+    pub note_revision: Option<i64>,
     /// Unique database identity of this history entry.
     pub id: String,
 
@@ -425,8 +437,24 @@ pub(crate) async fn attach_session_in_tx(tx: &mut DbTransaction<'_>, row: &Item)
 }
 
 pub(crate) async fn session_items(pool: &DbPool, session: &str, include_pending: bool) -> DbResult<Vec<Item>> {
-    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND (session_visibility = 'published' OR ($2 = 1 AND session_visibility = 'pending')) ORDER BY seq")
+    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND agent_id = (SELECT agent_id FROM agent_sessions WHERE id = $1) AND (session_visibility = 'published' OR ($2 = 1 AND session_visibility = 'pending')) ORDER BY seq")
         .bind(session).bind(i64::from(include_pending)).fetch_all(pool).await
+}
+
+pub(crate) async fn subagent_items(
+    pool: &DbPool,
+    session: &str,
+    subagent: &str,
+    turn: Option<&str>,
+) -> DbResult<Vec<Item>> {
+    sqlx::query_as(
+        "SELECT * FROM items WHERE session_id = $1 AND agent_id = $2 AND (turn_id = $3 OR $3 IS NULL) AND session_visibility = 'published' ORDER BY seq",
+    )
+    .bind(session)
+    .bind(subagent)
+    .bind(turn)
+    .fetch_all(pool)
+    .await
 }
 
 pub(crate) async fn set_metadata_in_tx(tx: &mut DbTransaction<'_>, id: &str, metadata: &str) -> DbResult<()> {
@@ -443,11 +471,13 @@ pub(crate) async fn session_turn_items_in_tx(
     session: &str,
     turn: &str,
 ) -> DbResult<Vec<Item>> {
-    sqlx::query_as("SELECT * FROM items WHERE session_id = $1 AND turn_id = $2 ORDER BY seq")
-        .bind(session)
-        .bind(turn)
-        .fetch_all(&mut **tx)
-        .await
+    sqlx::query_as(
+        "SELECT * FROM items WHERE session_id = $1 AND turn_id = $2 AND session_input_state IS NULL ORDER BY seq",
+    )
+    .bind(session)
+    .bind(turn)
+    .fetch_all(&mut **tx)
+    .await
 }
 
 #[cfg(test)]
@@ -470,6 +500,10 @@ mod tests {
             turn_id: None,
             agent_id: None,
             session_visibility: None,
+            session_input_state: None,
+            session_input_id: None,
+            note_path: None,
+            note_revision: None,
             tenant_id: None,
         }
     }

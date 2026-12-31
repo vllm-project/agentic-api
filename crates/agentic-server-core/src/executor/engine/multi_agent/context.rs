@@ -24,8 +24,8 @@ use crate::types::{
 use crate::utils::common::serialized_size_up_to;
 
 use super::{
-    AgentContext, DEFAULT_COMPACT_THRESHOLD, MAX_AGENTS, MAX_CALLS, MAX_MAIL, MAX_ROUNDS, call_error, invalid,
-    registry_error,
+    AgentContext, DEFAULT_COMPACT_THRESHOLD, MAX_AGENTS, MAX_CALLS, MAX_MAIL, MAX_ROUNDS, SessionAgentRun, call_error,
+    invalid, registry_error,
 };
 
 /// Apply a warmup turn through the same ownership validation as a generated
@@ -229,6 +229,7 @@ pub(super) fn restore_agents(
     } else {
         let root = registry.resume_root();
         vec![StoredAgent {
+            session_subagent_id: None,
             identity: root.agent,
             parent: None,
             turn: root.turn,
@@ -271,6 +272,9 @@ pub(super) async fn prepare_agent(
     budget: &ExecutorResponseBudget,
 ) -> ExecutorResult<AgentContext> {
     let mut request = parent.enriched_request.clone();
+    if request.session_id.is_some() && !stored.identity.is_root() {
+        SessionAgentRun::inherit_tools(&mut request, &mut stored.loaded_tools, &mut stored.history);
+    }
     request.input = ResponsesInput::from(stored.history.clone());
     request.input.validate()?;
     request.previous_response_id = None;

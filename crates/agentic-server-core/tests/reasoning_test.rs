@@ -307,6 +307,11 @@ fn assert_replayed_output(response: &ResponsePayload, turn: &support::Turn) {
         "gateway replay should retain the reasoning item"
     );
     assert_eq!(support::output_text(response).trim(), "VALID");
+    // The request omits `top_p`. OpenAI reports its model's default; the gateway recordings lack the field.
+    let recorded = terminal_response(turn);
+    if !recorded["top_p"].is_null() {
+        assert_eq!(serde_json::to_value(response).unwrap()["top_p"], recorded["top_p"]);
+    }
     // A provider may issue a different opaque string in its terminal snapshot.
     // The existing ingestion path treats output_item.done as authoritative for
     // SSE items; compare that exact state, not another valid encrypted snapshot.

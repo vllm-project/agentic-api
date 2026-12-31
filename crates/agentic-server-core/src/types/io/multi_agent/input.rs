@@ -89,6 +89,11 @@ impl InputItem {
     pub(crate) fn agent(&self) -> Option<&AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.as_ref(),
+            Self::CreateSubagentCall(item) => item.agent.as_ref(),
+            Self::SendSubagentInputCall(item) => item.agent.as_ref(),
+            Self::WaitForSubagentsCall(item) => item.agent.as_ref(),
+            Self::InterruptSubagentCall(item) => item.agent.as_ref(),
+
             Self::MultiAgentCallOutput(item) => item.agent.as_ref(),
             Self::AgentMessage(item) => item.agent.as_ref(),
             Self::Message(item) => item.agent.as_ref(),
@@ -103,12 +108,14 @@ impl InputItem {
             Self::WebSearchCall(item) => item.agent.as_ref(),
             Self::McpCall(item) => item.agent.as_ref(),
             Self::McpListTools(item) => item.agent.as_ref(),
+            Self::McpApprovalRequest(item) => item.agent.as_ref(),
             Self::Reasoning(item) => item.agent.as_ref(),
             Self::Compaction(item) => item.agent.as_ref(),
             Self::FunctionCallOutput(_)
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::McpApprovalResponse(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }
@@ -118,6 +125,11 @@ impl InputItem {
     pub(crate) fn take_agent(&mut self) -> Option<AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.take(),
+            Self::CreateSubagentCall(item) => item.agent.take(),
+            Self::SendSubagentInputCall(item) => item.agent.take(),
+            Self::WaitForSubagentsCall(item) => item.agent.take(),
+            Self::InterruptSubagentCall(item) => item.agent.take(),
+
             Self::MultiAgentCallOutput(item) => item.agent.take(),
             Self::AgentMessage(item) => item.agent.take(),
             Self::Message(item) => item.agent.take(),
@@ -132,12 +144,14 @@ impl InputItem {
             Self::WebSearchCall(item) => item.agent.take(),
             Self::McpCall(item) => item.agent.take(),
             Self::McpListTools(item) => item.agent.take(),
+            Self::McpApprovalRequest(item) => item.agent.take(),
             Self::Reasoning(item) => item.agent.take(),
             Self::Compaction(item) => item.agent.take(),
             Self::FunctionCallOutput(_)
             | Self::CustomToolCallOutput(_)
             | Self::ShellCallOutput(_)
             | Self::ComputerCallOutput(_)
+            | Self::McpApprovalResponse(_)
             | Self::ItemReference { .. }
             | Self::CompactionTrigger => None,
         }

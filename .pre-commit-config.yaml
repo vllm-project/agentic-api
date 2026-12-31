@@ -2,6 +2,7 @@ exclude: 'build/|target/'
 minimum_pre_commit_version: 4.4.0
 default_language_version:
     python: python3.12
+default_install_hook_types: [pre-commit, commit-msg]
 
 repos:
 -   repo: https://github.com/pre-commit/pre-commit-hooks
@@ -65,6 +66,11 @@ repos:
         additional_dependencies: *rust_size_dependencies
         files: '^(scripts/(check_storage_boundaries.py|check_rust_file_sizes.py|tests/test_storage_boundaries.py)|\.pre-commit-config.yaml)$'
         pass_filenames: false
+    -   id: signed-off-by
+        name: DCO sign-off
+        language: python
+        entry: python scripts/check_signed_off.py
+        stages: [commit-msg]
 
 ci:
     skip: [rustfmt]

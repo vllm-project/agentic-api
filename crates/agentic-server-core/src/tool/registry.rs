@@ -1,4 +1,5 @@
 mod client_action;
+mod history;
 mod hosted_search;
 mod mcp_listing;
 
@@ -26,6 +27,7 @@ use super::shell::insert_shell_entry;
 use super::web_fetch::insert_web_fetch_entry;
 use super::web_search::insert_web_search_entry;
 use super::{CodexNamespaceHandler, McpHandler, NamespaceMap, ToolError, ToolOutput};
+use history::{insert_history_entries, insert_memory_entries};
 use hosted_search::insert_tool_search_entry;
 
 use crate::types::io::ResponsesInput;
@@ -57,6 +59,8 @@ pub enum ToolType {
     WebFetch,
     FileSearch,
     CodeInterpreter,
+    History,
+    Memory,
 }
 
 impl ToolType {
@@ -74,6 +78,8 @@ impl ToolType {
             Self::WebFetch => "web fetch tool",
             Self::FileSearch => "file search tool",
             Self::CodeInterpreter => "code interpreter tool",
+            Self::History => "history tool",
+            Self::Memory => "memory tool",
         }
     }
 
@@ -351,7 +357,7 @@ impl ToolRegistry {
                     }
                     for discovered in handlers {
                         insert_unique_tool_entries(&mut entries, |resolved| {
-                            insert_discovered_mcp_entry(resolved, discovered);
+                            insert_discovered_mcp_entry(resolved, discovered, p.require_approval.as_ref());
                         })?;
                     }
                 }
@@ -362,6 +368,8 @@ impl ToolRegistry {
                 }
                 ToolDeclaration::WebFetch(p) => insert_web_fetch_binding(&mut entries, executors, p)?,
                 ToolDeclaration::FileSearch(p) => file_search::insert_file_search_binding(&mut entries, executors, p)?,
+                ToolDeclaration::History(_) => insert_unique_tool_entries(&mut entries, insert_history_entries)?,
+                ToolDeclaration::Memory(_) => insert_unique_tool_entries(&mut entries, insert_memory_entries)?,
                 ToolDeclaration::CodeInterpreter(param) => {
                     insert_code_interpreter_entry(&mut entries, executors, param)?;
                 }
@@ -473,19 +481,8 @@ impl ToolRegistry {
         let entry = self.entries.get(TOOL_SEARCH_NAME).ok_or_else(|| {
             ToolError::Config("prepared tool-search declaration is missing from the private registry".to_owned())
         })?;
-        let valid = match entry.tool_type {
-            ToolType::ToolSearch => matches!(entry.ownership, ToolOwnership::Client | ToolOwnership::Gateway(Some(_))),
-            ToolType::Function
-            | ToolType::Custom
-            | ToolType::Shell
-            | ToolType::Computer
-            | ToolType::CodexNamespace
-            | ToolType::Mcp
-            | ToolType::WebSearch
-            | ToolType::WebFetch
-            | ToolType::FileSearch
-            | ToolType::CodeInterpreter => false,
-        };
+        let valid = entry.tool_type == ToolType::ToolSearch
+            && matches!(entry.ownership, ToolOwnership::Client | ToolOwnership::Gateway(Some(_)));
         if !valid {
             return Err(ToolError::Config(
                 "prepared tool-search declaration has invalid private registry ownership".to_owned(),
@@ -758,7 +755,7 @@ mod tests {
                 "tools": [{"type": "function", "name": "run"}]
             },
             {"type": "custom", "name": "freeform"},
-            {"type": "future_tool", "opaque": true}
+            {"type": "unknown", "opaque": true}
         ]))
         .expect("mixed tool declarations")
         .into_iter()

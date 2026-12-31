@@ -3,6 +3,10 @@ use crate::types::io::OutputItem;
 /// The type of an output item received during streaming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SSEItemType {
+    CreateSubagentCall,
+    SendSubagentInputCall,
+    WaitForSubagentsCall,
+    InterruptSubagentCall,
     MultiAgentCall,
     MultiAgentCallOutput,
     AgentMessage,
@@ -33,6 +37,10 @@ impl SSEItemType {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::CreateSubagentCall => "create_subagent_call",
+            Self::SendSubagentInputCall => "send_subagent_input_call",
+            Self::WaitForSubagentsCall => "wait_for_subagents_call",
+            Self::InterruptSubagentCall => "interrupt_subagent_call",
             Self::MultiAgentCall => "multi_agent_call",
             Self::MultiAgentCallOutput => "multi_agent_call_output",
             Self::AgentMessage => "agent_message",
@@ -65,6 +73,10 @@ impl std::str::FromStr for SSEItemType {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
+            "create_subagent_call" => Ok(Self::CreateSubagentCall),
+            "send_subagent_input_call" => Ok(Self::SendSubagentInputCall),
+            "wait_for_subagents_call" => Ok(Self::WaitForSubagentsCall),
+            "interrupt_subagent_call" => Ok(Self::InterruptSubagentCall),
             "multi_agent_call" => Ok(Self::MultiAgentCall),
             "multi_agent_call_output" => Ok(Self::MultiAgentCallOutput),
             "agent_message" => Ok(Self::AgentMessage),
@@ -106,10 +118,14 @@ impl TryFrom<&OutputItem> for SSEItemType {
             OutputItem::ComputerCall(_) => Ok(Self::ComputerCall),
             OutputItem::Reasoning(_) => Ok(Self::Reasoning),
             OutputItem::Compaction(_) => Ok(Self::Compaction),
+            OutputItem::CreateSubagentCall(_) => Ok(Self::CreateSubagentCall),
+            OutputItem::SendSubagentInputCall(_) => Ok(Self::SendSubagentInputCall),
+            OutputItem::WaitForSubagentsCall(_) => Ok(Self::WaitForSubagentsCall),
+            OutputItem::InterruptSubagentCall(_) => Ok(Self::InterruptSubagentCall),
             OutputItem::MultiAgentCall(_) => Ok(Self::MultiAgentCall),
             OutputItem::MultiAgentCallOutput(_) => Ok(Self::MultiAgentCallOutput),
             OutputItem::AgentMessage(_) => Ok(Self::AgentMessage),
-            OutputItem::Unknown => Err(()),
+            OutputItem::McpApprovalRequest(_) | OutputItem::Unknown => Err(()),
         }
     }
 }

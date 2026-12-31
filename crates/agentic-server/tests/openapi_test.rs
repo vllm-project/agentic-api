@@ -101,6 +101,7 @@ async fn responses_capability_parameter_schemas_match_typed_decoding() {
         serde_json::json!({"top_logprobs":-1,"reasoning":{"effort":"none"},"service_tier":"fast"}),
         serde_json::json!({"top_logprobs":21,"reasoning":{"effort":"minimal"},"service_tier":"ultrafast"}),
         serde_json::json!({"reasoning":{"effort":"max"},"service_tier":"scale"}),
+        serde_json::json!({"presence_penalty":0.5,"frequency_penalty":null}),
     ] {
         let mut wire = serde_json::json!({"model":"test-model","input":"hi"});
         wire.as_object_mut()
@@ -112,6 +113,8 @@ async fn responses_capability_parameter_schemas_match_typed_decoding() {
     for fields in [
         serde_json::json!({"top_logprobs":"3"}),
         serde_json::json!({"top_logprobs":1.5}),
+        serde_json::json!({"presence_penalty":"0.5"}),
+        serde_json::json!({"frequency_penalty":"0.5"}),
         serde_json::json!({"reasoning":{"effort":"hgih"}}),
         serde_json::json!({"service_tier":"custom"}),
     ] {
@@ -178,6 +181,21 @@ async fn openapi_json_returns_valid_spec() {
 }
 
 const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
+    ("get", "/v1/agents/history_stores"),
+    ("post", "/v1/agents/history_stores"),
+    ("get", "/v1/agents/history_stores/{store_id}"),
+    ("post", "/v1/agents/history_stores/{store_id}"),
+    ("delete", "/v1/agents/history_stores/{store_id}"),
+    ("get", "/v1/agents/history_stores/{store_id}/sessions"),
+    ("get", "/v1/agents/memory_stores"),
+    ("post", "/v1/agents/memory_stores"),
+    ("get", "/v1/agents/memory_stores/{store_id}"),
+    ("post", "/v1/agents/memory_stores/{store_id}"),
+    ("get", "/v1/agents/memory_stores/{store_id}/notes"),
+    ("post", "/v1/agents/memory_stores/{store_id}/notes"),
+    ("get", "/v1/agents/memory_stores/{store_id}/notes/{note_id}"),
+    ("post", "/v1/agents/memory_stores/{store_id}/notes/{note_id}"),
+    ("delete", "/v1/agents/memory_stores/{store_id}/notes/{note_id}"),
     ("get", "/v1/agents/sessions"),
     ("post", "/v1/agents/sessions"),
     ("get", "/v1/agents/sessions/{id}"),
@@ -189,6 +207,12 @@ const PUBLIC_API_OPERATIONS: &[(&str, &str)] = &[
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}"),
     ("get", "/v1/agents/sessions/{id}/items"),
     ("get", "/v1/agents/sessions/{id}/turns/{turn_id}/items"),
+    ("get", "/v1/agents/sessions/{id}/subagents"),
+    ("get", "/v1/agents/sessions/{id}/subagents/{subagent_id}/items"),
+    (
+        "get",
+        "/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items",
+    ),
     ("get", "/v1/files"),
     ("post", "/v1/files"),
     ("get", "/v1/files/{file_id}"),

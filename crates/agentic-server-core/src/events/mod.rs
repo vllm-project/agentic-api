@@ -4,8 +4,8 @@ mod sse;
 pub mod types;
 mod validate;
 
-pub(crate) use normalize::normalize_sse_data_checked;
 pub use normalize::normalize_sse_line;
+pub(crate) use normalize::{normalize_sse_data_checked, response_sampling};
 pub use sse::{ClassifiedSseLine, SseLine};
 pub use types::{EventFrame, EventPayload, SSEEventType, SSEItemType, WireEvent};
 pub(crate) use validate::{

@@ -16,12 +16,16 @@ use crate::tool::ToolSearchHandler;
 use crate::types::{
     agent::{AgentCompletion, AgentTurnKey},
     client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration},
-    io::output::MessagePhase,
-    io::{MultiAgentAction, OutputItem, OutputMessageContent, ResponsesInput},
+    io::{InOutItem, InputItem, MultiAgentAction, OutputItem, ResponsesInput, input::FunctionToolResultMessage},
     request_response::IncompleteDetails,
     tools::ToolSearchStatus,
 };
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::mem;
+
+/// The error `OpenAI` records when a subagent's client tool call cannot be answered.
+const DYNAMIC_TOOL_FAILURE: &str = "Dynamic tool call failed";
 
 use super::{
     CompletedRound, CompletedWork, MAX_RUN_ROUNDS, MultiAgentRun, call_error, invalid, mail_input, registry_error,
@@ -157,9 +161,12 @@ impl MultiAgentRun {
                 let result = turn.run_round(0, &budget).await?;
                 let execution = turn.execution_state();
                 let tool_search = agent.tool_search_state().cloned();
+                let tool_failures = mem::take(&mut agent.tool_failures);
                 let (ctx, _) = agent.into_parts();
                 Ok(CompletedWork::Round(Box::new(CompletedRound {
                     source,
+                    new_input_items: ctx.new_input_items,
+                    tool_failures,
                     result,
                     execution,
                     request: ctx.enriched_request,
@@ -184,11 +191,13 @@ impl MultiAgentRun {
         let completed = match completion.outcome {
             AgentTaskOutcome::Finished(Ok(round)) => round,
             AgentTaskOutcome::Interrupted => {
-                self.registry
-                    .settle_turn(&turn, &AgentCompletion::Interrupted)
+                self.contexts
+                    .get_mut(&turn.agent)
+                    .expect("interrupted task has an owner")
+                    .compacting = false;
+                self.interrupted.remove(&turn);
+                self.settle_turn(&turn, &AgentCompletion::Interrupted)
                     .map_err(registry_error)?;
-                // The interrupted turn frees a subagent slot.
-                self.resume_unread_agents();
                 return Ok(());
             }
             AgentTaskOutcome::Finished(Err(error)) => {
@@ -246,14 +255,26 @@ impl MultiAgentRun {
     ) -> ExecutorResult<()> {
         let CompletedRound {
             source,
+            new_input_items,
+            tool_failures,
             result: RoundResult { mut payload, decision },
             execution,
             request,
             tool_search,
         } = completed;
+        if let Some(session) = &mut self.session {
+            session.usage(turn, payload.usage);
+            if turn.agent.is_root() {
+                pipeline.request.new_input_items.extend(new_input_items);
+            } else {
+                session.record_tool_outputs(turn.clone(), new_input_items);
+            }
+            pipeline.tool_failures.extend(tool_failures);
+        }
         accumulate_usage(&mut self.payload.usage, payload.usage.take());
         if turn.agent.is_root() {
             self.payload.service_tier = payload.service_tier.take();
+            self.payload.standard_fields.sampling = payload.standard_fields.sampling;
         }
         self.registry
             .set_phase(turn, AgentPhase::Runnable)
@@ -273,31 +294,16 @@ impl MultiAgentRun {
             context.stored.loaded_tools = state.into_public_metadata().loaded_tools;
         }
         context.stored.rounds += 1;
-        let client_calls = self.register_client_calls(turn, &payload.output)?;
+        let client_calls = self.register_client_calls(turn, &payload.output, &mut pipeline.tool_failures)?;
         let has_client_calls = client_calls.synchronous;
-        let mut collaboration = false;
-        let mut final_answer = String::new();
-        let mut has_final_answer = false;
-        for mut item in payload.output {
-            if let OutputItem::FunctionCall(call) = &item
-                && let Some(action) = MultiAgentAction::from_tool_name(&call.name)
-            {
-                collaboration = true;
-                self.action(turn, action, call.clone(), pipeline).await?;
-                continue;
-            }
-            if let OutputItem::Message(message) = &mut item {
-                if matches!(decision, RoundDecision::Done) && !collaboration && !has_client_calls {
-                    message.phase = Some(MessagePhase::FinalAnswer);
-                }
-                if message.phase == Some(MessagePhase::FinalAnswer) {
-                    has_final_answer = true;
-                    final_answer.extend(message.content.iter().map(OutputMessageContent::text));
-                }
-            }
-            item.set_agent(attribution(&turn.agent));
-            self.publish(item, pipeline).await?;
-        }
+        let (collaboration, final_answer) = self
+            .publish_round_output(
+                turn,
+                payload.output,
+                matches!(decision, RoundDecision::Done) && !has_client_calls,
+                pipeline,
+            )
+            .await?;
         pipeline.relay_mut().finish_agent_source(&source);
         if self.interrupted.remove(turn) {
             self.settle_turn(turn, &AgentCompletion::Interrupted)
@@ -305,9 +311,7 @@ impl MultiAgentRun {
             return Ok(());
         }
         if has_client_calls {
-            self.registry
-                .set_phase(turn, AgentPhase::WaitingForClientOutputs)
-                .map_err(registry_error)?;
+            self.park_client_calls(turn, pipeline).await?;
         } else if matches!(decision, RoundDecision::UpstreamTerminal | RoundDecision::Incomplete(_)) {
             if turn.agent.is_root() {
                 self.payload.status = payload.status;
@@ -325,10 +329,11 @@ impl MultiAgentRun {
             .map_err(registry_error)?;
         } else if !collaboration
             && matches!(decision, RoundDecision::Done)
-            && (has_final_answer || client_calls.asynchronous)
+            && (final_answer.is_some() || client_calls.asynchronous)
         {
             // An async-only round is `Done` only at the async continuation cap or the last round. It
             // finishes the turn, with the calls pending, as it completes a single-agent response.
+            let final_answer = final_answer.unwrap_or_default();
             self.contexts
                 .get_mut(&turn.agent)
                 .expect("agent exists")
@@ -344,14 +349,18 @@ impl MultiAgentRun {
     }
 
     /// Registers this round's client calls for output routing. A synchronous call makes the agent
-    /// wait for client outputs; an async call does not.
+    /// wait for client outputs; an async call does not. A hidden session subagent has no client to
+    /// answer a function call, so the call fails at once, as `OpenAI` records a failed dynamic tool call.
     pub(super) fn register_client_calls(
         &mut self,
         turn: &AgentTurnKey,
         output: &[OutputItem],
+        tool_failures: &mut HashMap<String, String>,
     ) -> ExecutorResult<RegisteredClientCalls> {
+        let hidden = self.session.is_some() && !turn.agent.is_root();
         let context = &self.contexts[&turn.agent];
         let mut registrations = Vec::new();
+        let mut failed = Vec::new();
         for item in output {
             if !context.execution.requires_client_action(item) {
                 continue;
@@ -372,6 +381,16 @@ impl MultiAgentRun {
                 }
                 _ => continue,
             };
+            if hidden && kind == ClientCallKind::Function {
+                tool_failures.insert(call_id.to_owned(), DYNAMIC_TOOL_FAILURE.into());
+                failed.push(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                    id: None,
+                    status: None,
+                    call_id: call_id.to_owned(),
+                    output: String::from(DYNAMIC_TOOL_FAILURE).into(),
+                }));
+                continue;
+            }
             registrations.push(ClientCallRegistration {
                 call_id: ClientCallId::try_from(call_id.to_owned()).map_err(|error| invalid(&error.to_string()))?,
                 owner: ClientCallOwner {
@@ -380,6 +399,16 @@ impl MultiAgentRun {
                     async_execution,
                 },
             });
+        }
+        if let Some(session) = &mut self.session
+            && !failed.is_empty()
+        {
+            session.record_tool_outputs(turn.clone(), failed.iter().cloned().map(InOutItem::Input).collect());
+            let context = self
+                .contexts
+                .get_mut(&turn.agent)
+                .expect("completed work has a canonical context");
+            context.stored.history.extend(failed);
         }
         self.pending
             .register_calls(&self.registry, &registrations)

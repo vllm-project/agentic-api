@@ -83,6 +83,11 @@ impl InputItem {
     pub(crate) fn id(&self) -> Option<&str> {
         match self {
             Self::MultiAgentCall(item) => item.id.as_deref(),
+            Self::CreateSubagentCall(item) => Some(&item.id),
+            Self::SendSubagentInputCall(item) => Some(&item.id),
+            Self::WaitForSubagentsCall(item) => Some(&item.id),
+            Self::InterruptSubagentCall(item) => Some(&item.id),
+
             Self::MultiAgentCallOutput(item) => item.id.as_deref(),
             Self::AgentMessage(item) => item.id.as_deref(),
             Self::Message(item) => item.id.as_deref(),
@@ -98,6 +103,8 @@ impl InputItem {
             Self::ComputerCallOutput(item) => item.id.as_deref(),
             Self::Reasoning(item) => Some(&item.id),
             Self::McpListTools(item) => Some(&item.id),
+            Self::McpApprovalRequest(item) => Some(&item.id),
+            Self::McpApprovalResponse(item) => item.id.as_deref(),
             Self::Compaction(item) => item.id.as_deref(),
             Self::FileSearchCall(item) => Some(&item.id),
             Self::WebSearchCall(item) => Some(&item.id),
@@ -116,6 +123,11 @@ impl OutputItem {
     pub fn id(&self) -> Option<&str> {
         match self {
             Self::MultiAgentCall(item) => Some(&item.id),
+            Self::CreateSubagentCall(item) => Some(&item.id),
+            Self::SendSubagentInputCall(item) => Some(&item.id),
+            Self::WaitForSubagentsCall(item) => Some(&item.id),
+            Self::InterruptSubagentCall(item) => Some(&item.id),
+
             Self::MultiAgentCallOutput(item) => Some(&item.id),
             Self::AgentMessage(item) => Some(&item.id),
             Self::Message(item) => Some(&item.id),
@@ -131,6 +143,7 @@ impl OutputItem {
             Self::WebSearchCall(item) => Some(&item.id),
             Self::McpCall(item) => Some(&item.id),
             Self::McpListTools(item) => Some(&item.id),
+            Self::McpApprovalRequest(item) => Some(&item.id),
             Self::Reasoning(item) => Some(&item.id),
             Self::Compaction(item) => item.id.as_deref(),
             Self::Unknown => None,
@@ -156,6 +169,11 @@ impl InOutItem {
         match self {
             Self::Input(input) => match input {
                 InputItem::MultiAgentCall(_) => Some(&["mac_"]),
+                InputItem::CreateSubagentCall(_)
+                | InputItem::SendSubagentInputCall(_)
+                | InputItem::WaitForSubagentsCall(_)
+                | InputItem::InterruptSubagentCall(_) => Some(&["call_"]),
+
                 InputItem::MultiAgentCallOutput(_) => Some(&["maco_"]),
                 InputItem::AgentMessage(_) => Some(&["amsg_"]),
                 InputItem::Message(_) => Some(&["msg_"]),
@@ -169,6 +187,8 @@ impl InOutItem {
                 InputItem::ComputerCallOutput(_) => Some(&["cuo_"]),
                 InputItem::Reasoning(_) => Some(&["rs_"]),
                 InputItem::McpListTools(_) => Some(&["mcpl_"]),
+                InputItem::McpApprovalRequest(_) => Some(&["mcpr_"]),
+                InputItem::McpApprovalResponse(_) => Some(&["mcpa_"]),
                 InputItem::Compaction(_) => Some(&["cmp_"]),
                 InputItem::FileSearchCall(_) => Some(&["fs_"]),
                 InputItem::WebSearchCall(_) => Some(&["ws_"]),
@@ -179,6 +199,11 @@ impl InOutItem {
             },
             Self::Output(output) => match output {
                 OutputItem::MultiAgentCall(_) => Some(&["mac_"]),
+                OutputItem::CreateSubagentCall(_)
+                | OutputItem::SendSubagentInputCall(_)
+                | OutputItem::WaitForSubagentsCall(_)
+                | OutputItem::InterruptSubagentCall(_) => Some(&["call_"]),
+
                 OutputItem::MultiAgentCallOutput(_) => Some(&["maco_"]),
                 OutputItem::AgentMessage(_) => Some(&["amsg_"]),
                 OutputItem::Message(_) => Some(&["msg_"]),
@@ -193,6 +218,7 @@ impl InOutItem {
                 OutputItem::WebSearchCall(_) => Some(&["ws_"]),
                 OutputItem::McpCall(_) => Some(&["mcp_"]),
                 OutputItem::McpListTools(_) => Some(&["mcpl_"]),
+                OutputItem::McpApprovalRequest(_) => Some(&["mcpr_"]),
                 OutputItem::Reasoning(_) => Some(&["rs_"]),
                 OutputItem::Compaction(_) => Some(&["cmp_"]),
                 OutputItem::Unknown => None,
@@ -274,6 +300,11 @@ impl InOutItem {
         match self {
             Self::Input(item) => match item {
                 InputItem::MultiAgentCall(item) => item.id = Some(id),
+                InputItem::CreateSubagentCall(item) => item.id = id,
+                InputItem::SendSubagentInputCall(item) => item.id = id,
+                InputItem::WaitForSubagentsCall(item) => item.id = id,
+                InputItem::InterruptSubagentCall(item) => item.id = id,
+
                 InputItem::MultiAgentCallOutput(item) => item.id = Some(id),
                 InputItem::AgentMessage(item) => item.id = Some(id),
                 InputItem::Message(item) => item.id = Some(id),
@@ -290,6 +321,8 @@ impl InOutItem {
                 InputItem::CustomToolCall(item) => item.id = id,
                 InputItem::Reasoning(item) => item.id = id,
                 InputItem::McpListTools(item) => item.id = id,
+                InputItem::McpApprovalRequest(item) => item.id = id,
+                InputItem::McpApprovalResponse(item) => item.id = Some(id),
                 InputItem::FileSearchCall(item) => item.id = id,
                 InputItem::WebSearchCall(item) => item.id = id,
                 InputItem::McpCall(item) => item.id = id,
@@ -299,6 +332,11 @@ impl InOutItem {
             },
             Self::Output(item) => match item {
                 OutputItem::MultiAgentCall(item) => item.id = id,
+                OutputItem::CreateSubagentCall(item) => item.id = id,
+                OutputItem::SendSubagentInputCall(item) => item.id = id,
+                OutputItem::WaitForSubagentsCall(item) => item.id = id,
+                OutputItem::InterruptSubagentCall(item) => item.id = id,
+
                 OutputItem::MultiAgentCallOutput(item) => item.id = id,
                 OutputItem::AgentMessage(item) => item.id = id,
                 OutputItem::Message(item) => item.id = id,
@@ -311,6 +349,7 @@ impl InOutItem {
                 OutputItem::WebSearchCall(item) => item.id = id,
                 OutputItem::McpCall(item) => item.id = id,
                 OutputItem::McpListTools(item) => item.id = id,
+                OutputItem::McpApprovalRequest(item) => item.id = id,
                 OutputItem::Reasoning(item) => item.id = id,
                 OutputItem::ShellCall(item) => item.id = Some(id),
                 OutputItem::ComputerCall(item) => item.id = Some(id),

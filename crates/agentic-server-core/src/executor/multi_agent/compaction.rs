@@ -112,7 +112,7 @@ impl CompactionResult {
         &self.agent
     }
     pub(in crate::executor) fn usage(&self) -> ResponseUsage {
-        self.window.usage
+        self.window.inference.usage
     }
 
     /// Apply a current result and return the exact checkpoint committed, or leave history untouched when stale.
@@ -132,6 +132,8 @@ impl CompactionResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::executor::compaction::SummaryInference;
+
     #[test]
     fn stale_summary_preserves_history_and_applied_summary_preserves_suffix() {
         let result = || CompactionResult {
@@ -145,8 +147,7 @@ mod tests {
                     id: Some("cmp_new".into()),
                     encrypted_content: "summary".into(),
                 },
-                usage: ResponseUsage::default(),
-                service_tier: None,
+                inference: SummaryInference::default(),
             }),
             carried: Vec::new(),
         };

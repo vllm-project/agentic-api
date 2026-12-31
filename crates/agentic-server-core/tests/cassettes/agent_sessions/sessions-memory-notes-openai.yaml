@@ -1,0 +1,2886 @@
+turns:
+- scenario: note-lifecycle
+  filename: t1
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Note lifecycle
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1b81bd5881919028b669e87f20f5
+      created_at: 1798052737
+      name: Note lifecycle
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-lifecycle
+  filename: t2
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/list-empty
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data: []
+      first_id: null
+      last_id: null
+      has_more: false
+- scenario: note-lifecycle
+  filename: t3
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes
+    query_params: {}
+    body:
+      path: style.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052738
+      updated_at: 1798052738
+- scenario: note-lifecycle
+  filename: t4
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/retrieve
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052738
+      updated_at: 1798052738
+- scenario: note-lifecycle
+  filename: t5
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/list
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+        path: style.md
+        revision: 1
+        created_at: 1798052738
+        updated_at: 1798052738
+      first_id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      last_id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      has_more: false
+- scenario: note-lifecycle
+  filename: t6
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use metric units and Celsius.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units and Celsius.
+      revision: 2
+      created_at: 1798052738
+      updated_at: 1798052742
+- scenario: note-lifecycle
+  filename: t7
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use metric units and Celsius.
+      expected_revision: 2
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update-same-content
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units and Celsius.
+      revision: 3
+      created_at: 1798052738
+      updated_at: 1798052746
+- scenario: note-lifecycle
+  filename: t8
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use imperial units.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/stale-update
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-lifecycle
+  filename: t9
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use imperial units.
+      expected_revision: 8
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/future-update
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-lifecycle
+  filename: t10
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use imperial units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update-without-revision
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''expected_revision''.'
+        param: expected_revision
+- scenario: note-lifecycle
+  filename: t11
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      expected_revision: 3
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update-without-content
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''content''.'
+        param: content
+- scenario: note-lifecycle
+  filename: t12
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use metric units and Celsius.
+      path: units.md
+      expected_revision: 3
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update-path
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''path''.'
+        param: path
+- scenario: note-lifecycle
+  filename: t13
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/retrieve-updated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units and Celsius.
+      revision: 3
+      created_at: 1798052738
+      updated_at: 1798052746
+- scenario: note-lifecycle
+  filename: t14
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/stale-delete
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-lifecycle
+  filename: t15
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/delete-without-revision
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Missing required parameter: ''expected_revision''.'
+        param: expected_revision
+- scenario: note-lifecycle
+  filename: t16
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params:
+      expected_revision: '3'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      deleted: true
+- scenario: note-lifecycle
+  filename: t17
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params:
+      expected_revision: '3'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/delete-again
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      deleted: true
+- scenario: note-lifecycle
+  filename: t18
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/retrieve-deleted
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-lifecycle
+  filename: t19
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes/note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+    query_params: {}
+    body:
+      content: Use metric units and Celsius.
+      expected_revision: 3
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/update-deleted
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-lifecycle
+  filename: t20
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes
+    query_params: {}
+    body:
+      path: style.md
+      content: Use metric units and Celsius.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/recreate
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      path: style.md
+      content: Use metric units and Celsius.
+      revision: 5
+      created_at: 1798052738
+      updated_at: 1798052756
+- scenario: note-lifecycle
+  filename: t21
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b81bd5881919028b669e87f20f5/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-lifecycle/list-recreated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+        path: style.md
+        revision: 5
+        created_at: 1798052738
+        updated_at: 1798052756
+      first_id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      last_id: note_ebe3cf3f1f2736a50dccc5487d2c06563b5199b6f948a0dc22ce92bf8b5e3d1f_6b2c1b81bd5881919028b669e87f20f5
+      has_more: false
+- scenario: note-paths
+  filename: t22
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: store
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1b97f53c81919c9dfdc14a74f4de
+      created_at: 1798052759
+      name: store
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-paths
+  filename: t23
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: other-store
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/create-other-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1b9842d881919a9216fee14f2265
+      created_at: 1798052760
+      name: other-store
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-paths
+  filename: t24
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: style.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/first
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+      path: style.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052760
+      updated_at: 1798052760
+- scenario: note-paths
+  filename: t25
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: style.md
+      content: Path case same.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/same
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-paths
+  filename: t26
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: Style.md
+      content: Path case case.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/case
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_0220b109f3a5a0c260623242cc43579b5abf26b706b638c0c9019422b4c1bd68_6b2c1b97f53c81919c9dfdc14a74f4de
+      path: Style.md
+      content: Path case case.
+      revision: 1
+      created_at: 1798052764
+      updated_at: 1798052764
+- scenario: note-paths
+  filename: t27
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: notes/style.md
+      content: Path case nested.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/nested
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_5e55a7943cef8d2699b3b2654d90e16ed14921eede2e2e6aad39ab5e27f5b8ae_6b2c1b97f53c81919c9dfdc14a74f4de
+      path: notes/style.md
+      content: Path case nested.
+      revision: 1
+      created_at: 1798052766
+      updated_at: 1798052766
+- scenario: note-paths
+  filename: t28
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: /style.md
+      content: Path case leading-slash.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/leading-slash
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: A note needs a relative file path without empty, '.' or '..' components
+        param: null
+- scenario: note-paths
+  filename: t29
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: ./style.md
+      content: Path case dot-segment.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/dot-segment
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: A note needs a relative file path without empty, '.' or '..' components
+        param: null
+- scenario: note-paths
+  filename: t30
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: notes/../style.md
+      content: Path case parent-segment.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/parent-segment
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: A note needs a relative file path without empty, '.' or '..' components
+        param: null
+- scenario: note-paths
+  filename: t31
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: style.md/
+      content: Path case trailing-slash.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/trailing-slash
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: A note needs a relative file path without empty, '.' or '..' components
+        param: null
+- scenario: note-paths
+  filename: t32
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: ''
+      content: Path case empty.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/empty
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: A note needs a relative file path without empty, '.' or '..' components
+        param: null
+- scenario: note-paths
+  filename: t33
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body:
+      path: ' '
+      content: Path case blank.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/blank
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_853aabb8b721e7f7744ca932164592c5cee675dbe5f070076a601111c8f5786e_6b2c1b97f53c81919c9dfdc14a74f4de
+      path: ' '
+      content: Path case blank.
+      revision: 1
+      created_at: 1798052770
+      updated_at: 1798052770
+- scenario: note-paths
+  filename: t34
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b97f53c81919c9dfdc14a74f4de/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/list
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_0220b109f3a5a0c260623242cc43579b5abf26b706b638c0c9019422b4c1bd68_6b2c1b97f53c81919c9dfdc14a74f4de
+        path: Style.md
+        revision: 1
+        created_at: 1798052764
+        updated_at: 1798052764
+      - id: note_5e55a7943cef8d2699b3b2654d90e16ed14921eede2e2e6aad39ab5e27f5b8ae_6b2c1b97f53c81919c9dfdc14a74f4de
+        path: notes/style.md
+        revision: 1
+        created_at: 1798052766
+        updated_at: 1798052766
+      - id: note_853aabb8b721e7f7744ca932164592c5cee675dbe5f070076a601111c8f5786e_6b2c1b97f53c81919c9dfdc14a74f4de
+        path: ' '
+        revision: 1
+        created_at: 1798052770
+        updated_at: 1798052770
+      - id: note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+        path: style.md
+        revision: 1
+        created_at: 1798052760
+        updated_at: 1798052760
+      first_id: note_0220b109f3a5a0c260623242cc43579b5abf26b706b638c0c9019422b4c1bd68_6b2c1b97f53c81919c9dfdc14a74f4de
+      last_id: note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+      has_more: false
+- scenario: note-paths
+  filename: t35
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b9842d881919a9216fee14f2265/notes
+    query_params: {}
+    body:
+      path: style.md
+      content: Other store.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/same-in-other-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_e899b8a0cd15d706f65f7d0c11154fb797b9ba9b4b01996760ad6b6418360b6b_6b2c1b9842d881919a9216fee14f2265
+      path: style.md
+      content: Other store.
+      revision: 1
+      created_at: 1798052773
+      updated_at: 1798052773
+- scenario: note-paths
+  filename: t36
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1b9842d881919a9216fee14f2265/notes/note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/retrieve-through-other-store
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-paths
+  filename: t37
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1b9842d881919a9216fee14f2265/notes/note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+    query_params: {}
+    body:
+      content: Wrong store.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/update-through-other-store
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-paths
+  filename: t38
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1b9842d881919a9216fee14f2265/notes/note_d35deb67f7d3096f761457e0746f3fd5f572e9decf62dd05fb21b9aae5b0524a_6b2c1b97f53c81919c9dfdc14a74f4de
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-paths/delete-through-other-store
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-pages
+  filename: t39
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Note pages
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1ba95fe8819184016870bff4f5f8
+      created_at: 1798052777
+      name: Note pages
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-pages
+  filename: t40
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params: {}
+    body:
+      path: b.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/create-b
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+      path: b.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052778
+      updated_at: 1798052778
+- scenario: note-pages
+  filename: t41
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params: {}
+    body:
+      path: c.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/create-c
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      path: c.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052780
+      updated_at: 1798052780
+- scenario: note-pages
+  filename: t42
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params: {}
+    body:
+      path: a.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/create-a
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      path: a.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052783
+      updated_at: 1798052783
+- scenario: note-pages
+  filename: t43
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/list
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+        path: c.md
+        revision: 1
+        created_at: 1798052780
+        updated_at: 1798052780
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t44
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      limit: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/one-by-one-1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+        path: c.md
+        revision: 1
+        created_at: 1798052780
+        updated_at: 1798052780
+      first_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: true
+- scenario: note-pages
+  filename: t45
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      limit: '1'
+      after: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/one-by-one-2
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      first_id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: true
+- scenario: note-pages
+  filename: t46
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      limit: '1'
+      after: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/one-by-one-3
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t47
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      order: asc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/order-asc
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+        path: c.md
+        revision: 1
+        created_at: 1798052780
+        updated_at: 1798052780
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t48
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      order: desc
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/order-desc
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+        path: c.md
+        revision: 1
+        created_at: 1798052780
+        updated_at: 1798052780
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t49
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      order: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/order-invalid
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+        path: c.md
+        revision: 1
+        created_at: 1798052780
+        updated_at: 1798052780
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t50
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      after: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/after-live
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t51
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes/note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/delete-cursor
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+      deleted: true
+- scenario: note-pages
+  filename: t52
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      after: note_1c032828a1e8be39d11861b5aae83dfc95d89e4fc1fa6604d7ae1ec391daf915_6b2c1ba95fe8819184016870bff4f5f8
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/after-deleted
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+        path: b.md
+        revision: 1
+        created_at: 1798052778
+        updated_at: 1798052778
+      - id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+        path: a.md
+        revision: 1
+        created_at: 1798052783
+        updated_at: 1798052783
+      first_id: note_849f7b36b6cf59ac82f6e2939cc6cc6aa53e3c4b232db69206d9ca8cf3328284_6b2c1ba95fe8819184016870bff4f5f8
+      last_id: note_effaa12be6cf265362aba499dcf876feb2a1a7c811376060007d503ac7df8300_6b2c1ba95fe8819184016870bff4f5f8
+      has_more: false
+- scenario: note-pages
+  filename: t53
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      after: note_missing
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/after-missing
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: Invalid note cursor.
+        param: after
+- scenario: note-pages
+  filename: t54
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      limit: '0'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/limit-zero
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''limit'': integer below minimum value. Expected a value
+          >= 1, but got 0 instead.'
+        param: limit
+- scenario: note-pages
+  filename: t55
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1ba95fe8819184016870bff4f5f8/notes
+    query_params:
+      limit: '101'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-pages/limit-large
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''limit'': integer above maximum value. Expected a value
+          <= 100, but got 101 instead.'
+        param: limit
+- scenario: note-conflicts
+  filename: t56
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Note conflicts
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1bc1f2148191881b453ea9156617
+      created_at: 1798052801
+      name: Note conflicts
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-conflicts
+  filename: t57
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes
+    query_params: {}
+    body:
+      path: shared.md
+      content: Created by one.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/create-one
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      path: shared.md
+      content: Created by one.
+      revision: 1
+      created_at: 1798052802
+      updated_at: 1798052802
+- scenario: note-conflicts
+  filename: t58
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes
+    query_params: {}
+    body:
+      path: shared.md
+      content: Created by two.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/create-two
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-conflicts
+  filename: t59
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/list-created
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+        path: shared.md
+        revision: 1
+        created_at: 1798052802
+        updated_at: 1798052802
+      first_id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      last_id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      has_more: false
+- scenario: note-conflicts
+  filename: t60
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params: {}
+    body:
+      content: Updated by one.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/update-one
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-conflicts
+  filename: t61
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params: {}
+    body:
+      content: Updated by two.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/update-two
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      path: shared.md
+      content: Updated by two.
+      revision: 2
+      created_at: 1798052802
+      updated_at: 1798052805
+- scenario: note-conflicts
+  filename: t62
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/retrieve-updated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      path: shared.md
+      content: Updated by two.
+      revision: 2
+      created_at: 1798052802
+      updated_at: 1798052805
+- scenario: note-conflicts
+  filename: t63
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params: {}
+    body:
+      content: Updated by one again.
+      expected_revision: 2
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/update-or-delete-one
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      path: shared.md
+      content: Updated by one again.
+      revision: 3
+      created_at: 1798052802
+      updated_at: 1798052842
+- scenario: note-conflicts
+  filename: t64
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params:
+      expected_revision: '2'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/update-or-delete-two
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-conflicts
+  filename: t65
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1bc1f2148191881b453ea9156617/notes/note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-conflicts/retrieve-last
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_ccc4c06f06f9cee0c04c47291190d0797c651bc54756c7d6e00c4806e7401809_6b2c1bc1f2148191881b453ea9156617
+      path: shared.md
+      content: Updated by one again.
+      revision: 3
+      created_at: 1798052802
+      updated_at: 1798052842
+- scenario: note-retries
+  filename: t66
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Note retries
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1bed45a08191a3598656d63246ab
+      created_at: 1798052845
+      name: Note retries
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-retries
+  filename: t67
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes
+    query_params: {}
+    body:
+      path: retry.md
+      content: First attempt.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/create
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+      path: retry.md
+      content: First attempt.
+      revision: 1
+      created_at: 1798052846
+      updated_at: 1798052846
+- scenario: note-retries
+  filename: t68
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes
+    query_params: {}
+    body:
+      path: retry.md
+      content: First attempt.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/create-retry
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-create
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-retries
+  filename: t69
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes
+    query_params: {}
+    body:
+      path: retry.md
+      content: Changed.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/create-other-body
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-create
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-retries
+  filename: t70
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes/note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+    query_params: {}
+    body:
+      content: Second attempt.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/update
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-update
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+      path: retry.md
+      content: Second attempt.
+      revision: 2
+      created_at: 1798052846
+      updated_at: 1798052858
+- scenario: note-retries
+  filename: t71
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes/note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+    query_params: {}
+    body:
+      content: Second attempt.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/update-retry
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-update
+      content-type: application/json
+  response:
+    status_code: 409
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: conflict_error
+        code: conflict_error
+        message: Memory revision changed.
+        param: null
+- scenario: note-retries
+  filename: t72
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes/note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/retrieve-updated
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+      path: retry.md
+      content: Second attempt.
+      revision: 2
+      created_at: 1798052846
+      updated_at: 1798052858
+- scenario: note-retries
+  filename: t73
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes/note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+    query_params:
+      expected_revision: '2'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/delete
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+      deleted: true
+- scenario: note-retries
+  filename: t74
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1bed45a08191a3598656d63246ab/notes/note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+    query_params:
+      expected_revision: '2'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-retries/delete-retry
+      idempotency-key: memstore_6b2c1bed45a08191a3598656d63246ab-delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_013514718842eb0006b178622f1ed8f643687af847ee4ac23b6b2d5b30b83720_6b2c1bed45a08191a3598656d63246ab
+      deleted: true
+- scenario: note-validation
+  filename: t75
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Note validation
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b2c1c0a9f308191a50f7fc63984cf6f
+      created_at: 1798052874
+      name: Note validation
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-validation
+  filename: t76
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      content: No path.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-path
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''path''.'
+        param: path
+- scenario: note-validation
+  filename: t77
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: missing-content.md
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-content
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: missing_required_parameter
+        message: 'Missing required parameter: ''content''.'
+        param: content
+- scenario: note-validation
+  filename: t78
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: null-content.md
+      content: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/null-content
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''content'': expected a string, but got null instead.'
+        param: content
+- scenario: note-validation
+  filename: t79
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: number-content.md
+      content: 7
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/number-content
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''content'': expected a string, but got an integer
+          instead.'
+        param: content
+- scenario: note-validation
+  filename: t80
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: empty-content.md
+      content: ''
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/empty-content
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_5ff776a2fc00244972678393001e9e4a50eb366ea5416d5351371a37910f9224_6b2c1c0a9f308191a50f7fc63984cf6f
+      path: empty-content.md
+      content: ''
+      revision: 1
+      created_at: 1798052876
+      updated_at: 1798052876
+- scenario: note-validation
+  filename: t81
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: unknown-field.md
+      content: Text.
+      unexpected: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/unknown-field
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: unknown_parameter
+        message: 'Unknown parameter: ''unexpected''.'
+        param: unexpected
+- scenario: note-validation
+  filename: t82
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes
+    query_params: {}
+    body:
+      path: revision.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/create
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_03c79a3d3d79bfeb37d0c230895dae2cee976258d2ae4ea6ef543bf81d02a233_6b2c1c0a9f308191a50f7fc63984cf6f
+      path: revision.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798052897
+      updated_at: 1798052897
+- scenario: note-validation
+  filename: t83
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_03c79a3d3d79bfeb37d0c230895dae2cee976258d2ae4ea6ef543bf81d02a233_6b2c1c0a9f308191a50f7fc63984cf6f
+    query_params: {}
+    body:
+      content: Changed.
+      expected_revision: '1'
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/string-revision
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string instead.'
+        param: expected_revision
+- scenario: note-validation
+  filename: t84
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_03c79a3d3d79bfeb37d0c230895dae2cee976258d2ae4ea6ef543bf81d02a233_6b2c1c0a9f308191a50f7fc63984cf6f
+    query_params: {}
+    body:
+      content: Changed.
+      expected_revision: -1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/negative-revision
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: integer_below_min_value
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-validation
+  filename: t85
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_03c79a3d3d79bfeb37d0c230895dae2cee976258d2ae4ea6ef543bf81d02a233_6b2c1c0a9f308191a50f7fc63984cf6f
+    query_params: {}
+    body:
+      content: Changed.
+      expected_revision: null
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/null-revision
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_type
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got null instead.'
+        param: expected_revision
+- scenario: note-validation
+  filename: t86
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_missing
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-note-retrieve
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-validation
+  filename: t87
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_missing
+    query_params: {}
+    body:
+      content: Changed.
+      expected_revision: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-note-update
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-validation
+  filename: t88
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b2c1c0a9f308191a50f7fc63984cf6f/notes/note_missing
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-note-delete
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory note not found.
+        param: null
+- scenario: note-validation
+  filename: t89
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_missing/notes
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-store-list
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory store not found.
+        param: null
+- scenario: note-validation
+  filename: t90
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_missing/notes
+    query_params: {}
+    body:
+      path: a.md
+      content: Text.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-validation/missing-store-create
+      content-type: application/json
+  response:
+    status_code: 404
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: not_found_error
+        code: not_found_error
+        message: Memory store not found.
+        param: null
+- scenario: note-delete-validation
+  filename: t91
+  request:
+    method: POST
+    path: /v1/agents/memory_stores
+    query_params: {}
+    body:
+      name: Delete validation
+      metadata:
+        suite: agentic-api-memory
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/create-store
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: memstore_6b34cb806b308191bca2fbe55ad0e0b1
+      created_at: 1798622080
+      name: Delete validation
+      metadata:
+        suite: agentic-api-memory
+- scenario: note-delete-validation
+  filename: t92
+  request:
+    method: POST
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes
+    query_params: {}
+    body:
+      path: revision.md
+      content: Use metric units.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/create-note
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      path: revision.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798622081
+      updated_at: 1798622081
+- scenario: note-delete-validation
+  filename: t93
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t94
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t95
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t96
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t97
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/live-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t98
+  request:
+    method: GET
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/retrieve-unchanged
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      path: revision.md
+      content: Use metric units.
+      revision: 1
+      created_at: 1798622081
+      updated_at: 1798622081
+- scenario: note-delete-validation
+  filename: t99
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/delete
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+      deleted: true
+- scenario: note-delete-validation
+  filename: t100
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t101
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t102
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t103
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t104
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_3089b9c63850cfc4ae485ba1ab396429b2b75c2884955afcc30f58426fbc64f4_6b34cb806b308191bca2fbe55ad0e0b1
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/deleted-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t105
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '-1'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-negative
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -1 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t106
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: invalid
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-invalid
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t107
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '9223372036854775808'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-overflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer above maximum value. Expected
+          a value <= 9223372036854775807, but got 9223372036854775808 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t108
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '-9223372036854775809'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-underflow
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid ''expected_revision'': integer below minimum value. Expected
+          a value >= 0, but got -9223372036854775809 instead.'
+        param: expected_revision
+- scenario: note-delete-validation
+  filename: t109
+  request:
+    method: DELETE
+    path: /v1/agents/memory_stores/memstore_6b34cb806b308191bca2fbe55ad0e0b1/notes/note_missing
+    query_params:
+      expected_revision: '1.5'
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      openai-beta: agents=v1
+      authorization: Bearer ***
+      x-run-id: note-delete-validation/missing-fraction
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        type: invalid_request_error
+        code: invalid_request_error
+        message: 'Invalid type for ''expected_revision'': expected an integer, but
+          got a string value that could not be converted into an integer.'
+        param: expected_revision

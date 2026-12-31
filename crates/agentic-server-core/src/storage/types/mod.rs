@@ -1,10 +1,13 @@
 //! Domain types for storage operations.
 
+pub(crate) mod agent_input;
 pub mod agent_session;
 pub mod background;
 pub mod conversation;
 pub mod errors;
+pub(crate) mod history_store;
 pub mod item;
+pub(crate) mod memory_note;
 pub mod message_thread;
 pub mod response;
 

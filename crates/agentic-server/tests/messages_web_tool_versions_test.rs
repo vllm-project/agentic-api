@@ -175,6 +175,30 @@ async fn count_tokens_counts_every_version_as_its_basic_function_tool() {
     assert!(gateway.backend.inferences.lock().unwrap().is_empty());
 }
 
+/// Clients such as pydantic-ai send each setting left unset as `null`, which
+/// Anthropic documents as valid.
+#[tokio::test]
+async fn null_settings_are_accepted_on_both_endpoints() {
+    let gateway = spawn().await;
+    for version in every_version() {
+        let mut tool = native(version, Some(json!(["direct"])));
+        let own: &[&str] = if tool["name"] == "web_search" {
+            &["user_location"]
+        } else {
+            &["citations", "max_content_tokens"]
+        };
+        for name in ["max_uses", "allowed_domains", "blocked_domains"].iter().chain(own) {
+            tool[*name] = Value::Null;
+        }
+        for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+            let response = send(&gateway, path, &messages_request(&tool, false)).await;
+            let status = response.status();
+            let body = response.text().await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{path} {tool}: {body}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn later_versions_without_direct_calls_are_refused_with_400_on_both_endpoints() {
     let gateway = spawn().await;

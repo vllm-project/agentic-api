@@ -4,22 +4,25 @@ use crate::tool::{GatewayBinding, ToolEntry, ToolType};
 
 use super::McpDiscoveredHandler;
 use super::handler::McpServerToolSet;
-use crate::types::tools::McpToolParam;
+use crate::types::tools::{McpApprovalPolicy, McpToolParam};
 
 /// Registers one tool returned by MCP `tools/list`, keyed by its internal
 /// model-visible name while binding its typed discovered-tool parameters to
-/// the matching MCP executor.
-pub(crate) fn insert_discovered_mcp_entry(entries: &mut HashMap<String, ToolEntry>, discovered: McpDiscoveredHandler) {
+/// the matching MCP executor. `require_approval` is the declaration's policy.
+pub(crate) fn insert_discovered_mcp_entry(
+    entries: &mut HashMap<String, ToolEntry>,
+    discovered: McpDiscoveredHandler,
+    require_approval: Option<&McpApprovalPolicy>,
+) {
     let McpDiscoveredHandler { param, handler } = discovered;
+    let needs_approval = require_approval.is_some_and(|policy| policy.requires_approval(&param.tool_name));
     let server_label = param.server_label.clone();
     let internal_name = param.internal_name.clone();
+    let mut binding = GatewayBinding::new(handler, param);
+    binding.needs_approval = needs_approval;
     entries.insert(
         internal_name,
-        ToolEntry::gateway(
-            ToolType::Mcp,
-            Some(server_label),
-            Some(GatewayBinding::new(handler, param)),
-        ),
+        ToolEntry::gateway(ToolType::Mcp, Some(server_label), Some(binding)),
     );
 }
 

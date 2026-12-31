@@ -237,7 +237,30 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body, limit: NonZeroUsi
 
 #[allow(clippy::result_large_err)]
 pub(super) fn extract_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Response> {
-    serde_json::from_slice::<T>(bytes).map_err(|error| executor_error_response(ExecutorError::from(error)))
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let value = serde_path_to_error::deserialize(&mut decoder).map_err(|error| {
+        let path = error.path().to_string();
+        let message = error.inner().to_string();
+        let rejection =
+            invalid_responses_tool(&path, &message).unwrap_or_else(|| ExecutorError::from(error.into_inner()));
+        executor_error_response(rejection)
+    })?;
+    decoder.end().map_err(|error| executor_error_response(error.into()))?;
+    Ok(value)
+}
+
+/// Preserve the recorded Responses error for a tool kind outside its wire enum.
+fn invalid_responses_tool(path: &str, message: &str) -> Option<ExecutorError> {
+    let index = path.strip_prefix("tools[")?.strip_suffix("].type")?;
+    index.parse::<usize>().ok()?;
+    let kind = message.strip_prefix("unknown variant `")?.split('`').next()?;
+    Some(ExecutorError::UnsupportedValue {
+        param: Some(format!("tools[{index}].type")),
+        code: Some("invalid_value"),
+        message: format!(
+            "Invalid value: '{kind}'. Supported values are: 'code_interpreter', 'programmatic_tool_calling', 'function', 'namespace', 'tool_search', 'file_search', 'web_search_preview', 'web_search_preview_2025_03_11', 'image_generation', 'mcp', 'custom', 'computer', 'computer_use_preview', 'shell', and 'apply_patch'."
+        ),
+    })
 }
 
 pub(super) fn error_response(status: StatusCode, error_type: &str, message: &str) -> Response {

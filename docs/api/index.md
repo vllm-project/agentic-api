@@ -1,7 +1,8 @@
 # API Reference
 
 See [Agents sessions](agent-sessions.md) for managed conversation sessions, live events,
-client-tool continuation, and saved turn history.
+client-tool continuation, and saved turn history. [History stores](agent-sessions.md#history-stores)
+let an agent find the original message in another enrolled session.
 
 See [Files, vector stores, and file search](file-search.md) for document ingestion,
 retrieval, and the Responses `file_search` built-in tool.
@@ -294,6 +295,32 @@ without one.
 `defer_loading` and `description` as defaults; with `defer_loading = true`, a request that uses the server must declare
 hosted tool search or set `defer_loading: false`, and the defaults appear in the response's `tools` echo.
 
+#### MCP approval
+
+A call to an MCP tool that needs approval (`require_approval`, see the
+[configuration guide](../guides/configuration.md)) does not run. The response completes with an `mcp_approval_request`
+item holding the server, the tool and the arguments. Answer it in a later non-streaming request, with
+`previous_response_id` or in the same `conversation`:
+
+```json
+{
+  "model": "MODEL",
+  "previous_response_id": "resp_...",
+  "input": [{"type": "mcp_approval_response", "approval_request_id": "mcpr_...", "approve": true}]
+}
+```
+
+An approved call runs with the arguments of the stored request before the model continues, and counts toward
+`max_tool_calls`; its `mcp_call` item carries the `approval_request_id`. A refused call never runs, and the model
+reads the refusal with the optional `reason`.
+
+A turn answers every open request of the history it continues, each once: a request left open or answered twice
+returns `400`, as on OpenAI. Two turns that both continue the asking response are separate histories: each can approve
+the call, and each approval runs it. A `conversation` request must declare the MCP server again. With `store: false`,
+send the `mcp_approval_request` item back together with its answer. Streaming and `multi_agent` requests do not support
+approval yet: `require_approval: "always"` and an `mcp_approval_response` return `400` with
+`code: "unsupported_value"`, before history lookup or tool discovery.
+
 #### Multi-agent
 
 `multi_agent: {"enabled": true, "max_concurrent_subagents": 3}` makes the
@@ -467,8 +494,43 @@ is returned to the client and retained in the stored response snapshot; it may d
 from the requested value. The gateway does not select a tier or silently retry with
 another one. In multi-agent execution, the last root-agent answer inference determines
 the returned tier; child-agent and post-answer summary tiers do not override it, and
-a missing final root tier clears any earlier value. Standalone compaction reports the
-tier of its summary inference when present.
+a missing final root tier clears any earlier value. The tier is read from the upstream's
+finished response, because OpenAI's opening events can still say `auto`. vLLM has no tiers
+and repeats the request's value, or `auto`. When the finished response reports none,
+steering stops the inference before it, or the gateway fails the response itself, the
+response shows `default`. Standalone compaction reports the tier of its summary inference when present.
+
+#### Reported sampling values
+
+A response's `temperature`, `top_p`, `presence_penalty`, `frequency_penalty`, and
+`top_logprobs` show the first of these that exists:
+
+1. The value the upstream reports for the inference. For a field the request omits, vLLM
+   reports the default it applied, from the served model's generation config or its own.
+   Its Python server also reports the engine's adjustments: `top_p` is `1` at
+   `temperature: 0`, and a positive `temperature` is at least `0.01`. The native backend
+   reports the values before these adjustments.
+2. The value in the request.
+3. The API default: `1` for `temperature` and `top_p`, `0` for the others.
+
+Steps 2 and 3 do not show that the upstream applied the value. For example, vLLM reports
+`top_logprobs` only when `include` has `message.output_text.logprobs`; otherwise the
+response repeats the request's value although no log probabilities were computed.
+
+JSON, SSE, WebSocket, and stored responses follow the same rule. When a response takes
+several inference rounds, the last round supplies the values; in multi-agent execution,
+the root agent's last round does. A `compaction_trigger` response reports its summary
+inference, which runs without the request's sampling values, so step 2 does not apply.
+Automatic compaction does not change the values reported for the answer.
+
+A background response without an upstream result, the opening events of a multi-agent
+stream, and a failure the gateway raises itself start at step 2. Such a failure can
+therefore differ from its stream's opening events, which show the upstream's values.
+A WebSocket response to `generate: false`, which runs no inference, has none of these fields.
+
+`max_output_tokens` is the limit the request set, or `null`, as in the Responses API.
+When the request sets no limit, vLLM instead reports the one it resolved for each
+inference from the model's configuration and the context left.
 
 #### Model capability policies
 
@@ -489,8 +551,10 @@ follow the [Responses API](https://developers.openai.com/api/reference/resources
   explicit `null` remains `null` upstream. The gateway applies no universal `0..20`
   range: vLLM also accepts `-1` subject to its configured logprobs limit. See the
   [vLLM parameter validation](https://github.com/vllm-project/vllm/blob/5039f736e612ae637099eba3fa645031d416ef53/vllm/sampling_params.py#L925).
+- `presence_penalty` and `frequency_penalty`: a number or `null`, which is omitted upstream.
+  The gateway applies no range.
 
-Unknown effort/tier strings and malformed `top_logprobs` now fail request decoding,
+Unknown effort/tier strings and a malformed `top_logprobs` or penalty now fail request decoding,
 even without a model policy. This is stricter than the previous string/extension
 forwarding. Actual upstream response tiers and stored response metadata keep their
 existing string representation. Rust callers must set the typed `top_logprobs`
@@ -507,7 +571,7 @@ standalone compaction uses the model and fields in its own request.
 WebSocket typed admission rejections preserve the transient parent for retry, including
 model-policy limits and unsupported gateway parameters (`background` or `prompt`). Decode
 errors follow the existing checkpoint cleanup rules instead: an unknown effort or
-tier, or a malformed `top_logprobs`, can evict the matching parent. Correcting such
+tier, or a malformed `top_logprobs` or penalty, can evict the matching parent. Correcting such
 a request may therefore require resending history. An upstream rejection after
 local admission retains its ordinary transport error behavior, including account
 and regional tier restrictions; configured support does not establish live availability.
@@ -567,8 +631,8 @@ and [#330](https://github.com/vllm-project/agentic-api/issues/330).
 | `parallel_tool_calls` | Forwarded; an omitted value is sent as `false`, matching the gateway default. | Non-boolean values. |
 | `include` | Forwarded unchanged; `file_search_call.results` also decides whether retained passages are returned. | Non-string entries. |
 | `tool_choice` | String variants and object selectors are normalized and forwarded; an MCP selector is forwarded as the server's discovered functions. | Unknown variants, undeclared tool names and MCP servers; capability and WebSocket tests. |
-| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; effective-parameter reporting is [#434](https://github.com/vllm-project/agentic-api/issues/434). |
-| Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. | Type/enum errors and configured limits; capability and WebSocket retry tests. |
+| Unmodeled provider extensions | `top_k`, `min_p`, `seed`, `stop`, `user`, `stream_options`, and other unknown members travel through `extra` and are forwarded unchanged. | The upstream decides whether to honor them; the response does not report them. |
+| Sampling, logprobs, reasoning effort | Known typed values forwarded subject to explicit model limits; top-logprobs omission/null preserved. The response reports [the sampling values used](#reported-sampling-values). | Type/enum errors and configured limits; capability and WebSocket retry tests. |
 | Cache-read/write usage | Upstream-reported reads and writes accumulate across inference rounds; missing writes remain omitted, explicit zero retained. | No inferred writes or billing; [#421](https://github.com/vllm-project/agentic-api/pull/421). |
 
 Deterministic tests verify gateway admission, forwarding, and error propagation.
@@ -722,8 +786,7 @@ transport instead. This matrix contributes to
 
 With the HTTP inference backend, members the gateway does not model, including `user`, `stream_options`, and vLLM sampling extensions such as
 `top_k`, `min_p`, `seed`, and `stop`, are forwarded upstream unchanged. The
-upstream decides whether it honors them; reporting the effective parameters is
-tracked in [#434](https://github.com/vllm-project/agentic-api/issues/434).
+upstream decides whether it honors them, and the response does not report them.
 
 #### Prompt-cache usage compatibility
 
@@ -1094,6 +1157,35 @@ another key, such as by a process without `AGENTIC_MESSAGES_RESULT_KEY` before
 a restart, reach the model as a note that they are no longer available. A
 `web_fetch_tool_result` also carries the page's `content_type` and `truncated`
 flag, and a refusal its `message`, so the model reads the same text again.
+
+### Messages capability matrix
+
+This matrix is the Messages half of the per-path contract tracked by
+[#314](https://github.com/vllm-project/agentic-api/issues/314). "Forwarded"
+means the typed request reaches the upstream with the field unchanged;
+"transformed" names the only change the gateway makes; "rejected" means the
+request fails before inference. Fields not listed are preserved in `extra` and
+forwarded verbatim.
+
+| Capability | Pass-through | Gateway tool loop | Message threads |
+| --- | --- | --- | --- |
+| `model`, `max_tokens` | Forwarded | Forwarded | Required; the model must be non-empty and `max_tokens` positive |
+| `messages` text, image, `thinking`/`signature`, client `tool_use`/`tool_result` | Forwarded | Preserved and replayed across rounds; hidden gateway calls are not shown | Persisted in the checkpoint |
+| `system` | Forwarded | Forwarded unchanged on every round | Create only; continuation must omit `system` and `tools` unless the Claude Code beta is present |
+| Client function tools | Forwarded | Forwarded; a client-owned call ends the round for the client | Persisted |
+| Gateway `web_search`/`web_fetch` declarations | Forwarded when the upstream owns the declared version | Declaration lowered to a function tool; the gateway executes the call and appends the result | Same as the gateway loop |
+| `mcp_toolset` declarations | Gateway discovers and executes enabled tools; the client sees `mcp_tool_use`/`mcp_tool_result` | Same | Same, with the declaration persisted |
+| `tool_choice` | Forwarded | Forwarded; a fulfilled forced choice becomes `auto` in later rounds | Persisted and checked for change |
+| `stream` | Forwarded | Pinned to the selected loop's mode (streaming or non-streaming) | Pinned to the selected loop's mode |
+| `temperature`, `top_p`, `top_k`, `metadata`, `stop_sequences`, other unmodeled fields | Forwarded, including `extra` | Forwarded, including `extra` | Persisted where the fingerprint covers the field; otherwise forwarded |
+| `thinking`, `output_config` | Forwarded | Forwarded | Persisted and checked for change |
+| `cache_control` | Forwarded | Forwarded | At most 4 breakpoints; more is rejected with `400 unsupported` |
+| `container` | Forwarded | Forwarded | Skills are part of the thread fingerprint; `id` may change on continuation |
+| `context_management` | Forwarded | Forwarded | Only `clear_thinking` with `keep: all`; other edits are rejected with `400 unsupported` |
+| `compaction` | Forwarded | Forwarded | Rejected with `400 unsupported` |
+| `fallbacks` | Forwarded | Forwarded | Presence is part of the thread fingerprint |
+| `thread` | — | — | Consumed locally and never forwarded |
+| `anthropic-beta` | Forwarded except the thread beta, which is consumed locally | Same | Required; the Claude Code beta relaxes the continuation field rules |
 
 ### Message threads
 

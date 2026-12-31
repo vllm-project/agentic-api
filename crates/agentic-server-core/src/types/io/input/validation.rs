@@ -72,7 +72,9 @@ impl fmt::Display for InputValidationError {
                 "Missing mutually exclusive parameters: '{location}'. Ensure you are providing exactly one of: \
                  'file_id' or 'image_url'."
             ),
-            MessageContentError::ComputerActions { .. } => write!(f, "{}", self.source),
+            MessageContentError::ComputerActions { .. } | MessageContentError::InvalidItem { .. } => {
+                write!(f, "{}", self.source)
+            }
         }
     }
 }
@@ -221,6 +223,7 @@ impl InputValidationError {
             MessageContentError::MutuallyExclusive { .. }
                 | MessageContentError::ComputerScreenshotSource { .. }
                 | MessageContentError::ComputerActions { .. }
+                | MessageContentError::InvalidItem { .. }
         )
     }
 
@@ -234,6 +237,7 @@ impl InputValidationError {
         match &self.source {
             MessageContentError::MutuallyExclusive { .. } => Some("mutually_exclusive_parameters"),
             MessageContentError::ComputerScreenshotSource { .. } => Some("missing_mutually_exclusive_parameters"),
+            MessageContentError::InvalidItem { .. } => Some("invalid_value"),
             MessageContentError::ComputerActions { .. }
             | MessageContentError::Empty
             | MessageContentError::UnsupportedPart { .. }
@@ -247,7 +251,8 @@ impl InputValidationError {
     pub(crate) fn error_param(&self) -> Option<&str> {
         match &self.source {
             MessageContentError::MutuallyExclusive { location, .. }
-            | MessageContentError::ComputerScreenshotSource { location } => Some(location),
+            | MessageContentError::ComputerScreenshotSource { location }
+            | MessageContentError::InvalidItem { location, .. } => Some(location),
             MessageContentError::ComputerActions { param } => Some(param),
             MessageContentError::Empty
             | MessageContentError::UnsupportedPart { .. }
@@ -275,6 +280,10 @@ fn file_error(location: String, reason: InputFileError) -> MessageContentError {
 
 #[derive(Debug, Error)]
 enum MessageContentError {
+    #[error(
+        "Invalid value: '{kind}'. Supported values are: 'additional_tools', 'agent_message', 'apply_patch_call', 'apply_patch_call_output', 'code_interpreter_call', 'compaction', 'compaction_trigger', 'computer_call', 'computer_call_output', 'custom_tool_call', 'custom_tool_call_output', 'file_search_call', 'function_call', 'function_call_output', 'image_generation_call', 'item_reference', 'mcp_approval_request', 'mcp_approval_response', 'mcp_call', 'mcp_list_tools', 'message', 'multi_agent_call', 'multi_agent_call_output', 'program', 'program_output', 'reasoning', 'shell_call', 'shell_call_output', 'tool_search_call', 'tool_search_output', and 'web_search_call'."
+    )]
+    InvalidItem { location: String, kind: &'static str },
     #[error("a message must contain at least one content part")]
     Empty,
     #[error(
@@ -333,6 +342,16 @@ impl InputMessage {
 }
 
 impl InputItem {
+    fn validate_item_type(&self, field: &str, index: usize) -> Result<(), MessageContentError> {
+        if let Some(kind) = self.session_call_type() {
+            return Err(MessageContentError::InvalidItem {
+                location: format!("{field}[{index}]"),
+                kind,
+            });
+        }
+        Ok(())
+    }
+
     /// The computer item rules: a call carries its batched `actions`, and a screenshot names one source.
     fn validate_computer(&self, field: &'static str, item_index: usize) -> Result<(), MessageContentError> {
         let result = match self {
@@ -350,17 +369,18 @@ impl InputItem {
 }
 
 impl InOutItem {
-    /// Applies the computer item rules to items a client adds to a conversation, which are later replayed as input.
+    /// Validate client-supplied conversation item kinds and the computer item shape before storage.
     ///
     /// # Errors
     /// The first computer call without batched `actions` or screenshot without exactly one source.
-    pub(crate) fn validate_computer_items(items: &[Self], field: &'static str) -> Result<(), InputValidationError> {
+    pub(crate) fn validate_client_items(items: &[Self], field: &'static str) -> Result<(), InputValidationError> {
         items
             .iter()
             .enumerate()
             .try_for_each(|(item_index, item)| match item.as_input() {
                 Some(input) => input
-                    .validate_computer(field, item_index)
+                    .validate_item_type(field, item_index)
+                    .and_then(|()| input.validate_computer(field, item_index))
                     .map_err(|source| InputValidationError {
                         item_index: Some(item_index),
                         source,
@@ -382,6 +402,7 @@ fn validate_image(image: &InputImageContent, location: String) -> Result<(), Mes
 
 impl InputItem {
     fn validate(&self, item_index: usize) -> Result<(), MessageContentError> {
+        self.validate_item_type("input", item_index)?;
         match self {
             Self::Message(message) => message.validate(item_index),
             Self::ComputerCall(_) | Self::ComputerCallOutput(_) => self.validate_computer("input", item_index),

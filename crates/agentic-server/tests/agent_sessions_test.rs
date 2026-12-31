@@ -1,5 +1,11 @@
 //! Managed Sessions use the same execution and canonical history as Responses.
 mod common;
+#[path = "agent_sessions_test/history_stores.rs"]
+mod history_stores;
+#[path = "agent_sessions_test/memory_stores.rs"]
+mod memory_stores;
+#[path = "agent_sessions/multi_agent.rs"]
+mod multi_agent;
 #[path = "../../agentic-server-core/tests/support/mod.rs"]
 mod support;
 
@@ -10,7 +16,7 @@ use std::time::Duration;
 
 use agentic_core::executor::ExecutionContext;
 use agentic_core::storage::{DbPool, create_pool_with_schema};
-use agentic_core::types::agent_sessions::AgentsRequestPayload;
+use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionSubagent};
 use agentic_core::types::io::input::ResolvedFiles;
 use agentic_core::types::request_response::{RequestPayload, UnsupportedParameterError};
 use agentic_server::app::AppState;
@@ -32,6 +38,7 @@ fn reference(scenario: &str) -> Value {
         "validation" => {
             include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-validation-openai.yaml")
         }
+        name if name.starts_with("multi-agent") => return multi_agent::recorded_reference(scenario),
         _ => panic!("unknown reference scenario: {scenario}"),
     };
     let mut capture: Value = serde_yaml::from_str(fixture).unwrap();
@@ -211,7 +218,7 @@ async fn lifecycle_continuation_and_history_share_responses_storage() {
     assert_eq!(data[3]["content"][0]["text"], "violet");
     assert_ne!(data[0]["turn_id"], data[2]["turn_id"]);
     assert_item_pagination(&client, &path, data).await;
-    assert_session_storage(directory.path(), id).await;
+    assert_session_storage(directory.path(), id, 4).await;
     let requests = model.request_bodies().await;
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1]["input"].as_array().unwrap().len(), 3, "{}", requests[1]);
@@ -261,7 +268,7 @@ async fn lifecycle_continuation_and_history_share_responses_storage() {
     server.abort();
 }
 
-async fn assert_session_storage(directory: &Path, session: &str) {
+async fn assert_session_storage(directory: &Path, session: &str, item_count: i64) {
     let pool = create_pool_with_schema(Some(&format!("sqlite://{}", directory.join("sessions.db").display())))
         .await
         .unwrap();
@@ -270,20 +277,21 @@ async fn assert_session_storage(directory: &Path, session: &str) {
         .fetch_all(pool.as_ref())
         .await
         .unwrap();
-    assert_eq!(sequences, vec![0, 1, 2, 3]);
-    let metadata: Vec<String> = sqlx::query_scalar(
+    assert_eq!(sequences, (0..item_count).collect::<Vec<_>>());
+    let metadata: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at, id",
     )
     .bind(session)
     .fetch_all(pool.as_ref())
     .await
     .unwrap();
-    assert_eq!(metadata.len(), 2);
-    for turn in metadata {
-        let turn: Value = serde_json::from_str(&turn).unwrap();
-        assert_eq!(turn["model"], "test-model");
-        assert!(turn["previous_response_id"].is_null());
-    }
+    // Continuation reads only the latest checkpoint, so earlier turns do not retain one.
+    let [None, Some(turn)] = metadata.as_slice() else {
+        panic!("only the latest turn keeps its checkpoint: {metadata:?}");
+    };
+    let turn: Value = serde_json::from_str(turn).unwrap();
+    assert_eq!(turn["model"], "test-model");
+    assert!(turn["previous_response_id"].is_null());
     for table in ["responses", "conversations"] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(pool.as_ref())
@@ -412,6 +420,13 @@ async fn sessions_routes_require_configured_authentication() {
     let (url, server) = spawn_gateway(state).await;
     let anonymous = reqwest::Client::new();
     for path in [
+        "/v1/agents/history_stores".to_owned(),
+        "/v1/agents/history_stores/histstore_missing".to_owned(),
+        "/v1/agents/history_stores/histstore_missing/sessions".to_owned(),
+        "/v1/agents/memory_stores".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes/note_missing".to_owned(),
         PATH.to_owned(),
         format!("{PATH}/sess_missing"),
         format!("{PATH}/sess_missing/events"),
@@ -428,11 +443,15 @@ async fn sessions_routes_require_configured_authentication() {
 }
 
 fn function_response() -> MockResponse {
-    let call = json!({"id":"fc_weather", "type":"function_call", "call_id":"call_weather", "name":"get_weather", "arguments":"{\"city\":\"Paris\"}", "status":"completed"});
+    named_function_response("fc_weather", "call_weather", "get_weather", r#"{"city":"Paris"}"#)
+}
+
+fn named_function_response(id: &str, call_id: &str, name: &str, arguments: &str) -> MockResponse {
+    let call = json!({"id":id, "type":"function_call", "call_id":call_id, "name":name, "arguments":arguments, "status":"completed"});
     let events = [
         json!({"type":"response.created", "response":{"id":"resp_tool", "status":"in_progress"}}),
-        json!({"type":"response.output_item.added", "output_index":0, "item":{ "id":"fc_weather", "type":"function_call", "call_id":"call_weather", "name":"get_weather", "arguments":"", "status":"in_progress"}}),
-        json!({"type":"response.function_call_arguments.delta", "output_index":0, "item_id":"fc_weather", "delta":"{\"city\":\"Paris\"}"}),
+        json!({"type":"response.output_item.added", "output_index":0, "item":{ "id":id, "type":"function_call", "call_id":call_id, "name":name, "arguments":"", "status":"in_progress"}}),
+        json!({"type":"response.function_call_arguments.delta", "output_index":0, "item_id":id, "delta":arguments}),
         json!({"type":"response.output_item.done", "output_index":0, "item":call}),
         json!({"type":"response.completed", "response":{"id":"resp_tool", "status":"completed", "output":[call]}}),
     ];
@@ -815,6 +834,13 @@ async fn consecutive_initial_users_merge_like_openai() {
     server.abort();
 }
 
+/// The memory recordings switch off a tool kind that the gateway does not have.
+fn drop_unsupported_tool(agent: &mut Value) {
+    if let Some(tools) = agent["tools"].as_array_mut() {
+        tools.retain(|tool| tool["type"] != "programmatic_tool_calling");
+    }
+}
+
 #[test]
 fn provider_recordings_decode_into_the_typed_sessions_contract() {
     use agentic_core::types::agent_sessions::{SessionEvent, SessionItem, SessionResource, SessionTurn};
@@ -835,7 +861,9 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
             let response = &turn["response"];
             let body = &response["body"];
             if body["object"] == "agent.session" {
-                serde_json::from_value::<SessionResource>(body.clone()).unwrap();
+                let mut session = body.clone();
+                drop_unsupported_tool(&mut session["agent"]);
+                serde_json::from_value::<SessionResource>(session).unwrap();
                 resources += 1;
             }
             if body["object"] == "agent.session.turn" {
@@ -849,6 +877,9 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         }
                         Some("agent.session.turn") => {
                             serde_json::from_value::<SessionTurn>(item.clone()).unwrap();
+                        }
+                        Some("agent.session.subagent") => {
+                            serde_json::from_value::<SessionSubagent>(item.clone()).unwrap();
                         }
                         _ => {
                             let decoded = serde_json::from_value::<SessionItem>(item.clone()).unwrap();
@@ -864,7 +895,11 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         .and_then(|line| line.strip_prefix("data: {"))
                         .map(|line| format!("{{{line}"))
                     {
-                        serde_json::from_str::<SessionEvent>(&json)
+                        let mut event: Value = serde_json::from_str(&json).unwrap();
+                        if let Some(agent) = event.pointer_mut("/session/agent") {
+                            drop_unsupported_tool(agent);
+                        }
+                        serde_json::from_value::<SessionEvent>(event)
                             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
                         events += 1;
                     }
@@ -1157,7 +1192,6 @@ async fn rejected_creation_does_not_leave_a_session_turn_or_history() {
     for table in [
         "agent_sessions",
         "agent_session_turns",
-        "agent_session_requests",
         "items",
         "conversations",
         "responses",

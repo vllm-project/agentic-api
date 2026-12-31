@@ -114,7 +114,7 @@ pub enum ResponsesTool {
     /// text in `custom_tool_call.input` rather than JSON arguments.
     #[serde(rename = "custom")]
     Custom(CustomToolParam),
-    #[serde(rename = "unknown", other)]
+    #[serde(rename = "unknown", alias = "image_generation")] // Recognized, but not executed by the gateway.
     Unknown,
 }
 
@@ -964,7 +964,7 @@ mod tests {
                 "x-extra": "kept"
             },
             {
-                "type": "future_tool",
+                "type": "unknown",
                 "opaque": true
             }
         ]);
@@ -981,6 +981,20 @@ mod tests {
         assert_eq!(serialized[0]["tools"][0]["type"], "function");
         assert_eq!(serialized[0]["tools"][1], serde_json::json!({"type": "unknown"}));
         assert_eq!(serialized[1], serde_json::json!({"type": "unknown"}));
+    }
+
+    #[test]
+    fn image_generation_preserves_the_unknown_placeholder_without_accepting_history() {
+        let tool: ResponsesTool =
+            serde_json::from_value(serde_json::json!({"type": "image_generation", "opaque": true})).unwrap();
+        assert!(matches!(tool, ResponsesTool::Unknown));
+        assert_eq!(
+            serde_json::to_value(tool).unwrap(),
+            serde_json::json!({"type": "unknown"})
+        );
+        for kind in ["history", "future_tool"] {
+            assert!(serde_json::from_value::<ResponsesTool>(serde_json::json!({"type": kind})).is_err());
+        }
     }
 
     #[test]

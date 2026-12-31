@@ -201,7 +201,7 @@ impl From<&ExecutorError> for FailureCategory {
             },
             ExecutorError::Storage(source) if source.is_not_found() => Self::NotFound,
             ExecutorError::Storage(_) => Self::Storage,
-            ExecutorError::Persistence(_) => Self::Persistence,
+            ExecutorError::Persistence(_) | ExecutorError::Session(_) => Self::Persistence,
             ExecutorError::ConversationLocked { .. } => Self::ConversationLocked,
             ExecutorError::LLMRequest { .. } => Self::UpstreamStatus,
             ExecutorError::LLMTransport { .. } => Self::UpstreamTransport,

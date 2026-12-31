@@ -4,7 +4,7 @@ mod wire;
 
 use serde::{Deserialize, ser::Error as SerError};
 use serde_json::{Error as JsonError, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::RequiredAction;
 use super::requests::SessionRequestError;
@@ -99,7 +99,17 @@ impl SessionItem {
             OutputItem::WebSearchCall(call) => execution_id(&call.id),
             OutputItem::McpCall(call) => execution_id(&call.id),
             OutputItem::Reasoning(item) => item.id.clone(),
-            OutputItem::McpListTools(_) | OutputItem::ToolSearchCall(_) | OutputItem::ToolSearchOutput(_) => {
+            OutputItem::AgentMessage(item) => item.id.clone(),
+            OutputItem::CreateSubagentCall(item) => item.id.clone(),
+            OutputItem::SendSubagentInputCall(item) => item.id.clone(),
+            OutputItem::WaitForSubagentsCall(item) => item.id.clone(),
+            OutputItem::InterruptSubagentCall(item) => item.id.clone(),
+
+            // These items remain inference context, outside the Sessions public item union.
+            OutputItem::McpListTools(_)
+            | OutputItem::ToolSearchCall(_)
+            | OutputItem::ToolSearchOutput(_)
+            | OutputItem::Compaction(_) => {
                 return Ok(None);
             }
             _ => {
@@ -126,6 +136,17 @@ impl SessionItem {
             failed: tool_error.is_some(),
             tool_error,
         }))
+    }
+
+    /// Restore the coordinator's call addresses after admitting public Sessions tool results.
+    pub(crate) fn rebind_call_outputs(items: &mut [InOutItem], calls: &HashMap<String, &str>) {
+        for item in items {
+            if let InOutItem::Input(InputItem::FunctionCallOutput(output)) = item
+                && let Some(call) = calls.get(output.call_id.as_str())
+            {
+                output.call_id = (*call).into();
+            }
+        }
     }
 
     /// The client action this item requires: a function call that has not failed.
@@ -157,6 +178,25 @@ impl SessionItem {
         matches!(&self.data, InOutItem::Output(OutputItem::FunctionCall(call)) if !answered.contains(&call.call_id))
     }
 
+    /// Supply a cancelled or abandoned call's failure only in model-facing history.
+    pub(crate) fn unanswered_failure(&self, answered: &HashSet<String>) -> Option<InputItem> {
+        match &self.data {
+            InOutItem::Output(OutputItem::FunctionCall(call)) if self.failed && !answered.contains(&call.call_id) => {
+                Some(InputItem::FunctionCallOutput(FunctionToolResultMessage {
+                    id: None,
+                    status: None,
+                    call_id: call.call_id.clone(),
+                    output: self
+                        .tool_error
+                        .clone()
+                        .unwrap_or_else(|| "Function call ended without a result.".into())
+                        .into(),
+                }))
+            }
+            _ => None,
+        }
+    }
+
     /// # Errors
     /// Returns an error for items that cannot be used as inference input.
     fn into_input(self) -> Result<InputItem, JsonError> {
@@ -175,6 +215,7 @@ impl SessionItem {
             InOutItem::Output(output) => Self::from_output(output, turn_id),
             InOutItem::Input(InputItem::Message(message)) => Self::from_message(message, turn_id).map(Some),
             InOutItem::Input(InputItem::FunctionCallOutput(mut result)) => {
+                result.call_id = execution_id(&result.call_id);
                 let id = result.id.get_or_insert_with(|| uuid7_str("fco_")).clone();
                 Ok(Some(Self {
                     id,
@@ -201,7 +242,7 @@ fn object_arguments(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn execution_id(id: &str) -> String {
+pub(crate) fn execution_id(id: &str) -> String {
     if id.starts_with("exec_") {
         id.to_owned()
     } else {
@@ -226,4 +267,32 @@ fn tool_output(output: Option<ToolCallOutput>) -> Result<ToolCallOutput, Session
         }
     }
     Ok(output)
+}
+
+impl SessionItem {
+    /// The engine collects new inputs before outputs. Put hosted answers next to
+    /// their matching calls while leaving client-provided input in its original order.
+    pub(crate) fn order_turn(mut items: Vec<InOutItem>) -> Vec<InOutItem> {
+        let Some(first_output) = items.iter().position(|item| matches!(item, InOutItem::Output(_))) else {
+            return items;
+        };
+        if first_output == 0 {
+            return items;
+        }
+        let mut ordered = Vec::with_capacity(items.len());
+        for output in items.split_off(first_output) {
+            let answer = match &output {
+                InOutItem::Output(OutputItem::FunctionCall(call)) => items.iter().position(|item| {
+                    matches!(item, InOutItem::Input(InputItem::FunctionCallOutput(result)) if call.call_id == result.call_id)
+                }),
+                _ => None,
+            };
+            ordered.push(output);
+            if let Some(index) = answer {
+                ordered.push(items.remove(index));
+            }
+        }
+        items.extend(ordered);
+        items
+    }
 }

@@ -1,8 +1,11 @@
+use super::multi_agent::{AgentSessionCall, CreateSubagent, InterruptSubagent, SendSubagentInput, WaitForSubagents};
 mod annotation;
 mod apply_done;
 mod computer_call;
 pub(crate) mod file_search;
 mod history;
+#[cfg(feature = "openapi")]
+mod openapi_schema;
 mod text;
 pub use annotation::OutputAnnotation;
 pub use file_search::{FileCitation, FileSearchCall, FileSearchCallResult, FileSearchCallStatus};
@@ -27,6 +30,7 @@ use super::computer::ComputerCall;
 #[cfg(test)]
 use super::input::InputFunctionToolCall;
 use super::input::{CompactionItem, InputTextContent, ToolSearchOutputMessage};
+use super::mcp_approval::McpApprovalRequest;
 use super::multi_agent::{AgentAttribution, AgentMessage, MultiAgentCall, MultiAgentCallOutput};
 pub use super::reasoning::ReasoningTextContent;
 use super::reasoning::{OpaqueReasoning, ReasoningStatus, ReasoningSummaryContent};
@@ -505,43 +509,6 @@ pub enum WebSearchAction {
     FindInPage(WebSearchActionFindInPage),
 }
 
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for WebSearchAction {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type};
-
-        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            AllOfBuilder::new()
-                .item(
-                    ObjectBuilder::new()
-                        .property(
-                            "type",
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::new(Type::String))
-                                .enum_values(Some([type_value])),
-                        )
-                        .required("type"),
-                )
-                .item(Ref::from_schema_name(schema))
-                .into()
-        }
-
-        OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(tagged("search", "WebSearchActionSearch"))
-            .item(tagged("open_page", "WebSearchActionOpenPage"))
-            .item(tagged("find_in_page", "WebSearchActionFindInPage"))
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for WebSearchAction {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("WebSearchAction")
-    }
-}
-
 impl WebSearchAction {
     #[must_use]
     pub const fn type_str(&self) -> &'static str {
@@ -857,6 +824,15 @@ impl TryFrom<&EventPayload> for ReasoningOutput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum OutputItem {
+    #[serde(rename = "create_subagent_call")]
+    CreateSubagentCall(AgentSessionCall<CreateSubagent>),
+    #[serde(rename = "send_subagent_input_call")]
+    SendSubagentInputCall(AgentSessionCall<SendSubagentInput>),
+    #[serde(rename = "wait_for_subagents_call")]
+    WaitForSubagentsCall(AgentSessionCall<WaitForSubagents>),
+    #[serde(rename = "interrupt_subagent_call")]
+    InterruptSubagentCall(AgentSessionCall<InterruptSubagent>),
+
     #[serde(rename = "multi_agent_call")]
     MultiAgentCall(MultiAgentCall),
     #[serde(rename = "multi_agent_call_output")]
@@ -888,6 +864,9 @@ pub enum OutputItem {
     McpCall(McpCall),
     #[serde(rename = "mcp_list_tools")]
     McpListTools(McpListTools),
+    /// A call to a gated MCP tool, which waits for the client's `mcp_approval_response`.
+    #[serde(rename = "mcp_approval_request")]
+    McpApprovalRequest(McpApprovalRequest),
     #[serde(rename = "reasoning")]
     Reasoning(ReasoningOutput),
     #[serde(rename = "compaction")]
@@ -896,62 +875,16 @@ pub enum OutputItem {
     Unknown,
 }
 
-#[cfg(feature = "openapi")]
-impl utoipa::PartialSchema for OutputItem {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, SchemaType, Type};
-
-        fn tagged(type_value: &str, schema: &str) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-            AllOfBuilder::new()
-                .item(
-                    ObjectBuilder::new()
-                        .property(
-                            "type",
-                            ObjectBuilder::new()
-                                .schema_type(SchemaType::new(Type::String))
-                                .enum_values(Some([type_value])),
-                        )
-                        .required("type"),
-                )
-                .item(Ref::from_schema_name(schema))
-                .into()
-        }
-
-        OneOfBuilder::new()
-            .discriminator(Some(utoipa::openapi::schema::Discriminator::new("type")))
-            .item(tagged("message", "OutputMessage"))
-            .item(tagged("function_call", "FunctionToolCall"))
-            .item(tagged("code_interpreter_call", "CodeInterpreterCall"))
-            .item(tagged("tool_search_call", "ToolSearchCall"))
-            .item(tagged("tool_search_output", "ToolSearchOutputMessage"))
-            .item(tagged("custom_tool_call", "CustomToolCall"))
-            .item(tagged("shell_call", "ShellCall"))
-            .item(tagged("computer_call", "ComputerCall"))
-            .item(tagged("file_search_call", "FileSearchCall"))
-            .item(tagged("web_search_call", "WebSearchCall"))
-            .item(tagged("mcp_call", "McpCall"))
-            .item(tagged("mcp_list_tools", "McpListTools"))
-            .item(tagged("reasoning", "ReasoningOutput"))
-            .item(tagged("compaction", "CompactionItem"))
-            .item(tagged("multi_agent_call", "MultiAgentCall"))
-            .item(tagged("multi_agent_call_output", "MultiAgentCallOutput"))
-            .item(tagged("agent_message", "AgentMessage"))
-            .into()
-    }
-}
-#[cfg(feature = "openapi")]
-impl utoipa::ToSchema for OutputItem {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("OutputItem")
-    }
-}
-
 impl OutputItem {
     #[must_use]
     pub fn agent(&self) -> Option<&AgentAttribution> {
         match self {
             Self::MultiAgentCall(item) => item.agent.as_ref(),
+            Self::CreateSubagentCall(item) => item.agent.as_ref(),
+            Self::SendSubagentInputCall(item) => item.agent.as_ref(),
+            Self::WaitForSubagentsCall(item) => item.agent.as_ref(),
+            Self::InterruptSubagentCall(item) => item.agent.as_ref(),
+
             Self::MultiAgentCallOutput(item) => item.agent.as_ref(),
             Self::AgentMessage(item) => item.agent.as_ref(),
             Self::Message(item) => item.agent.as_ref(),
@@ -966,6 +899,7 @@ impl OutputItem {
             Self::WebSearchCall(item) => item.agent.as_ref(),
             Self::McpCall(item) => item.agent.as_ref(),
             Self::McpListTools(item) => item.agent.as_ref(),
+            Self::McpApprovalRequest(item) => item.agent.as_ref(),
             Self::Reasoning(item) => item.agent.as_ref(),
             Self::Compaction(item) => item.agent.as_ref(),
             Self::Unknown { .. } => None,
@@ -976,6 +910,11 @@ impl OutputItem {
     pub fn set_agent(&mut self, agent: AgentAttribution) {
         let slot = match self {
             Self::MultiAgentCall(item) => &mut item.agent,
+            Self::CreateSubagentCall(item) => &mut item.agent,
+            Self::SendSubagentInputCall(item) => &mut item.agent,
+            Self::WaitForSubagentsCall(item) => &mut item.agent,
+            Self::InterruptSubagentCall(item) => &mut item.agent,
+
             Self::MultiAgentCallOutput(item) => &mut item.agent,
             Self::AgentMessage(item) => &mut item.agent,
             Self::Message(item) => &mut item.agent,
@@ -990,6 +929,7 @@ impl OutputItem {
             Self::WebSearchCall(item) => &mut item.agent,
             Self::McpCall(item) => &mut item.agent,
             Self::McpListTools(item) => &mut item.agent,
+            Self::McpApprovalRequest(item) => &mut item.agent,
             Self::Reasoning(item) => &mut item.agent,
             Self::Compaction(item) => &mut item.agent,
             Self::Unknown { .. } => return,
@@ -1013,8 +953,13 @@ impl OutputItem {
             | Self::WebSearchCall(_)
             | Self::McpCall(_)
             | Self::McpListTools(_)
+            | Self::McpApprovalRequest(_)
             | Self::Reasoning(_)
             | Self::Compaction(_)
+            | Self::CreateSubagentCall(_)
+            | Self::SendSubagentInputCall(_)
+            | Self::WaitForSubagentsCall(_)
+            | Self::InterruptSubagentCall(_)
             | Self::MultiAgentCall(_)
             | Self::MultiAgentCallOutput(_)
             | Self::AgentMessage(_)
