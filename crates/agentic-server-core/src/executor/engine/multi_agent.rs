@@ -9,23 +9,25 @@ mod delivery;
 mod guidance;
 mod history;
 mod rounds;
+use crate::executor::modes::agent_sessions::multi_agent::SessionAgentRun;
 pub(super) use context::prepare_without_inference;
 use context::{RestoredAgents, fork_history, mail_input, prepare_agent, restore_agents};
 
 use indexmap::IndexMap;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     num::NonZeroUsize,
     time::Duration,
 };
 use tokio::sync::mpsc;
+use tokio::time::{MissedTickBehavior, interval};
 
 use super::agent_turn::{AgentExecutionState, RoundResult};
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
     gateway::emit_response_start_events,
     multi_agent::{
-        AgentRegistry, AgentState, CheckpointLimits, ClientCallError, CompactionResult, PendingClientCalls,
+        AgentPhase, AgentRegistry, AgentState, CheckpointLimits, ClientCallError, CompactionResult, PendingClientCalls,
         RegistryError, RunControlReceiver, RunOwner, ValidatedTreeCheckpoint,
         collaboration::{TranscriptSealer, attribution},
     },
@@ -41,9 +43,9 @@ use crate::executor::{
 use crate::tool::ToolSearchState;
 use crate::types::{
     agent::{AgentIdentity, AgentTurnKey},
-    agent_commands::{AgentListingStatus, CollaborationResult},
+    agent_commands::AgentListingStatus,
     agent_tree::{StoredAgent, StoredTreeSnapshot},
-    io::{InputItem, MultiAgentAction, MultiAgentConfig, OutputItem},
+    io::{InOutItem, InputItem, MultiAgentConfig, OutputItem},
     request_response::{RequestPayload, ResponsePayload},
 };
 use crate::utils::common::utcnow_str;
@@ -73,6 +75,8 @@ struct AgentContext {
 
 struct CompletedRound {
     source: AgentRoundId,
+    new_input_items: Vec<InOutItem>,
+    tool_failures: HashMap<String, String>,
     result: RoundResult,
     execution: AgentExecutionState,
     request: RequestPayload,
@@ -85,6 +89,7 @@ enum CompletedWork {
 }
 
 pub(super) struct MultiAgentRun {
+    session: Option<SessionAgentRun>,
     control: Option<RunControlReceiver>,
     config: MultiAgentConfig,
     limit: usize,
@@ -122,6 +127,10 @@ impl MultiAgentRun {
         if restored.continuing_tree {
             restored.continue_input(&pipeline.request.response_id, &pipeline.request.new_input_items)?;
         }
+        if pipeline.request.original_request.session_id.is_some() {
+            // Admission already stored this continuation input. Only new hosted answers are persisted below.
+            pipeline.request.new_input_items.clear();
+        }
         let RestoredAgents {
             registry,
             pending,
@@ -138,6 +147,26 @@ impl MultiAgentRun {
             let context = prepare_agent(stored, &mut pipeline.request, exec, &budget).await?;
             contexts.insert(context.stored.identity.clone(), context);
         }
+        let session = if let Some(identity) = pipeline.relay().session_identity().cloned() {
+            Some(
+                SessionAgentRun::new(
+                    identity,
+                    exec.agent_sessions.clone(),
+                    contexts.values().map(|context| {
+                        (
+                            AgentTurnKey {
+                                agent: context.stored.identity.clone(),
+                                turn: context.stored.turn,
+                            },
+                            context.stored.session_subagent_id.clone(),
+                        )
+                    }),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let request = &pipeline.request;
         let mut payload = request.response_shell(request.enriched_request.model.clone(), "completed");
         payload.instructions.clone_from(&request.original_request.instructions);
@@ -147,6 +176,7 @@ impl MultiAgentRun {
         // active worker. Client backpressure reaches upstream readers.
         let (frame_sender, frames) = mpsc::channel(1);
         let mut run = Self {
+            session,
             control: pipeline.control.take(),
             frame_sender,
             frames,
@@ -179,18 +209,24 @@ impl MultiAgentRun {
         // A retained (WebSocket) owner cancels through the pipeline token, and the
         // tasks are still cancelled and joined below. A dropped HTTP stream drops
         // this future instead, and `RunOwner`'s drop aborts the tasks unjoined.
+        // A session keeps the work it completed, so `drive` observes its cancellation between steps.
         let cancellation = pipeline.cancellation_token();
+        let session = self.session.is_some();
         let result = tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(3600), self.drive(pipeline, exec)) => {
                 result.unwrap_or_else(|_| Err(ExecutorError::StreamError("multi-agent response exceeded its one-hour runtime limit".into())))
             }
-            () = cancellation.cancelled() => Err(ExecutorError::StreamError("multi-agent response cancelled".into())),
+            () = cancellation.cancelled(), if !session => {
+                Err(ExecutorError::StreamError("multi-agent response cancelled".into()))
+            },
         };
         // Explicitly join on both successful and failed execution; no late task
         // can modify state or emit after the terminal decision.
         let tasks = std::mem::replace(&mut self.tasks, RunOwner::new(0));
         let completions = tasks.cancel_and_join().await;
-        if result.is_ok() && !completions.is_empty() {
+        if self.payload.status == "cancelled" {
+            self.cancel_session(pipeline).await?;
+        } else if result.is_ok() && !completions.is_empty() {
             return Err(invalid("multi-agent driver finished with live round work"));
         }
         if let Err(error) = &result {
@@ -215,12 +251,20 @@ impl MultiAgentRun {
             &CheckpointLimits::for_response(self.max_retained_bytes),
         )?;
         pipeline.request.multi_agent_tree = Some(tree);
+        if let Some(session) = self.session.take() {
+            session
+                .checkpoint(&mut self.completed_items, &pipeline.tool_failures)
+                .await?;
+        }
         self.payload.output = self.completed_items.into_values().collect();
         self.payload.standard_fields.completed_at = (self.payload.status == "completed").then(utcnow_str);
         Ok(self.payload)
     }
 
     async fn drive(&mut self, pipeline: &mut AgentPipeline, exec: &ExecutionContext) -> ExecutorResult<()> {
+        let cancellation = pipeline.cancellation_token();
+        let mut input_poll = interval(Duration::from_millis(200));
+        input_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         emit_response_start_events(&self.payload, pipeline.relay_mut()).await?;
         let discovery = self
             .contexts
@@ -243,6 +287,15 @@ impl MultiAgentRun {
                 self.complete(completion, pipeline).await?;
             }
             self.wake_waiters(pipeline).await?;
+            if let Some(session) = &mut self.session {
+                session
+                    .synchronize(&self.registry, &mut self.completed_items, &pipeline.tool_failures)
+                    .await?;
+                if cancellation.is_cancelled() {
+                    self.payload.status = "cancelled".into();
+                    return Ok(());
+                }
+            }
             self.schedule(exec, pipeline)?;
             if self.tasks.is_empty() {
                 let waiting = self
@@ -265,25 +318,15 @@ impl MultiAgentRun {
                         })
                         .collect::<Vec<_>>();
                     for turn in waiters {
-                        let wait = self
-                            .contexts
-                            .get_mut(&turn.agent)
-                            .expect("waiter exists")
-                            .stored
-                            .wait
-                            .take()
-                            .expect("wait exists");
-                        self.finish_action(
-                            &turn,
-                            MultiAgentAction::WaitAgent,
-                            wait.call_id,
-                            Some(CollaborationResult::Wait {
-                                message: "Agents are waiting for client tool outputs.".into(),
-                                timed_out: false,
-                            }),
-                            pipeline,
-                        )
-                        .await?;
+                        self.finish_wait(&turn, "Agents are waiting for client tool outputs.", false, pipeline)
+                            .await?;
+                        // Responses parents still await child mail. Sessions children must resume after
+                        // the root's tool result even when the root ends without sending more mail.
+                        if self.session.is_some() && !turn.agent.is_root() {
+                            self.registry
+                                .set_phase(&turn, AgentPhase::Runnable)
+                                .map_err(registry_error)?;
+                        }
                     }
                     if let Some(control) = &mut self.control {
                         control.finish();
@@ -307,6 +350,11 @@ impl MultiAgentRun {
                     if let Some(completion) = completion { self.complete(completion, pipeline).await?; }
                 }
                 () = wait_until(deadline), if deadline.is_some() => {}
+                _ = input_poll.tick(),
+                    if self.session.is_some() && self.pending.awaiting_outputs().next().is_some() => {
+                    self.accept_session_input(pipeline).await?;
+                }
+                () = cancellation.cancelled(), if self.session.is_some() => {}
             }
         }
         Ok(())

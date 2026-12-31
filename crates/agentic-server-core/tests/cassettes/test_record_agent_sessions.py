@@ -13,6 +13,85 @@ from record_agent_sessions import PATH, STORES, history_pages, history_retrieval
 from record_cassette import _append_turn
 
 
+def test_recorded_memory_parity():
+    from validate_agent_memory import verify_pair
+
+    assert verify_pair() == 16
+    with pytest.raises(ValueError, match="Child memory SSE delivery differs from OpenAI"):
+        verify_pair(include_probes=True)
+
+
+@pytest.mark.parametrize("scenario", ["tool-errors", "tool-line-ranges", "tool-append", "tool-stream"])
+def test_memory_validation_rejects_corrupted_traffic(scenario):
+    from validate_agent_memory import DIRECTORY, compare_memory, load
+
+    reference = [turn for turn in load(DIRECTORY, "openai") if turn["scenario"] == scenario]
+    compare_memory(reference, reference)
+    changed = copy.deepcopy(reference)
+    stream = next(turn["response"]["sse"] for turn in changed if turn["response"].get("sse"))
+    index = next(index for index, line in enumerate(stream) if line.startswith("data: {")
+                 and json.loads(line[6:])["type"] == "agent.session.turn.item.done"
+                 and json.loads(line[6:]).get("item", {}).get("name", "").startswith("notes."))
+    stream.pop(index)
+    with pytest.raises(ValueError, match="lifecycle"):
+        compare_memory(reference, changed)
+
+
+def test_memory_validation_rejects_a_different_tool_error():
+    from validate_agent_memory import DIRECTORY, compare_memory, load
+
+    reference = [turn for turn in load(DIRECTORY, "openai") if turn["scenario"] == "tool-errors"]
+    changed = copy.deepcopy(reference)
+    turn = next(turn for turn in changed if turn["request"]["headers"]["x-run-id"] == "tool-errors/missing/items")
+    output = next(item for item in turn["response"]["body"]["data"] if item["type"] == "function_call_output")
+    output["error"] = "Incorrect missing-note error"
+    with pytest.raises(ValueError, match="tool output differs"):
+        compare_memory(reference, changed)
+
+
+@pytest.mark.parametrize("mutation", ["missing-child-call", "changed-history", "wrong-error"])
+def test_multi_agent_memory_validation_rejects_corrupted_traffic(mutation):
+    from validate_agent_memory import DIRECTORY, compare_memory, item_pages, load
+
+    reference = [turn for turn in load(DIRECTORY, "openai") if turn["scenario"] == "tool-multi-agent-errors"]
+    changed = copy.deepcopy(reference)
+    child_pages = [(step, items) for step, items in item_pages(changed) if "-child-" in step]
+    if mutation == "missing-child-call":
+        for step, items in child_pages:
+            if "/initial-" in step:
+                items[:] = [item for item in items if item.get("name") != "notes.write_file"]
+    elif mutation == "changed-history":
+        for step, items in child_pages:
+            if "/continued-" in step:
+                items[0]["id"] = "changed_item_identity"
+    else:
+        for _, items in child_pages:
+            for item in items:
+                if item.get("type") == "function_call_output" and item.get("status") == "failed":
+                    item["error"] = "Incorrect delegated tool error"
+    with pytest.raises(ValueError):
+        compare_memory(reference, changed)
+
+
+def test_multi_agent_recordings_use_four_complete_provider_pairs():
+    from record_agent_sessions import GROUPS, MULTI_AGENT_SCENARIOS
+
+    directory = Path(__file__).parent / "agent_sessions"
+    groups = {group: scenarios for group, scenarios in GROUPS.items() if group.startswith("multi-agent-")}
+    assert len(groups) == 4
+    for provider in ("openai", "gateway"):
+        seen = []
+        for group, scenarios in groups.items():
+            turns = yaml.safe_load((directory / f"sessions-{group}-{provider}.yaml").read_text())["turns"]
+            recorded = list(dict.fromkeys(turn["scenario"] for turn in turns))
+            assert recorded == list(scenarios)
+            assert not any("scenario_failure" in turn for turn in turns)
+            seen.extend(recorded)
+        assert seen == list(MULTI_AGENT_SCENARIOS)
+        assert len(seen) == len(set(seen))
+        assert not (directory / f"sessions-multi-agent-{provider}.yaml").exists()
+
+
 def test_recorded_history_parity_and_separate_multi_agent_probe():
     from validate_agent_history import verify_pair
 

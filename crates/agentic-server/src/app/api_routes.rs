@@ -56,6 +56,23 @@ api_route_group!(documented_retrieval_routes {
     "/v1/agents/history_stores/{store_id}/sessions" => [
         get(crate::handler::http::agent_sessions::stores::list_history_members),
     ],
+    "/v1/agents/memory_stores" => [
+        post(crate::handler::http::agent_sessions::stores::create_memory_store),
+        get(crate::handler::http::agent_sessions::stores::list_memory_stores),
+    ],
+    "/v1/agents/memory_stores/{store_id}" => [
+        get(crate::handler::http::agent_sessions::stores::retrieve_memory_store),
+        post(crate::handler::http::agent_sessions::stores::update_memory_store),
+    ],
+    "/v1/agents/memory_stores/{store_id}/notes" => [
+        post(crate::handler::http::agent_sessions::notes::create_note),
+        get(crate::handler::http::agent_sessions::notes::list_notes),
+    ],
+    "/v1/agents/memory_stores/{store_id}/notes/{note_id}" => [
+        get(crate::handler::http::agent_sessions::notes::retrieve_note),
+        post(crate::handler::http::agent_sessions::notes::update_note),
+        delete(crate::handler::http::agent_sessions::notes::delete_note),
+    ],
     "/v1/agents/sessions" => [
         post(crate::handler::http::agent_sessions::create),
         get(crate::handler::http::agent_sessions::pages::sessions),
@@ -73,6 +90,9 @@ api_route_group!(documented_retrieval_routes {
     "/v1/agents/sessions/{id}/turns/{turn_id}" => [get(crate::handler::http::agent_sessions::pages::turn)],
     "/v1/agents/sessions/{id}/items" => [get(crate::handler::http::agent_sessions::pages::items)],
     "/v1/agents/sessions/{id}/turns/{turn_id}/items" => [get(crate::handler::http::agent_sessions::pages::turn_items)],
+    "/v1/agents/sessions/{id}/subagents" => [get(crate::handler::http::agent_sessions::pages::subagents)],
+    "/v1/agents/sessions/{id}/subagents/{subagent_id}/items" => [get(crate::handler::http::agent_sessions::pages::subagent_items)],
+    "/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items" => [get(crate::handler::http::agent_sessions::pages::subagent_turn_items)],
     "/v1/conversations" => [post(crate::handler::http::conversations::create_conversation)],
     "/v1/conversations/{conversation_id}" => [
         get(crate::handler::http::conversations::retrieve_conversation),

@@ -252,6 +252,7 @@ impl RestoredAgents {
                         .register_child(&turn, &task.task_name, &task.message)
                         .map_err(registry_error)?;
                     self.agents.push(StoredAgent {
+                        session_subagent_id: None,
                         identity: child.agent,
                         parent: Some(owner.clone()),
                         turn: child.turn,

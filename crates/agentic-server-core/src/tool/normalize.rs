@@ -13,6 +13,7 @@ use super::function::FunctionHandler;
 use super::handler::{ToolError, ToolHandler, ToolOutput};
 use super::history::HistoryHandler;
 use super::mcp::McpHandler;
+use super::memory::MemoryHandler;
 use super::registry::ToolType;
 use super::shell::ShellHandler;
 use super::tool_search::ToolSearchHandler;
@@ -51,6 +52,7 @@ impl ToolDeclaration {
             Self::WebFetch(param) => WebFetchHandler::spec_only().validate(param),
             Self::FileSearch(param) => FileSearchHandler::spec_only().validate(param),
             Self::History(param) => HistoryHandler::spec_only().validate(param),
+            Self::Memory(param) => MemoryHandler::spec_only().validate(param),
             Self::Unsupported => Ok(()),
             // Runtime availability is checked before the request is normalized.
             Self::CodeInterpreter(param) => CodeInterpreterHandler.validate(param),
@@ -70,7 +72,12 @@ impl ToolDeclaration {
     #[must_use]
     pub fn declares_unsupported_async(&self) -> bool {
         match self {
-            Self::Function(_) | Self::Custom(_) | Self::WebFetch(_) | Self::History(_) | Self::Unsupported => false,
+            Self::Function(_)
+            | Self::Custom(_)
+            | Self::WebFetch(_)
+            | Self::History(_)
+            | Self::Memory(_)
+            | Self::Unsupported => false,
             Self::ToolSearch(param) => param.unsupported_async.is_some(),
             Self::Mcp(param) => param.unsupported_async.is_some(),
             Self::WebSearch(param) => param.unsupported_async.is_some(),
@@ -93,6 +100,7 @@ impl ToolDeclaration {
             Self::WebFetch(_) => Some(ToolType::WebFetch),
             Self::FileSearch(_) => Some(ToolType::FileSearch),
             Self::History(_) => Some(ToolType::History),
+            Self::Memory(_) => Some(ToolType::Memory),
             Self::CodeInterpreter(_) => Some(ToolType::CodeInterpreter),
             Self::Namespace(_) => Some(ToolType::CodexNamespace),
             Self::Custom(_) => Some(ToolType::Custom),
@@ -143,6 +151,7 @@ impl ToolDeclaration {
             Self::WebFetch(param) => WebFetchHandler::spec_only().normalize(param),
             Self::FileSearch(param) => FileSearchHandler::spec_only().normalize(param),
             Self::History(param) => HistoryHandler::spec_only().normalize(param),
+            Self::Memory(param) => MemoryHandler::spec_only().normalize(param),
             Self::CodeInterpreter(param) => CodeInterpreterHandler.normalize(param),
             Self::Shell(param) => ShellHandler.normalize(param),
             Self::Computer(param) => ComputerHandler.normalize(param),

@@ -620,6 +620,8 @@ the retry hints. Executor errors keep going through `handler/common.rs`.
 ### Managed Agents sessions
 
 `handler/http/agent_sessions` implements the conversation-only Agents Sessions transport.
+Its private `request` module owns typed body decoding and field-error formatting shared by session, history-store
+and memory routes; route handlers retain authentication, admission and delivery.
 `ExecutionContext.agent_sessions` is the mode owner. It schedules independently owned
 root-turn tasks with an owned `AgentRequestContext` containing the session, turn, and
 agent identity. Each round converts the validated `AgentsRequestPayload` to a
@@ -657,7 +659,8 @@ requests. Session deletion removes its turns and items.
 invented session or agent ID. Store records hold only metadata and enrolled session IDs. Attachment
 and session settings change in one transaction; removing or switching tools preserves membership.
 Each turn records whether history was enabled at admission. History search/list/read queries the
-existing published user and assistant items from those turns, with tenant and live-resource checks.
+existing published user and assistant items from those root turns, with tenant and live-resource checks.
+Child transcripts are read through the subagent routes.
 Deleting a store removes access through that store but leaves session items intact.
 The history API uses `AgentSessionHandler` in `executor/modes/agent_sessions/stores`.
 The model-facing `HistoryHandler`, function schemas, and `HistoryProvider` interface live in `tool/history`.
@@ -665,10 +668,56 @@ The model-facing `HistoryHandler`, function schemas, and `HistoryProvider` inter
 both API and tool queries reach the same `AgentStore`. The tool handler imports no executor
 or storage implementation, and the mode remains the only caller of the session store.
 
-Future memory support belongs behind the same `AgentStore` boundary. Memory notes are mutable
-resources, not reconstructed chat transcripts; their typed content and ownership will extend the
-shared item model when provider recordings establish the contract. No memory API or additional
-transcript persistence path is implemented here.
+[Memory stores](docs/api/agent-sessions.md#memory-stores) are the third record type in `agent_sessions`, without members.
+Handler, mode, `AgentStore` and SQL are those of history stores and take the `AgentRecordType` as a parameter; only the
+list order differs. Migration 0017 admits the type to the `agent_record_kind` constraint. A memory note is a row in
+`items` whose `session_id` is its store. `note_path` and `note_revision` are its own columns: the primary key derives from
+store and path, and each write is one statement that compares the revision. Queries for session items and item references
+do not see notes, because they select by session or require `session_id IS NULL`.
+The `memory` tool follows `history`: `MemoryHandler` and `MemoryProvider` live in `tool/memory`, `AgentSessionHandler`
+implements the provider, and each turn binds a `MemoryAccess` grant for one store. Both tools attach their functions to the
+registry through the same helper.
+Memory writes and appends share the note revision check; a retry recomputes an append from the latest saved text.
+The model-facing read/list/search/write/append contracts live in `types/agent_sessions/memory/tool`, while tool
+declarations stay in `tool/memory`. API and tool operations use the same persisted notes.
+
+Multi-agent sessions enter the existing `MultiAgentRun` through canonical `RequestPayload`.
+`modes/agent_sessions/multi_agent` assigns public subagent/turn IDs and persists child output
+through `AgentStore`; the shared registry remains the owner of scheduling, mailbox delivery,
+limits, and continuation. `ResponseMetadata.multi_agent_tree` retains the existing coordinator
+checkpoint; only the latest root turn keeps it. Migration `0017_agent_subagents.sql` adds nullable
+`subagent_id`, `subagent_details`, and `checkpoint_seq` to `agent_session_turns`.
+The first child turn retains its typed public identity for listing without a live event stream;
+usage is aggregated from its existing turn records. The cursor selects only newly admitted input
+after that checkpoint; session admission already owns those item rows, so persistence appends only
+new execution output, including hosted function answers. Root and child turns use the same public-item conversion.
+When the root parks for a client tool, the Sessions adapter atomically persists its completed items, hosted answers,
+and a bounded copy of the existing tree before publishing `requires_action`. That recovery checkpoint retains the
+actual live phases and the last completed canonical histories. The root turn remains `in_progress` while its children
+run: after a crash, lease recovery fails that interrupted turn before rehydration reconciles active tree phases.
+It cannot resume in-flight inference or repeat tool execution. Normal completion replaces this checkpoint with the
+validated quiescent tree. Returning to the outer scheduler does not republish an unchanged required-action set.
+Pending coordination items remain owned by the coordinator until completion,
+with their original relay indexes. While child tasks run, admitted results pass through the existing session
+input application and coordinator client-output router. Sessions children whose mailbox waits are
+cleared at a client-tool boundary become runnable on continuation. Responses parents retain their
+existing wait for child mail.
+
+Root history queries filter on the root `agent_id`; child queries use their public subagent ID
+in the same item column. Child completion and its public items commit atomically under the
+root execution lease. The relay presents the Sessions coordination variants and suppresses
+child token streams before allocating public presentation addresses. Their completed transcripts
+are available through the child history routes; an upstream disconnect in a hidden child stream
+fails that child without leaving a partial root-stream item. Responses still fails the response
+if an upstream disconnect leaves a publicly presented child item unfinished. Shared per-agent
+compaction checkpoints remain internal Session context and use the existing item codec and tree
+continuation state; they are not emitted or listed as public Session items.
+Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
+it joins child tasks and preserves completed items before the session mode settles the root turn.
+Interrupting a hidden child cancels its round at once; the presented root finishes its round first.
+A root turn that ends without completing, through cancellation, failure, or recovery, closes the child
+turns it left running; their pending items take the visibility chosen for the root turn's items. Rehydration reconciles the saved tree with its owning turn's terminal status before
+accepting new input.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
@@ -1017,7 +1066,8 @@ call inference, run the tool loop, persist. `agentic-server` never reaches past 
   Transport splits `data: ...` lines and stops at `[DONE]`; events own semantic parsing.
   The shared client built by `ExecutionContext::from_config` has a 10-second connect
   timeout. Streaming header waits and body reads use the existing progress window;
-  JSON uses zero (no timeout), and there is no total inference deadline. Progress means
+  JSON uses zero (no timeout) unless `upstream_json_timeout_seconds` sets a
+  per-round bound, and there is no total deadline across rounds. Progress means
   wire bytes, not semantic tokens. Body byte ceilings remain enforced. See the
   [configuration guide](docs/guides/configuration.md#typed-upstream-timeouts) for the security tradeoff.
 - **`inference/direct/`** — the injected runtime boundary, attempt identity,

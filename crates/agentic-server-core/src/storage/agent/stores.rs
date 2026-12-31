@@ -3,6 +3,7 @@
 use super::AgentStore;
 use crate::storage::models::agent_session::{self, AgentSession, stores as history_store};
 use crate::storage::pool::DbTransaction;
+use crate::storage::types::agent_session::AgentRecordType;
 use crate::storage::types::history_store::{encode_members, encode_metadata, members};
 use crate::storage::{StorageError, StoreResult};
 use crate::types::agent_sessions::SessionItem;
@@ -19,22 +20,33 @@ use futures::TryStreamExt;
 use std::collections::BTreeSet;
 
 impl AgentStore {
-    pub(crate) async fn create_history_store(&self, tenant: &str, store: &HistoryStore) -> StoreResult<()> {
+    pub(crate) async fn create_store(
+        &self,
+        kind: AgentRecordType,
+        tenant: &str,
+        store: &HistoryStore,
+    ) -> StoreResult<()> {
         let mut tx = self.pool()?.begin().await?;
-        history_store::insert(&mut tx, &AgentSession::try_from((store, tenant))?).await?;
+        history_store::insert(&mut tx, &AgentSession::try_from((kind, store, tenant))?).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    pub(crate) async fn history_store(&self, tenant: &str, id: &str) -> StoreResult<Option<HistoryStore>> {
-        history_store::get(self.pool()?, tenant, id)
+    pub(crate) async fn store(
+        &self,
+        kind: AgentRecordType,
+        tenant: &str,
+        id: &str,
+    ) -> StoreResult<Option<HistoryStore>> {
+        history_store::get(self.pool()?, kind, tenant, id)
             .await?
             .map(TryInto::try_into)
             .transpose()
     }
 
-    pub(crate) async fn update_history_store(
+    pub(crate) async fn update_store(
         &self,
+        kind: AgentRecordType,
         tenant: &str,
         id: &str,
         request: &HistoryStoreParams,
@@ -42,6 +54,7 @@ impl AgentStore {
         let metadata = encode_metadata(request.metadata.as_ref())?;
         history_store::update(
             self.pool()?,
+            kind,
             tenant,
             id,
             request.name.as_ref().map(String::as_str),
@@ -56,17 +69,18 @@ impl AgentStore {
         Ok(history_store::delete(self.pool()?, tenant, id).await?)
     }
 
-    pub(crate) async fn history_stores(
+    pub(crate) async fn stores(
         &self,
+        kind: AgentRecordType,
         tenant: &str,
         page: &HistoryPageRequest,
     ) -> StoreResult<HistoryPage<HistoryStore>> {
-        let rows = history_store::list(self.pool()?, tenant, page.before.as_deref(), page.limit.probe()).await?;
+        let rows = history_store::list(self.pool()?, kind, tenant, page.before.as_deref(), page.limit.probe()).await?;
         let stores = rows
             .into_iter()
             .map(HistoryStore::try_from)
             .collect::<StoreResult<Vec<_>>>()?;
-        Ok(page.finish("stores", stores, |store| &store.id))
+        Ok(page.finish(kind.cursor_scope(), stores, |store| &store.id))
     }
 
     pub(crate) async fn history_members(
@@ -75,7 +89,7 @@ impl AgentStore {
         id: &str,
         request: &HistoryPageRequest,
     ) -> StoreResult<HistoryPage<SessionResource>> {
-        let row = history_store::get(self.pool()?, tenant, id)
+        let row = history_store::get(self.pool()?, AgentRecordType::HistoryStore, tenant, id)
             .await?
             .ok_or_else(|| StorageError::not_found("history store", id))?;
         let ids = members(&row)?;
@@ -111,10 +125,11 @@ pub(super) async fn enroll(
     enrollment: &Enrollment,
 ) -> StoreResult<()> {
     for store in &enrollment.created {
-        history_store::insert(tx, &AgentSession::try_from((store, tenant))?).await?;
+        let row = AgentSession::try_from((AgentRecordType::HistoryStore, store, tenant))?;
+        history_store::insert(tx, &row).await?;
     }
     for id in &enrollment.ids {
-        let row = history_store::lock(tx, tenant, id)
+        let row = history_store::lock(tx, AgentRecordType::HistoryStore, tenant, id)
             .await?
             .ok_or_else(|| StorageError::not_found("history store", id))?;
         let mut ids = members(&row)?;
@@ -122,7 +137,23 @@ pub(super) async fn enroll(
             history_store::set_members(tx, tenant, id, &encode_members(&ids)?).await?;
         }
     }
+    if let Some(store) = &enrollment.created_memory {
+        let row = AgentSession::try_from((AgentRecordType::MemoryStore, store, tenant))?;
+        history_store::insert(tx, &row).await?;
+    }
+    if let Some(id) = &enrollment.memory
+        && history_store::lock(tx, AgentRecordType::MemoryStore, tenant, id)
+            .await?
+            .is_none()
+    {
+        return Err(StorageError::not_found("memory store", id));
+    }
     Ok(())
+}
+
+/// Delete the memory store that a session created which then could not start.
+pub(super) async fn discard_memory(tx: &mut DbTransaction<'_>, tenant: &str, store: &str) -> StoreResult<()> {
+    Ok(history_store::discard(tx, AgentRecordType::MemoryStore, tenant, store).await?)
 }
 
 pub(super) async fn discard_unused(
@@ -131,11 +162,12 @@ pub(super) async fn discard_unused(
     store: &str,
     session: &str,
 ) -> StoreResult<()> {
-    if let Some(row) = history_store::lock(tx, tenant, store).await? {
+    let kind = AgentRecordType::HistoryStore;
+    if let Some(row) = history_store::lock(tx, kind, tenant, store).await? {
         let mut ids = members(&row)?;
         ids.remove(session);
         if ids.is_empty() {
-            history_store::discard(tx, tenant, store).await?;
+            history_store::discard(tx, kind, tenant, store).await?;
         } else {
             history_store::set_members(tx, tenant, store, &encode_members(&ids)?).await?;
         }
@@ -159,7 +191,7 @@ impl AgentStore {
         }
         let mut sources = BTreeSet::new();
         for id in &access.stores {
-            let Some(row) = history_store::get(pool, &access.tenant, id).await? else {
+            let Some(row) = history_store::get(pool, AgentRecordType::HistoryStore, &access.tenant, id).await? else {
                 return Ok(None);
             };
             let ids = members(&row)?;

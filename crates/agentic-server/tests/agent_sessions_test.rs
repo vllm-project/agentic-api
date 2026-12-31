@@ -2,6 +2,10 @@
 mod common;
 #[path = "agent_sessions_test/history_stores.rs"]
 mod history_stores;
+#[path = "agent_sessions_test/memory_stores.rs"]
+mod memory_stores;
+#[path = "agent_sessions/multi_agent.rs"]
+mod multi_agent;
 #[path = "../../agentic-server-core/tests/support/mod.rs"]
 mod support;
 
@@ -12,7 +16,7 @@ use std::time::Duration;
 
 use agentic_core::executor::ExecutionContext;
 use agentic_core::storage::{DbPool, create_pool_with_schema};
-use agentic_core::types::agent_sessions::AgentsRequestPayload;
+use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionSubagent};
 use agentic_core::types::io::input::ResolvedFiles;
 use agentic_core::types::request_response::{RequestPayload, UnsupportedParameterError};
 use agentic_server::app::AppState;
@@ -34,6 +38,7 @@ fn reference(scenario: &str) -> Value {
         "validation" => {
             include_str!("../../agentic-server-core/tests/cassettes/agent_sessions/sessions-validation-openai.yaml")
         }
+        name if name.starts_with("multi-agent") => return multi_agent::recorded_reference(scenario),
         _ => panic!("unknown reference scenario: {scenario}"),
     };
     let mut capture: Value = serde_yaml::from_str(fixture).unwrap();
@@ -273,19 +278,20 @@ async fn assert_session_storage(directory: &Path, session: &str, item_count: i64
         .await
         .unwrap();
     assert_eq!(sequences, (0..item_count).collect::<Vec<_>>());
-    let metadata: Vec<String> = sqlx::query_scalar(
+    let metadata: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT execution_metadata FROM agent_session_turns WHERE session_id = $1 ORDER BY created_at, id",
     )
     .bind(session)
     .fetch_all(pool.as_ref())
     .await
     .unwrap();
-    assert_eq!(metadata.len(), 2);
-    for turn in metadata {
-        let turn: Value = serde_json::from_str(&turn).unwrap();
-        assert_eq!(turn["model"], "test-model");
-        assert!(turn["previous_response_id"].is_null());
-    }
+    // Continuation reads only the latest checkpoint, so earlier turns do not retain one.
+    let [None, Some(turn)] = metadata.as_slice() else {
+        panic!("only the latest turn keeps its checkpoint: {metadata:?}");
+    };
+    let turn: Value = serde_json::from_str(turn).unwrap();
+    assert_eq!(turn["model"], "test-model");
+    assert!(turn["previous_response_id"].is_null());
     for table in ["responses", "conversations"] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(pool.as_ref())
@@ -417,6 +423,10 @@ async fn sessions_routes_require_configured_authentication() {
         "/v1/agents/history_stores".to_owned(),
         "/v1/agents/history_stores/histstore_missing".to_owned(),
         "/v1/agents/history_stores/histstore_missing/sessions".to_owned(),
+        "/v1/agents/memory_stores".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes".to_owned(),
+        "/v1/agents/memory_stores/memstore_missing/notes/note_missing".to_owned(),
         PATH.to_owned(),
         format!("{PATH}/sess_missing"),
         format!("{PATH}/sess_missing/events"),
@@ -824,6 +834,13 @@ async fn consecutive_initial_users_merge_like_openai() {
     server.abort();
 }
 
+/// The memory recordings switch off a tool kind that the gateway does not have.
+fn drop_unsupported_tool(agent: &mut Value) {
+    if let Some(tools) = agent["tools"].as_array_mut() {
+        tools.retain(|tool| tool["type"] != "programmatic_tool_calling");
+    }
+}
+
 #[test]
 fn provider_recordings_decode_into_the_typed_sessions_contract() {
     use agentic_core::types::agent_sessions::{SessionEvent, SessionItem, SessionResource, SessionTurn};
@@ -844,7 +861,9 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
             let response = &turn["response"];
             let body = &response["body"];
             if body["object"] == "agent.session" {
-                serde_json::from_value::<SessionResource>(body.clone()).unwrap();
+                let mut session = body.clone();
+                drop_unsupported_tool(&mut session["agent"]);
+                serde_json::from_value::<SessionResource>(session).unwrap();
                 resources += 1;
             }
             if body["object"] == "agent.session.turn" {
@@ -859,17 +878,10 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         Some("agent.session.turn") => {
                             serde_json::from_value::<SessionTurn>(item.clone()).unwrap();
                         }
+                        Some("agent.session.subagent") => {
+                            serde_json::from_value::<SessionSubagent>(item.clone()).unwrap();
+                        }
                         _ => {
-                            // The multi-agent probe records the existing unsupported boundary separately.
-                            if turn["scenario"] == "history-multi-agent"
-                                && matches!(
-                                    item["type"].as_str(),
-                                    Some("create_subagent_call" | "wait_for_subagents_call")
-                                )
-                            {
-                                assert!(serde_json::from_value::<SessionItem>(item.clone()).is_err());
-                                continue;
-                            }
                             let decoded = serde_json::from_value::<SessionItem>(item.clone()).unwrap();
                             assert_eq!(serde_json::to_value(decoded).unwrap(), *item, "{}", path.display());
                         }
@@ -883,7 +895,11 @@ fn provider_recordings_decode_into_the_typed_sessions_contract() {
                         .and_then(|line| line.strip_prefix("data: {"))
                         .map(|line| format!("{{{line}"))
                     {
-                        serde_json::from_str::<SessionEvent>(&json)
+                        let mut event: Value = serde_json::from_str(&json).unwrap();
+                        if let Some(agent) = event.pointer_mut("/session/agent") {
+                            drop_unsupported_tool(agent);
+                        }
+                        serde_json::from_value::<SessionEvent>(event)
                             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
                         events += 1;
                     }

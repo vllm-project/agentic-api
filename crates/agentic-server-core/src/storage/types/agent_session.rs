@@ -1,4 +1,5 @@
 //! The conversion boundary for each managed-session JSON column.
+use crate::types::agent_sessions::SessionSubagent;
 
 use crate::types::agent_sessions::events::CreateSessionEvents;
 use crate::types::agent_sessions::tools::AgentTool;
@@ -16,6 +17,45 @@ use crate::utils::common::{deserialize_from_str, serialize_to_string};
 pub enum AgentRecordType {
     Session,
     HistoryStore,
+    MemoryStore,
+}
+
+impl AgentRecordType {
+    /// The stored kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::HistoryStore => "history_store",
+            Self::MemoryStore => "memory_store",
+        }
+    }
+
+    /// Store pagination scope. History retains the namespace issued before memory stores were added.
+    #[must_use]
+    pub const fn cursor_scope(self) -> &'static str {
+        match self {
+            Self::HistoryStore => "stores",
+            Self::Session | Self::MemoryStore => self.as_str(),
+        }
+    }
+
+    /// The kind as errors name it.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::HistoryStore => "history store",
+            Self::MemoryStore => "memory store",
+        }
+    }
+
+    pub(crate) const fn id_prefix(self) -> &'static str {
+        match self {
+            Self::Session => "sess_",
+            Self::HistoryStore => "histstore_",
+            Self::MemoryStore => "memstore_",
+        }
+    }
 }
 
 impl TryFrom<String> for AgentRecordType {
@@ -25,6 +65,7 @@ impl TryFrom<String> for AgentRecordType {
         match value.as_str() {
             "session" => Ok(Self::Session),
             "history_store" => Ok(Self::HistoryStore),
+            "memory_store" => Ok(Self::MemoryStore),
             _ => Err(StorageError::Validation("invalid stored agent record type".into())),
         }
     }
@@ -135,7 +176,7 @@ impl TryFrom<AgentSessionTurn> for SessionTurn {
                 .map(deserialize_from_str)
                 .transpose()
                 .map_err(invalid_session)?,
-            subagent_id: None,
+            subagent_id: row.subagent_id,
             prompt_cache_options: None,
         })
     }
@@ -146,6 +187,8 @@ impl TryFrom<&SessionTurn> for AgentSessionTurn {
     fn try_from(turn: &SessionTurn) -> Result<Self, Self::Error> {
         Ok(Self {
             id: turn.id.clone(),
+            subagent_id: turn.subagent_id.clone(),
+            subagent_details: None,
             session_id: turn.session_id.clone(),
             agent_id: turn.agent_id.clone(),
             created_at: turn.created_at,
@@ -155,6 +198,7 @@ impl TryFrom<&SessionTurn> for AgentSessionTurn {
             error: turn.error.as_ref().map(serialize_to_string).transpose()?,
             usage: turn.usage.as_ref().map(serialize_to_string).transpose()?,
             execution_metadata: None,
+            checkpoint_seq: None,
         })
     }
 }
@@ -191,4 +235,18 @@ pub enum Admission {
     Duplicate,
     Retry,
     Full,
+}
+
+impl TryFrom<&SessionSubagent> for String {
+    type Error = StorageError;
+    fn try_from(value: &SessionSubagent) -> Result<Self, Self::Error> {
+        Ok(serialize_to_string(value)?)
+    }
+}
+
+impl TryFrom<&str> for SessionSubagent {
+    type Error = StorageError;
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        deserialize_from_str(value).map_err(invalid_session)
+    }
 }

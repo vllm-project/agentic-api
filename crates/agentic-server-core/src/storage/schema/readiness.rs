@@ -60,6 +60,8 @@ pub(crate) async fn verify_persistence_writable(pool: &DbPool) -> DbResult<()> {
                 session_visibility: None,
                 session_input_state: None,
                 session_input_id: None,
+                note_path: None,
+                note_revision: None,
                 tenant_id: None,
             }],
             Some(&conversation_id),
@@ -119,10 +121,10 @@ pub(crate) async fn verify_persistence_ready(pool: &DbPool) -> DbResult<()> {
             }
             for statement in [
                 "SELECT id, tenant_id, agent_id, agent_settings, created_at, last_active_at, revision, deleted, status, metadata, required_actions, error, usage, execution_owner, lease_expires_at, record_type, store_name, store_members, active_history_store FROM agent_sessions LIMIT 0",
-                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata, history_enabled, request_keys, cancel_requested FROM agent_session_turns LIMIT 0",
+                "SELECT id, session_id, agent_id, created_at, started_at, completed_at, status, error, usage, execution_metadata, subagent_id, subagent_details, checkpoint_seq, history_enabled, request_keys, cancel_requested FROM agent_session_turns LIMIT 0",
                 "SELECT message_id, owner_hash, checkpoint, state, lease_token, lease_until, expires_at FROM message_threads LIMIT 0",
                 "SELECT id FROM conversations LIMIT 0",
-                "SELECT id, session_id, turn_id, agent_id, session_visibility, session_input_state, session_input_id FROM items LIMIT 0",
+                "SELECT id, session_id, turn_id, agent_id, session_visibility, session_input_state, session_input_id, note_path, note_revision FROM items LIMIT 0",
                 "SELECT id, background_status, background_owner, background_lease_expires_at FROM responses LIMIT 0",
                 "SELECT id, created_at, data, content_type, content_base64, purpose FROM file_search_files LIMIT 0",
                 "SELECT file_id, owner_token, intent, lease_expires_at FROM file_search_blob_cleanup LIMIT 0",

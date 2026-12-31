@@ -9,10 +9,12 @@ mod approvals;
 mod hosted_search;
 mod output_allowance;
 mod round_policy;
+mod state;
 
 use super::accumulate_usage;
 use output_allowance::OutputAllowance;
 use round_policy::{AsyncContinuations, ClientCalls, classify_round};
+pub(super) use state::AgentExecutionState;
 use std::{collections::HashMap, num::NonZeroUsize};
 
 use tracing::Instrument as _;
@@ -101,6 +103,9 @@ pub(super) async fn build_tool_registry(
     if let Some(access) = &agent.request.original_request.history_access {
         exec_ctx.agent_sessions.bind_history(&mut registry, access)?;
     }
+    if let Some(access) = &agent.request.original_request.memory_access {
+        exec_ctx.agent_sessions.bind_memory(&mut registry, access)?;
+    }
     registry.cache_listed_mcp_tools(history);
     hosted_search::attach_tool_search(agent, &mut registry)?;
     Ok(registry)
@@ -122,80 +127,7 @@ pub(super) struct AgentTurn<'a> {
     async_continuations: AsyncContinuations,
 }
 
-/// A resumable execution snapshot. Canonical input remains with the coordinator
-/// while an owned copy of this state is used by cancellable round work.
-#[derive(Clone)]
-pub(super) struct AgentExecutionState {
-    registry: ToolRegistry,
-    max_rounds: NonZeroUsize,
-    next_round: usize,
-    tool_call_budget: BuiltInToolCallBudget,
-    output_allowance: OutputAllowance,
-    async_continuations: AsyncContinuations,
-}
-
-impl AgentExecutionState {
-    /// Rebuild the registry after live discovery without restarting the round budget.
-    pub(super) async fn refresh_tools(
-        &mut self,
-        agent: &mut AgentPipeline,
-        exec: &ExecutionContext,
-        budget: &ExecutorResponseBudget,
-    ) -> ExecutorResult<()> {
-        self.registry = build_tool_registry(agent, exec, budget, None).await?;
-        Ok(())
-    }
-
-    pub(super) fn take_discovery_output(&mut self, history: &ResponsesInput) -> Vec<OutputItem> {
-        // Discovery belongs to the response, including agents whose forked
-        // context omits the root's already-published discovery item.
-        self.registry.cache_listed_mcp_tools(history);
-        let output = self
-            .registry
-            .mcp_list_tool_items()
-            .cloned()
-            .map(OutputItem::McpListTools)
-            .collect();
-        self.registry.clear_mcp_list_tool_items();
-        output
-    }
-    pub(super) fn requires_client_action(&self, item: &OutputItem) -> bool {
-        self.registry.requires_client_action(item)
-    }
-    pub(super) fn restart(&mut self) {
-        self.next_round = 0;
-        self.async_continuations = AsyncContinuations::default();
-    }
-}
-
 impl<'a> AgentTurn<'a> {
-    pub(super) fn resume(
-        pipeline: &'a mut AgentPipeline,
-        exec_ctx: &'a ExecutionContext,
-        state: AgentExecutionState,
-    ) -> Self {
-        Self {
-            pipeline,
-            exec_ctx,
-            registry: state.registry,
-            max_rounds: state.max_rounds,
-            next_round: state.next_round,
-            tool_call_budget: state.tool_call_budget,
-            output_allowance: state.output_allowance,
-            async_continuations: state.async_continuations,
-        }
-    }
-
-    pub(super) fn execution_state(&self) -> AgentExecutionState {
-        AgentExecutionState {
-            registry: self.registry.clone(),
-            max_rounds: self.max_rounds,
-            next_round: self.next_round,
-            tool_call_budget: self.tool_call_budget.clone(),
-            output_allowance: self.output_allowance,
-            async_continuations: self.async_continuations,
-        }
-    }
     pub(super) async fn new(
         agent: &'a mut AgentPipeline,
         exec_ctx: &'a ExecutionContext,

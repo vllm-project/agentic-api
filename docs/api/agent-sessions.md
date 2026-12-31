@@ -48,6 +48,8 @@ turn is running steers that root turn; sending one while idle starts another tur
 Retries with the same idempotency key are acknowledged without applying the input
 again, including retries after the turn finishes. Send
 `{"events":[{"type":"agent.session.input.cancel"}]}` to cancel the active turn.
+Cancelling a client-tool wait finishes each unanswered `function_call` as `failed` with
+`agent.session.turn.item.done` before `agent.session.turn.cancelled`; no tool output is added.
 
 ## Routes and history
 
@@ -60,6 +62,9 @@ again, including retries after the turn finishes. Send
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}` | Retrieve a turn |
 | GET | `/v1/agents/sessions/{id}/items` | List saved items |
 | GET | `/v1/agents/sessions/{id}/turns/{turn_id}/items` | List a turn's items |
+| GET | `/v1/agents/sessions/{id}/subagents` | List subagent identities without requiring a live stream |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/items` | List a child's saved items |
+| GET | `/v1/agents/sessions/{id}/subagents/{subagent_id}/turns/{turn_id}/items` | List one child turn's items |
 
 Lists accept `limit` (1–100, default 20), `order` (`asc` or `desc`, default `desc`),
 and `after`. Session listing also supports `metadata[key]=value`. Updates replace
@@ -76,7 +81,8 @@ assistant output is withheld from saved history until the root turn completes.
 
 Function tools use the Responses declaration shape and require `description`. A client-owned
 call pauses the turn at `requires_action`, with a structured `arguments` object in
-`required_actions`. Submit its result using the returned `turn_id` and `call_id`:
+`required_actions`. In a multi-agent session, the root can receive and process a client result
+while subagents continue running. Submit its result using the returned `turn_id` and `call_id`:
 
 ```json
 {
@@ -104,12 +110,56 @@ the shared MCP discovery/execution path, preserves the structured MCP result, an
 supports `connection_origin: "service"` with an unauthenticated transport.
 `tool_search` uses the shared registry to discover deferred functions. Mixed requests
 can use web search, MCP, client functions and history through the same execution loop.
-The `history` declaration is accepted only in `agent.tools` on Agents requests. It is rejected
-by Responses and Conversations. Admitted history tools become function definitions at the shared
+The `history` and `memory` declarations are accepted only in `agent.tools` on Agents requests. They are rejected
+by Responses and Conversations. Admitted, they become function definitions at the shared
 inference boundary; their store IDs and access grants are never included in those definitions.
 Asynchronous functions, inline MCP credentials, vault credentials, cached search,
-saved agents, multi-agent configuration, budgets, and execution environments are not
-enabled by this first implementation. Requests that enable these capabilities receive validation errors.
+saved agents, budgets, and execution environments are not enabled. Requests that enable these
+capabilities receive validation errors.
+
+## Multi-agent execution
+
+Enable delegation when creating the session:
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "multi_agent": {"enabled": true, "max_concurrent_subagents": 2}
+  },
+  "environment": {"type": "none"},
+  "input": "Ask two subagents to independently review this proposal, then combine their findings."
+}
+```
+
+The limit excludes the root agent and defaults to six when enabled. Configuration is immutable
+after creation. The gateway uses the existing Responses coordinator, tool registry, execution
+budgets, and scoped task owner. Child agents use the session model; per-child model selection
+is not currently exposed by the gateway's coordination tools.
+
+Root functions remain client-owned. Children inherit hosted history, memory, web search, and MCP tools but do
+not receive client function declarations or their deferred discovery catalog. A child call to a client
+function fails at once with the error `Dynamic tool call failed`, and the child continues. OpenAI
+documents that subagents do not support function tools; in its recording, a subagent's call to one
+ends with the same failure. Follow-up messages can reuse existing children, including
+across a gateway restart after a completed turn or a client-tool wait.
+
+`agent.session.subagent.created` announces a public child ID. Coordination uses
+`create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
+`interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
+as client input. A create rejected by the concurrency limit returns its error to the model and,
+as in the OpenAI recording, adds no public item. The root item and turn lists contain the root
+transcript; use the child item routes for each child's transcript. A child turn can also be
+retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
+
+Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
+records with child ownership and a cursor for the items included in the coordinator checkpoint.
+No additional tables or copies of public history are created. Child output and terminal turn
+state commit together under the session's execution lease.
+
+Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
+root and child history routes retain their public transcripts. A model transport failure in a child
+fails that child's turn while the root can continue and later reuse the child.
 
 ## Execution and deployment
 
@@ -238,34 +288,99 @@ store switching and deletion during pending client calls. Search ranking and ind
 are not equivalent to OpenAI. Saved-agent defaults and multi-agent Sessions depend on support
 in the underlying Sessions API.
 
-## Memory store extension plan
+## Memory stores
 
-[Memory stores and notes](https://github.com/vllm-project/agentic-api/issues/689)
-remain separate work. A memory store would hold tenant-scoped management fields
-and notes with their own ID, path, content, revision and timestamps. Memory
-instructions belong to the tool configuration. The
-[memory store reference](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve)
-does not currently document a memory store deletion route.
+A memory store belongs to a project, like a history store, and has the same fields, pages and errors.
+It has no sessions of its own.
 
-Memory notes have their own typed content and revisions. The planned storage extension uses
-store records in `agent_sessions` and the shared `items` model through `AgentStore`, without
-duplicating session transcripts. Note listing
-returns metadata, while retrieval includes content. Updates and deletion require
-`expected_revision`; use a transactional compare-and-set so stale edits cannot overwrite
-newer notes. Note pagination uses `after`/`last_id`, unlike store pagination. Path collision,
-revision conflict, and retry behavior need paired provider/gateway recordings. In particular,
-the guide warns that an edit can take effect before a `503` response; read the note before
-retrying such an edit.
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/v1/agents/memory_stores` | Create a store. Both `name` and the string map `metadata` are optional. |
+| GET | `/v1/agents/memory_stores` | List stores in this scope, oldest first. |
+| GET | `/v1/agents/memory_stores/{store_id}` | Return the store, including its creation time. |
+| POST | `/v1/agents/memory_stores/{store_id}` | Rename the store or replace its entire metadata map. Omitted fields keep their values. An empty map clears metadata. |
+
+The [reference](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/memory_stores/methods/retrieve)
+documents no way to delete a memory store. OpenAI answers `DELETE` with 405, and so does the gateway.
+
+### Notes
+
+A note is a short file with a path that is unique in its store.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/v1/agents/memory_stores/{store_id}/notes` | Create a note from `path` and `content`. HTTP 409 if the path has one. |
+| GET | `/v1/agents/memory_stores/{store_id}/notes` | List notes without their content. |
+| GET | `/v1/agents/memory_stores/{store_id}/notes/{note_id}` | Return the note with its content. |
+| POST | `/v1/agents/memory_stores/{store_id}/notes/{note_id}` | Replace `content`. Requires `expected_revision`. |
+| DELETE | `/v1/agents/memory_stores/{store_id}/notes/{note_id}?expected_revision=…` | Delete the note. Repeating the request succeeds. |
+
+`revision` starts at 1 and rises with every write. A write whose `expected_revision` is not the current one gets
+HTTP 409 with code `conflict_error` and changes nothing. After a `503`, read the note before sending the edit again:
+it may have taken effect. An `Idempotency-Key` is not replayed, as with OpenAI.
+The DELETE query requires a nonnegative signed 64-bit integer. Invalid values return HTTP 400 before note lookup,
+including for deleted or missing notes.
+
+The list takes `limit` (1–100, default 20) and `after`, the `last_id` of the page before. It is in the order of the
+note IDs. An ID derives from the store and the path, so a note created again at a path has the ID, the creation time
+and the revisions of the deleted one.
+
+Notes are rows of the shared `items` table. Their store owns them, like a session its items, and they have a path and
+a revision instead of a turn. Deleting a note removes its path and content and keeps the row.
+
+### The memory tool
+
+A session reads and writes the notes of one store with the `memory` tool:
+
+```json
+{
+  "agent": {
+    "model": "YOUR_SERVED_MODEL",
+    "tools": [{
+      "type": "memory",
+      "store_id": "memstore_REPLACE_ME",
+      "instructions": "Save what the user asks you to remember."
+    }]
+  },
+  "input": "Remember that I want temperatures in Celsius."
+}
+```
+
+Without `store_id`, saving the session creates a store. An update of the tools that omits it keeps the store in use.
+The model gets `instructions` after the agent's own. Without custom instructions, it receives guidance to consult
+relevant notes and save useful information; custom instructions replace this default. Only one memory tool is accepted;
+a missing store returns HTTP 400.
+
+The gateway runs these functions in the shared tool loop, like those of `history`:
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `notes.search` | `query`, optional `path_prefix`, `max_files`, `max_matches_per_file`, `recent_file_first` | `results` with `path`, `matches` (line number and text) and `match_count`, plus `returned_files` |
+| `notes.list` | optional `prefix`, `max_results`, `file_order_by` (`updated_at` or `name`), `file_order` | `files` with `path`, `n_lines` and `size_in_bytes`, plus `returned_files` |
+| `notes.read_file` | `path`, optional `start_line` and `stop_line` | `text`, `returned_lines` |
+| `notes.write_file` | `path`, `text` | `path`, `old_line_count`, `new_line_count`, `line_delta`, `size_in_bytes` |
+| `notes.append_to_file` | `path`, `text` | The same write result, after appending the text |
+
+A write replaces the whole note and raises its revision. If the API or another session changed the note since it was
+read for this write, the gateway reads it again and repeats the write. Search looks for a substring in the lines of
+the notes, in any case, and does not look at paths. It reads every note of the store.
+Append creates a missing note and concatenates text without inserting a newline. Concurrent appends use the same
+revision check and retry against the latest content.
+
+Read ranges include both endpoints. Positive line numbers count from 1; negative numbers count back from the end.
+A stop beyond the last line is clamped. Invalid starts, reversed ranges, and explicit ranges outside an empty note
+return failed tool results. Reading an empty note without a range succeeds with empty text. Missing notes also produce
+failed tool results, allowing the model to continue the turn.
 
 ## Parity evidence
 
 The recorder in `crates/agentic-server-core/tests/cassettes/record_agent_sessions.py`
-records the same scenarios against OpenAI and the gateway. Run the `history-stores`
-group separately in an isolated test project for each provider. The live test
+records the same scenarios against OpenAI and the gateway. Run the `history-stores` and the
+`memory-*` groups separately in an isolated test project for each provider. The live test
 `test_agent_history_live.py` executes fresh requests through a running gateway and compares
-them with the OpenAI recording. Its multi-agent probe is an expected failure: the gateway
-does not support multi-agent Sessions, and the OpenAI reference did not finish within the
-recording deadline. The existing groups cover lifecycle, streaming, tools,
+them with the OpenAI recording. Its refreshed multi-agent history probe remains an expected failure:
+the gateway child completes `history.search`, but the OpenAI child did not finish within the recording deadline. The separate
+`multi-agent` group contains completed delegation captures. The existing groups cover lifecycle, streaming, tools,
 validation and pending client actions.
 The tools group includes function calls and failures, optional result fields, tool search,
 reconnection while awaiting a tool result, and mixed web search/MCP/function scenarios
@@ -275,8 +390,21 @@ MCP, cancellation, steering, idempotency, disconnects, and stream options. Infer
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
 
-The compaction scenario covers accepted settings and continuation; it has not yet
-triggered automatic context compaction. Cross-API history captures distinguish copying
+`test_agent_memory_live.py` records fresh memory requests through a real gateway and model, comparing them with
+OpenAI's recorded errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
+signed line ranges, missing notes, invalid paths and revisions, client-tool success/failure/cancellation, streaming,
+deferred functions, and mixed memory/history/web-search/MCP/function turns. Multi-agent recordings also exercise shared memory in children, history at the root,
+delegated tool failures, and reuse of the same children across a client-tool continuation. OpenAI emits some child
+memory calls and results on the root stream; the gateway currently exposes those through child history only. The
+validator's `--include-probes` option reports this streaming gap. Live tests verify storage and tool outcomes before
+marking that exact streaming difference as an expected failure. The cassette README contains the commands.
+The HTTP replay tests additionally execute the captured OpenAI tool arguments against gateway storage with scripted
+inference. Hosted memory results are saved in session items; the root live SSE stream contains the root call's added/done events.
+
+The recorded compaction scenario covers accepted settings and continuation; it has not yet
+triggered automatic context compaction. Live gateway regressions separately exercise automatic
+root and child compaction, restart continuation, and partial child stream disconnects with a
+scripted inference server. Cross-API history captures distinguish copying
 a complete message from resolving an item reference. Sessions own their items independently
 of Conversations and Responses. References to session items in Responses or Conversations
 return the recorded 404; conversation references in Sessions return the recorded 400

@@ -67,6 +67,7 @@ pub(crate) const fn tool_type(kind: ToolType) -> &'static str {
         ToolType::FileSearch => "file_search",
         ToolType::CodeInterpreter => "code_interpreter",
         ToolType::History => "history",
+        ToolType::Memory => "memory",
     }
 }
 

@@ -147,12 +147,10 @@ impl InputTokenEstimate {
                 self.add_text(&call.id);
                 self.add_text(&call.container_id);
                 self.add_text(&call.code);
-                if let Some(outputs) = &call.outputs {
-                    for output in outputs {
-                        match output {
-                            CodeInterpreterCallOutput::Logs { logs } => self.add_text(logs),
-                            CodeInterpreterCallOutput::Image { .. } => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
-                        }
+                for output in call.outputs.iter().flatten() {
+                    match output {
+                        CodeInterpreterCallOutput::Logs { logs } => self.add_text(logs),
+                        CodeInterpreterCallOutput::Image { .. } => self.add_tokens(ESTIMATED_IMAGE_TOKENS),
                     }
                 }
             }
@@ -216,6 +214,10 @@ impl InputTokenEstimate {
             // `from_items` counts a search item as the function call or output the model reads.
             InputItem::ToolSearchCall(_)
             | InputItem::ToolSearchOutput(_)
+            | InputItem::CreateSubagentCall(_)
+            | InputItem::SendSubagentInputCall(_)
+            | InputItem::WaitForSubagentsCall(_)
+            | InputItem::InterruptSubagentCall(_)
             | InputItem::MultiAgentCall(_)
             | InputItem::MultiAgentCallOutput(_)
             | InputItem::AgentMessage(_)

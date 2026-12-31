@@ -1,4 +1,6 @@
 //! History must survive both a new model round and a new gateway process.
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
 use super::*;
 
 const STORES: &str = "/v1/agents/history_stores";
@@ -332,6 +334,12 @@ async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_w
 
 #[tokio::test]
 async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
+    for multi_agent in [false, true] {
+        hosted_history_stream_contract(multi_agent).await;
+    }
+}
+
+async fn hosted_history_stream_contract(multi_agent: bool) {
     let model = MockServer::start_deque(vec![answer("OK", "recorded")]).await;
     let (state, directory) = stored_state(model.url()).await;
     let exec = Arc::clone(&state.exec_ctx);
@@ -379,7 +387,8 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
     let stream = client
         .post(format!("{url}{PATH}"))
         .json(&json!({
-            "agent":{"model":"test-model","tools":[{"type":"history","store_id":store}]},
+            "agent":{"model":"test-model","tools":[{"type":"history","store_id":store}],
+                "multi_agent":{"enabled":multi_agent}},
             "input":"Find my reservation.","stream":true
         }))
         .send()
@@ -499,4 +508,27 @@ async fn assert_history_retention(
         read_json(client.get(format!("{source_path}/turns"))).await["data"][0]["status"],
         "completed"
     );
+}
+
+#[tokio::test]
+async fn history_store_cursors_keep_the_pre_memory_namespace() {
+    let (state, _directory) = stored_state("http://127.0.0.1:9").await;
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let history = format!("{url}/v1/agents/history_stores");
+    let first = read_json(client.post(&history).json(&json!({}))).await;
+    let second = read_json(client.post(&history).json(&json!({}))).await;
+    let cursor = URL_SAFE_NO_PAD.encode(format!("stores:{}", second["id"].as_str().unwrap()));
+    let page = read_json(client.get(&history).query(&[("limit", "1")])).await;
+    assert_eq!(page["next"], cursor);
+    let next = read_json(client.get(&history).query(&[("page", cursor.as_str())])).await;
+    assert_eq!(next["data"], json!([first]));
+    let refused = client
+        .get(format!("{url}/v1/agents/memory_stores"))
+        .query(&[("page", cursor)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    server.abort();
 }
