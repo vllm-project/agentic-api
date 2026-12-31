@@ -21,6 +21,7 @@ impl From<MessageStatus> for ShellCallStatus {
         match status {
             MessageStatus::InProgress => Self::InProgress,
             MessageStatus::Completed => Self::Completed,
+            MessageStatus::Incomplete => Self::Incomplete,
         }
     }
 }

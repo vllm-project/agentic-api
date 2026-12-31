@@ -959,6 +959,8 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
             }
             if function_call && turn == 0 {
                 let call = output.iter().find(|item| item["call_id"] == "call_weather").unwrap();
+                // The public call is terminal and not runnable in SSE, JSON, and stored output alike.
+                assert_eq!(call["status"], "incomplete");
                 assert_eq!(call["arguments"], r#"{"city":"Paris"}"#);
                 assert_eq!(call["agent"]["agent_name"], "/root/worker");
                 assert!(

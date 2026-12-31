@@ -61,6 +61,9 @@ pub enum MessageStatus {
 
     /// Message generation completed.
     Completed,
+
+    /// Generation stopped before the item finished, as when its response failed or was cut off.
+    Incomplete,
 }
 
 impl MessageStatus {
@@ -70,6 +73,7 @@ impl MessageStatus {
         match self {
             Self::InProgress => "in_progress",
             Self::Completed => "completed",
+            Self::Incomplete => "incomplete",
         }
     }
 }
@@ -80,6 +84,7 @@ impl FromStr for MessageStatus {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
             "completed" => Self::Completed,
+            "incomplete" => Self::Incomplete,
             _ => Self::InProgress,
         })
     }
@@ -111,5 +116,9 @@ mod tests {
             MessageStatus::InProgress
         );
         assert_eq!("unknown".parse::<MessageStatus>().unwrap(), MessageStatus::InProgress);
+        let incomplete: MessageStatus = serde_json::from_str(r#""incomplete""#).unwrap();
+        assert_eq!(incomplete, MessageStatus::Incomplete);
+        assert_eq!(incomplete.as_str().parse::<MessageStatus>().unwrap(), incomplete);
+        assert_eq!(serde_json::to_string(&incomplete).unwrap(), r#""incomplete""#);
     }
 }

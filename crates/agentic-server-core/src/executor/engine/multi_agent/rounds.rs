@@ -17,6 +17,7 @@ use crate::tool::ToolSearchHandler;
 use crate::types::{
     agent::{AgentCompletion, AgentTurnKey},
     client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration},
+    event::MessageStatus,
     io::{InOutItem, InputItem, MultiAgentAction, OutputItem, ResponsesInput, input::FunctionToolResultMessage},
     request_response::IncompleteDetails,
     tools::ToolSearchStatus,
@@ -471,13 +472,14 @@ impl MultiAgentRun {
 }
 
 /// A failed round ran no tools and admits no calls: collaboration actions, which are never presented,
-/// are dropped, and client calls stay in public output as failed calls that nobody answers.
+/// are dropped, and client calls stay in public output as `incomplete`, so no client runs them.
 fn reject_failed_round_calls(output: &mut Vec<OutputItem>, tool_failures: &mut HashMap<String, String>) {
     output.retain(|item| {
         !matches!(item, OutputItem::FunctionCall(call) if MultiAgentAction::from_tool_name(&call.name).is_some())
     });
-    for item in output.iter() {
+    for item in output.iter_mut() {
         if let OutputItem::FunctionCall(call) = item {
+            call.status = MessageStatus::Incomplete;
             tool_failures.insert(call.call_id.clone(), FAILED_ROUND_CALL.into());
         }
     }
