@@ -18,6 +18,7 @@ pub enum SSEItemType {
     CustomToolCall,
     FileSearchCall,
     WebSearchCall,
+    McpApprovalRequest,
     McpCall,
     McpListTools,
     ShellCall,
@@ -52,6 +53,7 @@ impl SSEItemType {
             Self::CustomToolCall => "custom_tool_call",
             Self::FileSearchCall => "file_search_call",
             Self::WebSearchCall => "web_search_call",
+            Self::McpApprovalRequest => "mcp_approval_request",
             Self::McpCall => "mcp_call",
             Self::McpListTools => "mcp_list_tools",
             Self::ShellCall => "shell_call",
@@ -88,6 +90,7 @@ impl std::str::FromStr for SSEItemType {
             "custom_tool_call" => Ok(Self::CustomToolCall),
             "file_search_call" => Ok(Self::FileSearchCall),
             "web_search_call" => Ok(Self::WebSearchCall),
+            "mcp_approval_request" => Ok(Self::McpApprovalRequest),
             "mcp_call" => Ok(Self::McpCall),
             "mcp_list_tools" => Ok(Self::McpListTools),
             "shell_call" => Ok(Self::ShellCall),
@@ -112,6 +115,7 @@ impl TryFrom<&OutputItem> for SSEItemType {
             OutputItem::CustomToolCall(_) => Ok(Self::CustomToolCall),
             OutputItem::FileSearchCall(_) => Ok(Self::FileSearchCall),
             OutputItem::WebSearchCall(_) => Ok(Self::WebSearchCall),
+            OutputItem::McpApprovalRequest(_) => Ok(Self::McpApprovalRequest),
             OutputItem::McpCall(_) => Ok(Self::McpCall),
             OutputItem::McpListTools(_) => Ok(Self::McpListTools),
             OutputItem::ShellCall(_) => Ok(Self::ShellCall),
@@ -125,7 +129,7 @@ impl TryFrom<&OutputItem> for SSEItemType {
             OutputItem::MultiAgentCall(_) => Ok(Self::MultiAgentCall),
             OutputItem::MultiAgentCallOutput(_) => Ok(Self::MultiAgentCallOutput),
             OutputItem::AgentMessage(_) => Ok(Self::AgentMessage),
-            OutputItem::McpApprovalRequest(_) | OutputItem::Unknown => Err(()),
+            OutputItem::Unknown => Err(()),
         }
     }
 }

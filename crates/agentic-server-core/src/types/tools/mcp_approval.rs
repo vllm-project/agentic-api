@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Which tools of an MCP server need MCP approval before the gateway calls them: `"always"`, `"never"`, or a filter
-/// object, as in the Responses API `mcp` tool. Only non-streaming, single-agent requests have an approval step, so any
-/// other request is accepted only when no tool it can call needs approval. A request-declared server must set a policy;
-/// a configured server's `require_approval = "never"` applies when the request omits it.
+/// object, as in the Responses API `mcp` tool. A `multi_agent` request has no approval step, so it is accepted only when
+/// no tool it can call needs approval. A request-declared server must set a policy; a configured server's
+/// `require_approval = "never"` applies when the request omits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

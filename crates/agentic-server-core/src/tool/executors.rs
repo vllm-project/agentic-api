@@ -283,8 +283,8 @@ impl GatewayExecutors {
                 .find(|handler| policy.requires_approval(&handler.param.tool_name))
         {
             return Err(ToolError::Config(format!(
-                "MCP server '{}' requires approval for tool '{}'; {MCP_APPROVAL_SCOPE}. Send stream: false, list the \
-                 tool in require_approval.never.tool_names, or leave it out of allowed_tools",
+                "MCP server '{}' requires approval for tool '{}'; {MCP_APPROVAL_SCOPE}. List the tool in \
+                 require_approval.never.tool_names, or leave it out of allowed_tools",
                 param.server_label.trim(),
                 gated.param.tool_name
             )));

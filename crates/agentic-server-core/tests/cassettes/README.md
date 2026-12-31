@@ -700,7 +700,9 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 The approval recordings compare OpenAI (`gpt-5.6-sol`) with the gateway serving `Qwen/Qwen3.8-27B-FP8` on vLLM.
 `MCP_RECORD_CASE=approval` records all three scenarios; `MCP_APPROVAL_SCENARIOS=mcp-approval-tool-choice:10` selects
 only the ten-turn tool-choice scenario. Its five pairs cover approval and denial with `none`, approval and denial
-with `required`, and omission after an asking turn with `required` (with tools sent again).
+with `required`, and omission after an asking turn with `required` (with tools sent again). `MCP_APPROVAL_STREAM=true`
+records the turns as streams. OpenAI's streams of `mcp-approval` and `mcp-approval-resume` are recorded, and
+`mcp_approval_test` expects the gateway to present each item with the same events.
 
 `mcp_approval_test` compares the providers' approval decisions, IDs, statuses and public selectors. Model-generated
 arguments may differ between providers, but each approved call must use the arguments from its own stored request.

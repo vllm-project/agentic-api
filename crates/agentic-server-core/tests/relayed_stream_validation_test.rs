@@ -349,6 +349,15 @@ const RECORDED_UPSTREAM_INCOMPATIBILITIES: [(&str, &str, usize, usize); 6] = [
     ),
 ];
 
+/// Whether a recorded stream adds an output item of `kind`.
+fn adds_item(chunks: &[String], kind: SSEItemType) -> bool {
+    let mut frames = chunks
+        .iter()
+        .flat_map(|chunk| chunk.lines())
+        .filter_map(normalize_sse_line);
+    frames.any(|frame| matches!(frame.payload, EventPayload::OutputItemAdded { item_type, .. } if item_type == kind))
+}
+
 #[tokio::test]
 async fn strict_relay_decoder_accepts_compatible_recorded_responses_streams() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cassettes");
@@ -359,6 +368,7 @@ async fn strict_relay_decoder_accepts_compatible_recorded_responses_streams() {
     // Live gateway output is validated separately by multi_agent_stateless.
     let mut recorded_incompatibilities = RECORDED_UPSTREAM_INCOMPATIBILITIES;
     let mut public_hosted_sessions = 0;
+    let mut approval_requests = 0;
 
     // Hosted searches execute in the gateway; their public search items are not upstream model events.
     let gateway_executed = root.join("hosted_tool_search");
@@ -368,21 +378,10 @@ async fn strict_relay_decoder_accepts_compatible_recorded_responses_streams() {
     {
         let relative = path.strip_prefix(&root).expect("cassette below root");
         let streams = response_streams(&path);
-        if streams.iter().any(|chunks| {
-            chunks
-                .iter()
-                .flat_map(|chunk| chunk.lines())
-                .filter_map(normalize_sse_line)
-                .any(|frame| {
-                    matches!(
-                        frame.payload,
-                        EventPayload::OutputItemAdded {
-                            item_type: SSEItemType::ToolSearchOutput,
-                            ..
-                        }
-                    )
-                })
-        }) {
+        if streams
+            .iter()
+            .any(|chunks| adds_item(chunks, SSEItemType::ToolSearchOutput))
+        {
             // A hosted tool_search_output is a public gateway projection, never a model output item.
             // Validate the whole session's strict public lifecycle and callback ownership instead.
             let session = RecordedSession::load(&path).unwrap();
@@ -395,6 +394,11 @@ async fn strict_relay_decoder_accepts_compatible_recorded_responses_streams() {
         for (turn_index, chunks) in streams.into_iter().enumerate() {
             let stream = chunks.join("\n");
             if !is_responses_event_stream(&stream) {
+                continue;
+            }
+            if adds_item(&chunks, SSEItemType::McpApprovalRequest) {
+                // Only the gateway itself asks its client for approval; its upstream sends the function call.
+                approval_requests += 1;
                 continue;
             }
             let result = decode_upstream(request_context(), UpstreamBody::Sse(&stream))
@@ -425,6 +429,10 @@ async fn strict_relay_decoder_accepts_compatible_recorded_responses_streams() {
     assert_eq!(
         public_hosted_sessions, 2,
         "both hosted multi-agent provider sessions must validate"
+    );
+    assert_eq!(
+        approval_requests, 8,
+        "each scenario of OpenAI's approval streams asks four times"
     );
     for (capture, _, expected, observed) in recorded_incompatibilities {
         assert_eq!(observed, expected, "recorded incompatibility count: {capture}");

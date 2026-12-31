@@ -647,11 +647,10 @@ fn forecast_request_with_approval(stream: bool, server_url: &str, policy: &Value
 }
 
 /// A `require_approval` filter that lets every exposed tool run without approval executes the call and echoes the
-/// filter, in the response and the stored one, as `OpenAI` does. A stream has no approval step yet: a filter that gates
-/// an exposed tool is a 400 before any inference request, as its only event. Without a stream such a call waits for
-/// approval: see `mcp_approval_test`.
+/// filter, in the response and the stored one, as `OpenAI` does. A call that the filter gates waits for approval: see
+/// `mcp_approval_test`.
 #[tokio::test]
-async fn mcp_approval_filters_run_ungated_tools_and_streams_reject_gated_ones() {
+async fn mcp_approval_filters_run_ungated_tools() {
     let mcp_url = spawn_forecast_mcp().await;
     let ungated = json!({"never": {"tool_names": ["forecast"]}});
     let echoed = json!({"always": null, "never": {"read_only": null, "tool_names": ["forecast"]}});
@@ -684,35 +683,6 @@ async fn mcp_approval_filters_run_ungated_tools_and_streams_reject_gated_ones() 
             serde_json::to_value(&stored).unwrap()["tools"][0]["require_approval"],
             echoed
         );
-    }
-
-    for policy in [
-        json!({"never": {"tool_names": ["other"]}}),
-        json!({"always": {"tool_names": ["forecast"]}}),
-        json!({}),
-    ] {
-        let fixture = support::TestFixture::new_with_responses(Vec::new()).await;
-        let result = ExecuteRequest::new(
-            forecast_request_with_approval(true, &mcp_url, &policy),
-            Arc::clone(&fixture.exec_ctx),
-        )
-        .run()
-        .await
-        .expect("discovery runs inside the stream");
-        let Either::Right(events) = result else {
-            panic!("{policy}: expected a stream");
-        };
-        let chunks: Vec<_> = events.collect().await;
-        let events = support::streamed_sse_events(&chunks);
-        assert_eq!(events.len(), 1, "{policy}: {events:?}");
-        assert_eq!(events[0]["type"], "error");
-        assert_eq!(events[0]["status"], 400);
-        let message = events[0]["error"]["message"].as_str().unwrap();
-        assert!(
-            message.contains("MCP server 'stub' requires approval for tool 'forecast'"),
-            "{message}"
-        );
-        assert!(fixture.request_bodies().await.is_empty(), "no inference for {policy}");
     }
 }
 

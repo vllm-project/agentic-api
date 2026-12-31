@@ -140,6 +140,14 @@ impl AgentPipeline {
         self.tool_search_state.as_ref()
     }
 
+    /// The resolved tool declarations that the response echoes, including inherited ones when the request omits `tools`.
+    pub(super) fn response_tools(&self) -> Option<Vec<ResponsesTool>> {
+        match self.tool_search_state() {
+            Some(state) if state.is_active() => Some(state.public_response_tools()),
+            _ => self.request.enriched_request.tools.clone(),
+        }
+    }
+
     /// The search state, from which the registry takes the request's catalog.
     pub(super) fn tool_search_state_mut(&mut self) -> Option<&mut ToolSearchState> {
         self.tool_search_state.as_mut()

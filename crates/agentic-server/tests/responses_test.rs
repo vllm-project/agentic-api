@@ -799,39 +799,27 @@ async fn unsupported_mcp_options_reject_before_the_stream() {
     let (llm_url, requests, _llm) = spawn_mock_vllm_json_capture().await;
     let (gateway_url, _gateway) = spawn_gateway(test_state(&test_config(&llm_url)).await).await;
 
-    for (server, streams, message) in [
-        (
-            serde_json::json!({"type": "mcp", "server_label": "docs", "connector_id": "connector_dropbox"}),
-            &[false, true][..],
-            "MCP connector_id is not supported; configure server_url instead",
-        ),
-        (
-            serde_json::json!({"type": "mcp", "server_label": "docs", "server_url": "https://docs.example/mcp",
-                "require_approval": "always"}),
-            &[true][..],
-            "MCP require_approval 'always' is not supported with stream or multi_agent",
-        ),
-    ] {
-        for &stream in streams {
-            let response = reqwest::Client::new()
-                .post(format!("{gateway_url}/v1/responses"))
-                .json(&serde_json::json!({
-                    "model": "test", "input": "test input", "store": false, "stream": stream, "tools": [server]
-                }))
-                .send()
-                .await
-                .expect("gateway response");
+    let server = serde_json::json!({"type": "mcp", "server_label": "docs", "connector_id": "connector_dropbox"});
+    let message = "MCP connector_id is not supported; configure server_url instead";
+    for stream in [false, true] {
+        let response = reqwest::Client::new()
+            .post(format!("{gateway_url}/v1/responses"))
+            .json(&serde_json::json!({
+                "model": "test", "input": "test input", "store": false, "stream": stream, "tools": [server]
+            }))
+            .send()
+            .await
+            .expect("gateway response");
 
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "stream {stream}: {message}");
-            let body: serde_json::Value = response.json().await.expect("error response JSON");
-            assert_eq!(body["error"]["type"], "invalid_request_error");
-            assert!(
-                body["error"]["message"]
-                    .as_str()
-                    .is_some_and(|text| text.contains(message)),
-                "{body}"
-            );
-        }
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "stream {stream}");
+        let body: serde_json::Value = response.json().await.expect("error response JSON");
+        assert_eq!(body["error"]["type"], "invalid_request_error");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|text| text.contains(message)),
+            "{body}"
+        );
     }
     assert!(
         requests.lock().await.is_empty(),

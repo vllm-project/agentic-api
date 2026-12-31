@@ -118,8 +118,8 @@ Connection details from gateway configuration take precedence and cannot be over
 `allowed_tools` form a policy ceiling that a request may narrow but cannot expand, and configured
 `require_approval = "never"` lets a request omit its approval setting. A request's own `require_approval` is a typed
 `McpApprovalPolicy`. A tool the policy gates gets a `GatewayBinding` with `needs_approval`: the round turns its calls
-into `mcp_approval_request` items, which end it like client-owned calls. Callers without an approval step (streams,
-`multi_agent`, Messages) leave `GatewayExecutors::mcp_approvals` unset, and a gated tool then fails discovery with a
+into `mcp_approval_request` items, which end it like client-owned calls. Callers without an approval step
+(`multi_agent`, Messages) leave `GatewayExecutors::mcp_approvals` unset, and a gated tool then fails discovery with a
 configuration error. Configured `defer_loading` and
 `description` are defaults for a request that leaves `defer_loading` or `server_description` unset; a deferred
 server's tools stay behind hosted tool search until a search loads them, so such a request must declare hosted

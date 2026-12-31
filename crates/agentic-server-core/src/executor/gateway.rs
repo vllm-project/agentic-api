@@ -2,15 +2,17 @@ mod admission;
 #[cfg(test)]
 #[path = "gateway/admission_tests.rs"]
 mod admission_tests;
+mod approvals;
 mod lifecycle;
 mod policy;
 mod public_output;
+mod start_order;
 mod timing;
 
 pub(crate) use admission::BuiltInToolCallBudget;
-use lifecycle::emit_calls_in_order;
 pub(super) use lifecycle::{
-    emit_gateway_completed_events, emit_gateway_start_events, emit_response_start_events, relay_round_events,
+    emit_calls_in_order, emit_gateway_completed_events, emit_gateway_start_events, emit_item_events,
+    emit_response_start_events, relay_round_events,
 };
 pub(crate) use policy::GatewaySchedulerPolicy;
 #[cfg(test)]
@@ -120,6 +122,8 @@ struct GatewayCallPlan {
     refused: Option<NonZeroU64>,
     /// The call's result when its tool knows it at planning time; such a call is recorded, never executed.
     planned_result: Option<PlannedResult>,
+    /// The `mcp_approval_request` that let the client approve this call.
+    approval_request_id: Option<String>,
     events: GatewayEventPlan,
 }
 
@@ -235,6 +239,7 @@ impl GatewayScheduler {
                     execution,
                     refused,
                     planned_result,
+                    approval_request_id: None,
                     events: GatewayEventPlan {
                         output_index: u32::try_from(public_index).unwrap_or(u32::MAX),
                         started_output,
@@ -278,38 +283,6 @@ impl GatewayScheduler {
         self.calls
             .binary_search_by_key(&item_index, |call| call.item_index)
             .ok()
-    }
-
-    /// Number of leading scheduled calls whose start lifecycle may be emitted
-    /// before execution without overtaking an earlier client-owned call or a
-    /// follow-up item.
-    pub(super) fn initial_event_run_len(&self, output_items: &[OutputItem], registry: &ToolRegistry) -> usize {
-        let Some(first) = self.calls.first().map(|call| call.item_index) else {
-            return 0;
-        };
-        if output_items[..first]
-            .iter()
-            .any(|item| matches!(item, OutputItem::FunctionCall(call) if registry.is_client_custom_name(&call.name)))
-        {
-            return 0;
-        }
-        let contiguous = self
-            .calls
-            .iter()
-            .enumerate()
-            .take_while(|(offset, call)| call.item_index == first.saturating_add(*offset))
-            .count();
-        contiguous.min(self.start_run_end(0))
-    }
-
-    /// End (exclusive) of the calls from `from` that can be announced without a
-    /// later call overtaking a follow-up item: the run ends with the first call
-    /// that has one, because that item takes the next public index.
-    pub(super) fn start_run_end(&self, from: usize) -> usize {
-        self.calls
-            .get(from..)
-            .and_then(|calls| calls.iter().position(|call| call.events.follow_up_output.is_some()))
-            .map_or(self.calls.len(), |offset| from + offset + 1)
     }
 
     /// Runs the planned calls concurrently within `execution_slots` and yields each
@@ -372,6 +345,7 @@ impl GatewayScheduler {
             call,
             execution,
             planned_result,
+            approval_request_id,
             events,
             ..
         } = plan;
@@ -415,7 +389,8 @@ impl GatewayScheduler {
         response_budget.consume(error.as_ref().map_or(0, String::len))?;
         // The turn keeps both the model's text and the public result.
         response_budget.consume(output.output.len() + output.public_output.as_ref().map_or(0, String::len))?;
-        let public_output = binding.public_output(&call, &output, status);
+        let mut public_output = binding.public_output(&call, &output, status);
+        approvals::name_approval(public_output.as_mut(), approval_request_id.as_deref());
         let mut result = GatewayCallResult::new(
             item_index,
             vec![InputItem::FunctionCallOutput(output.into())],
@@ -1603,6 +1578,7 @@ mod tests {
             execution: GatewayExecutionPlan::Bound(binding),
             refused: None,
             planned_result: None,
+            approval_request_id: None,
         }
     }
 

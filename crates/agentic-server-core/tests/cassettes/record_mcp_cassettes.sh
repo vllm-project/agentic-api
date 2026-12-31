@@ -13,13 +13,14 @@
 #
 # MCP_RECORD_CASE=approval records three items scenarios of record_cassette.py
 # instead, against the public Microsoft Learn MCP server, so no counter server
-# is needed: `mcp-approval`, one non-streaming turn per `require_approval` form;
+# is needed: `mcp-approval`, one turn per `require_approval` form;
 # `mcp-approval-resume`, the answers to approval requests through
 # `previous_response_id` and `conversation`; and `mcp-approval-tool-choice`, the
 # `tool_choice` of a turn that answers one. Every turn is kept, including the
 # ones a provider rejects; only the first turn of each must complete. Set
 # MCP_APPROVAL_SCENARIOS (e.g. "mcp-approval-tool-choice:10") to record only some
-# of them. The gateway must allow learn.microsoft.com
+# of them, and MCP_APPROVAL_STREAM=true to record the same turns as streams. The
+# gateway must allow learn.microsoft.com
 # (AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com).
 #
 # MCP resources are intentionally not recorded here. Agentic API implements
@@ -307,7 +308,7 @@ record_approval_case() {
       --mode items \
       --items-scenario "$scenario" \
       --turns "$turns" \
-      --no-stream \
+      "$approval_stream_flag" \
       --model "$model" \
       "$endpoint_flag" "$endpoint" \
       --output "$temporary_output"
@@ -316,6 +317,7 @@ record_approval_case() {
     return 1
   fi
   if ! python - "$temporary_output" "$turns" <<'PY'
+import json
 import sys
 from pathlib import Path
 
@@ -327,6 +329,9 @@ if len(turns) != expected:
     raise SystemExit(f"ERROR: expected {expected} recorded turns in {path}, found {len(turns)}")
 first = turns[0].get("response") or {}
 body = first.get("body") or {}
+for line in "".join(first.get("sse") or []).splitlines():
+    if line.startswith("data: {"):
+        body = json.loads(line.removeprefix("data: ")).get("response", body)
 if first.get("status_code") != 200 or not isinstance(body, dict) or body.get("status") != "completed":
     raise SystemExit(f"ERROR: the first turn did not complete: {body}")
 PY
@@ -344,17 +349,23 @@ if [[ "$MCP_RECORD_CASE" == "approval" ]]; then
     echo "ERROR: OPENAI_API_KEY must be set for MCP_RECORD_SET=$MCP_RECORD_SET" >&2
     exit 1
   fi
+  approval_mode=nonstreaming
+  approval_stream_flag=--no-stream
+  if [[ "${MCP_APPROVAL_STREAM:-false}" == "true" ]]; then
+    approval_mode=streaming
+    approval_stream_flag=--stream
+  fi
   mkdir -p "$BASE_DIR"
   for scenario_turns in ${MCP_APPROVAL_SCENARIOS:-mcp-approval:8 mcp-approval-resume:13 mcp-approval-tool-choice:10}; do
     scenario="${scenario_turns%:*}"
     turns="${scenario_turns#*:}"
     if [[ "$MCP_RECORD_SET" == "openai" || "$MCP_RECORD_SET" == "all" ]]; then
       record_approval_case OpenAI --openai https://api.openai.com "$OPENAI_MODEL" "$scenario" "$turns" \
-        "$BASE_DIR/${scenario}-openai-${OPENAI_MODEL_SLUG}-nonstreaming.yaml"
+        "$BASE_DIR/${scenario}-openai-${OPENAI_MODEL_SLUG}-${approval_mode}.yaml"
     fi
     if [[ "$MCP_RECORD_SET" == "gateway" || "$MCP_RECORD_SET" == "all" ]]; then
       record_approval_case Gateway --gateway "$GATEWAY_URL" "$MODEL" "$scenario" "$turns" \
-        "$BASE_DIR/${scenario}-gateway-${MODEL_SLUG}-nonstreaming.yaml"
+        "$BASE_DIR/${scenario}-gateway-${MODEL_SLUG}-${approval_mode}.yaml"
     fi
   done
   exit 0

@@ -1894,7 +1894,9 @@ with an `mcp_approval_response`. History is the only approval state: `CallLedger
 like a client-owned call, whether the items come from a stored response, a conversation or the request itself. It
 refuses a turn that does not answer every open request once, and rehydration keeps the approved requests whose call has
 not run on `RequestContext::approved_mcp_calls`. `AgentTurn::run_approved_calls` runs those before the first inference
-round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`. Answering
+round, like any other gateway call, and their `mcp_call` items name the request in `approval_request_id`. In a stream,
+`StreamRelay::start_response` then starts the response ahead of the upstream, whose own start events are skipped, and
+`relay_round_events` presents a request at the index of the call it replaces. Answering
 approvals preserves that turn's `tool_choice` for its first inference round: `none` forbids new calls while still
 allowing an approved call to run, and `required` still requires a new model call. The selector is relaxed only after
 an inference round continues into another round.
