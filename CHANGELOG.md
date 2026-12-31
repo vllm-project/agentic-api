@@ -15,6 +15,9 @@ All notable changes to Agentic API are documented here.
   (#434). An earlier version cannot read that value, so the same rollback condition applies to those responses.
 - `agentic_core`'s `ResponsesConfig` gains `upstream_json_timeout`; struct literals must set it or use
   `..ResponsesConfig::default()`.
+- `agentic_core`'s `ResponsesConfig` and `ProxyState` gain an upstream breaker, and `FailureCategory` a variant;
+  embedders that build them with struct literals or match `FailureCategory` exhaustively should read the
+  `agentic_core` breaker entry under Changed.
 
 ### Added
 
@@ -27,6 +30,15 @@ All notable changes to Agentic API are documented here.
   the `lr=lang_xx` result-language restrict where Google supports one; recency-filtered responses can carry opaque
   `google.com/goto` redirect links, which the domain filter checks against the real host in the `domain` field and
   drops when that field is missing.
+- Opt-in upstream circuit breaking (#646). With `[responses] upstream_breaker_failure_threshold` or
+  `AGENTIC_UPSTREAM_BREAKER_FAILURE_THRESHOLD` set, that many consecutive connect failures, timeouts or configured
+  statuses (`upstream_breaker_failure_statuses`, default `502`, `503`, `504`) within
+  `upstream_breaker_window_seconds` open the circuit for `upstream_breaker_open_seconds`. While it is open, inference
+  requests are rejected without contacting the upstream: HTTP requests that have not streamed yet receive `503` with
+  `retry-after` and `retry-after-ms`, in the OpenAI format with code `upstream_circuit_open` or the Anthropic format
+  with `api_error`; a stream already under way, a WebSocket `response.create` and a background job report the error
+  in their failure event or failed response. Off by default. New instruments:
+  `agentic.upstream.circuit.state` and `agentic.upstream.circuit.transitions`.
 - Native Responses inference supports vLLM stop strings, stop token IDs, and including the matched delimiter in output.
 - Native Responses inference supports `presence_penalty` and `frequency_penalty`, which it used to reject (#434).
 - `[responses] upstream_json_timeout_seconds` (`AGENTIC_UPSTREAM_JSON_TIMEOUT_SECONDS`) puts an opt-in limit on one
@@ -62,6 +74,13 @@ All notable changes to Agentic API are documented here.
   `types::request_response::TOOL_CHOICE_PARAM`: an MCP selector is no longer rejected at admission. A request that
   names a server or tool it does not offer fails with `ToolError::ToolChoiceNotFound`, whose `ToolChoiceSelector` is
   `McpServer` or `McpTool`.
+- `agentic_core`: `ResponsesConfig` has an `upstream_breaker: UpstreamBreakerConfig` field and `ProxyState` a
+  private breaker, so neither can be built with a struct literal that omits them; use `..ResponsesConfig::default()`
+  and `ProxyState::new`. `ExecutionContext::upstream_breaker` returns the context's breaker, which
+  `ProxyState::with_upstream_breaker` shares with forwarded routes. `ExecutorError::UpstreamCircuitOpen` and
+  `FailureCategory::UpstreamCircuitOpen` are new variants. `ProxyRequest::try_forward` returns a breaker
+  rejection to the caller and `proxy::circuit_open_response` answers it. `utils::http` adds `insert_retry_after`,
+  `retry_after_seconds` and `retry_after_millis` (#646).
 - `agentic_core`: the request's upstream lowering is defined in the tool layer (#550).
   `RequestPayload::to_upstream_request` and `tool_declarations` keep their names and signatures;
   `UpstreamRequestError` moves from `types::request_response` to `tool::UpstreamRequestError` (`tool::upstream`).

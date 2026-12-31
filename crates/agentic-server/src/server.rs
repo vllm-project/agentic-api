@@ -69,12 +69,12 @@ async fn build_state(
     max_request_body_size: NonZeroUsize,
     direct: Option<Arc<dyn DirectInferenceBackend>>,
 ) -> Result<AppState, ServerError> {
-    let proxy_state = ProxyState::new(config.clone())?;
     // The executor reads `config.max_request_body_size`; the transport keeps its own copy.
     let mut exec_ctx = ExecutionContext::from_config(config).await?;
     if let Some(backend) = direct {
         exec_ctx = exec_ctx.with_direct_inference(backend);
     }
+    let proxy_state = ProxyState::new(config.clone())?.with_upstream_breaker(exec_ctx.upstream_breaker().clone());
     let exec_ctx = Arc::new(exec_ctx);
 
     Ok(AppState {

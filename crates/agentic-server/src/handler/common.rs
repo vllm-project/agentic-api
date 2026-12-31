@@ -21,6 +21,7 @@ use agentic_core::proxy::{
     proxy_stream_with_path,
 };
 use agentic_core::types::error_envelope::AnthropicErrorEnvelope;
+use agentic_core::utils::http::insert_retry_after;
 
 use crate::app::AppState;
 
@@ -62,16 +63,25 @@ pub fn executor_error_response(err: ExecutorError) -> Response {
         return upstream_error_response(status, body, headers);
     }
     let status = err.http_status();
-    if status.is_client_error() {
+    // An open upstream circuit rejects every request; its transitions are logged once instead.
+    if status.is_client_error() || matches!(err, ExecutorError::UpstreamCircuitOpen(_)) {
         debug!("executor error ({status}): {err}");
     } else {
         warn!("executor error ({status}): {err}");
     }
-    Response::builder()
+    let retry_after = match &err {
+        ExecutorError::UpstreamCircuitOpen(rejected) => Some(rejected.retry_after()),
+        _ => None,
+    };
+    let mut response = Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
         .body(Body::from(err.into_response_body()))
-        .expect("valid error response")
+        .expect("valid error response");
+    if let Some(wait) = retry_after {
+        insert_retry_after(response.headers_mut(), wait);
+    }
+    response
 }
 
 #[allow(clippy::result_large_err)]

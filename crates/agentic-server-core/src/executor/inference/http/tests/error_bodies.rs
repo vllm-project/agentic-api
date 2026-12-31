@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::{ExecutorError, send_request};
+use crate::upstream_breaker::UpstreamBreaker;
 use axum::Router;
 use axum::body::Body;
 use axum::response::Response;
@@ -52,9 +53,16 @@ where
 
 async fn read_error(url: String, timeout: Duration) -> Vec<Result<String, ExecutorError>> {
     vec![
-        send_request(&reqwest::Client::new(), &url, "{}".to_owned(), None, timeout)
-            .await
-            .map(|_| String::new()),
+        send_request(
+            &reqwest::Client::new(),
+            &UpstreamBreaker::default(),
+            &url,
+            "{}".to_owned(),
+            None,
+            timeout,
+        )
+        .await
+        .map(|_| String::new()),
     ]
 }
 

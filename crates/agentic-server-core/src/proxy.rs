@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -12,6 +14,8 @@ use tracing::warn;
 use crate::config::Config;
 use crate::error::Error;
 use crate::types::error_envelope::{AnthropicErrorEnvelope, OpenAiErrorEnvelope};
+use crate::upstream_breaker::{UpstreamBreaker, UpstreamRejected};
+use crate::utils::http::insert_retry_after;
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",
@@ -97,9 +101,13 @@ pub struct ProxyState {
     pub config: Config,
     pub stream_client: Client,
     pub non_stream_client: Client,
+    upstream_breaker: UpstreamBreaker,
 }
 
 impl ProxyState {
+    /// Forwarded requests are not gated by an upstream breaker until one is set
+    /// with [`ProxyState::with_upstream_breaker`].
+    ///
     /// # Errors
     ///
     /// Returns an error if the HTTP clients cannot be built.
@@ -123,7 +131,15 @@ impl ProxyState {
             config,
             stream_client,
             non_stream_client,
+            upstream_breaker: UpstreamBreaker::default(),
         })
+    }
+
+    /// Admit forwarded requests through `breaker`, normally the executor's.
+    #[must_use]
+    pub fn with_upstream_breaker(mut self, breaker: UpstreamBreaker) -> Self {
+        self.upstream_breaker = breaker;
+        self
     }
 }
 
@@ -293,6 +309,23 @@ pub async fn proxy_request_with_path(
 impl ProxyRequest {
     /// Forward bytes using the streaming preference already observed by the caller.
     pub async fn forward(self, path: &str, auth: ProxyAuth, is_streaming: bool, state: &ProxyState) -> ProxyResponse {
+        self.try_forward(path, auth, is_streaming, state)
+            .await
+            .unwrap_or_else(|rejected| circuit_open_response(rejected, auth))
+    }
+
+    /// Like [`Self::forward`], but returns the upstream breaker's rejection instead of answering it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpstreamRejected`] when the circuit is open; nothing was sent upstream.
+    pub async fn try_forward(
+        self,
+        path: &str,
+        auth: ProxyAuth,
+        is_streaming: bool,
+        state: &ProxyState,
+    ) -> Result<ProxyResponse, UpstreamRejected> {
         let llm_headers = upstream_request_headers(&self.headers, &state.config, auth);
         let url = upstream_url(&state.config, path, self.query.as_deref());
 
@@ -302,8 +335,10 @@ impl ProxyRequest {
             &state.non_stream_client
         };
 
+        let permit = state.upstream_breaker.admit()?;
         let sent = client.post(&url).headers(llm_headers).body(self.body).send().await;
-        relay_upstream_response(sent, auth).await
+        permit.settle_sent(&sent);
+        Ok(relay_upstream_response(sent, auth).await)
     }
 }
 
@@ -326,14 +361,40 @@ where
     }
     let url = upstream_url(&state.config, path, request.query.as_deref());
 
+    let permit = match state.upstream_breaker.admit() {
+        Ok(permit) => permit,
+        Err(rejected) => return circuit_open_response(rejected, auth),
+    };
+    let awaiting_client = Arc::new(AtomicBool::new(false));
+    let awaiting = Arc::clone(&awaiting_client);
+    let mut upload = Box::pin(request.body);
+    let body = futures::stream::poll_fn(move |cx| {
+        let poll = upload.as_mut().poll_next(cx);
+        awaiting.store(poll.is_pending(), Ordering::Release);
+        poll
+    });
     let sent = state
         .stream_client
         .post(&url)
         .headers(llm_headers)
-        .body(reqwest::Body::wrap_stream(request.body))
+        .body(reqwest::Body::wrap_stream(body))
         .send()
         .await;
+    permit.settle_upload(&sent, awaiting_client.load(Ordering::Acquire));
     relay_upstream_response(sent, auth).await
+}
+
+/// The answer to a forwarded request the breaker refused, with retry hints.
+#[must_use]
+pub fn circuit_open_response(rejected: UpstreamRejected, auth: ProxyAuth) -> ProxyResponse {
+    let mut response = error_response_for_auth(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "upstream_circuit_open",
+        &rejected.to_string(),
+        auth,
+    );
+    insert_retry_after(&mut response.headers, rejected.retry_after());
+    response
 }
 
 fn upstream_url(config: &Config, path: &str, query: Option<&str>) -> String {
@@ -423,6 +484,78 @@ mod tests {
         Config {
             openai_api_key: None,
             ..test_config()
+        }
+    }
+
+    /// A proxy whose breaker opens on one failure, for an upstream that reads
+    /// what it is sent and never answers, with a short streaming timeout.
+    async fn silent_upstream_proxy() -> (ProxyState, tokio::task::JoinHandle<()>) {
+        use tokio::io::AsyncReadExt as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = Config {
+            llm_api_base: format!("http://{}", listener.local_addr().unwrap()),
+            ..test_config()
+        };
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            while socket.read(&mut buffer).await.is_ok_and(|read| read > 0) {}
+        });
+        let breaker = UpstreamBreaker::new(crate::config::UpstreamBreakerConfig {
+            failure_threshold: std::num::NonZeroU32::new(1),
+            ..crate::config::UpstreamBreakerConfig::default()
+        });
+        let mut state = ProxyState::new(config).unwrap().with_upstream_breaker(breaker);
+        state.stream_client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        (state, server)
+    }
+
+    async fn upload<S>(state: &ProxyState, body: S, content_length: Option<u64>) -> ProxyResponse
+    where
+        S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+    {
+        let request = ProxyStreamRequest {
+            headers: HeaderMap::new(),
+            body,
+            content_length,
+            query: None,
+        };
+        proxy_stream_with_path(request, "/v1/audio/transcriptions", ProxyAuth::OpenAiBearer, state).await
+    }
+
+    #[tokio::test]
+    async fn a_stalled_upload_does_not_open_the_circuit() {
+        use futures::StreamExt as _;
+
+        for content_length in [None, Some(1024)] {
+            let (state, server) = silent_upstream_proxy().await;
+            let stalled =
+                futures::stream::iter([Ok(Bytes::from_static(b"part of an upload"))]).chain(futures::stream::pending());
+            let response = upload(&state, stalled, content_length).await;
+            assert_eq!(response.status, StatusCode::GATEWAY_TIMEOUT);
+            assert!(
+                state.upstream_breaker.admit().is_ok(),
+                "the client stalled, not the upstream ({content_length:?})"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upstream_that_stalls_after_the_upload_opens_the_circuit() {
+        const UPLOAD: &[u8] = b"a whole upload";
+        for content_length in [None, Some(UPLOAD.len() as u64)] {
+            let (state, server) = silent_upstream_proxy().await;
+            let complete = futures::stream::iter([Ok(Bytes::from_static(UPLOAD))]);
+            let response = upload(&state, complete, content_length).await;
+            assert_eq!(response.status, StatusCode::GATEWAY_TIMEOUT);
+            assert!(state.upstream_breaker.admit().is_err(), "{content_length:?}");
+            server.abort();
         }
     }
 
