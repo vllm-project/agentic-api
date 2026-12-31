@@ -96,7 +96,7 @@ impl AgentPipeline {
     }
 
     pub(super) fn is_streaming(&self) -> bool {
-        self.relay.is_live()
+        self.relay.streams_upstream()
     }
     pub(super) fn relay(&self) -> &StreamRelay {
         &self.relay

@@ -162,6 +162,11 @@ impl StreamRelay {
 
     /// Whether frames reach a client. Callers of a detached relay collect output instead.
     pub(super) const fn is_live(&self) -> bool {
+        !matches!(self.sink, RelaySink::Detached | RelaySink::Hidden)
+    }
+
+    /// Whether inference streams from upstream. A hidden subagent streams without presenting its frames.
+    pub(super) const fn streams_upstream(&self) -> bool {
         !matches!(self.sink, RelaySink::Detached)
     }
 
@@ -262,7 +267,7 @@ impl StreamRelay {
     /// event.
     async fn send(&mut self, frame: &mut EventFrame) -> ExecutorResult<bool> {
         let sent = match &mut self.sink {
-            RelaySink::Detached => false,
+            RelaySink::Detached | RelaySink::Hidden => false,
             RelaySink::Session(presentation) => {
                 presentation.present(frame)?;
                 // Response start still opens shared gateway tool delivery, even though Sessions owns its lifecycle.
@@ -272,7 +277,6 @@ impl StreamRelay {
                 sink.send(frame, self.limits.event_bytes).await?;
                 true
             }
-            RelaySink::Hidden => true,
             RelaySink::Response(sink) => sink.emit_frame(frame).await?,
             RelaySink::Client(sender) => match self.presentation.present(frame)? {
                 None => false,
