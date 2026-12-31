@@ -182,7 +182,7 @@ async fn final_root_tier_and_sampling_control_json_sse_and_stored_snapshot() {
                 // Without an upstream value, the request's.
                 let temperature = Some(if tier.is_some() { 0.6 } else { 0.4 });
                 assert_eq!(payload.standard_fields.sampling.temperature, temperature);
-                assert_eq!(payload.standard_fields.metadata["review"], "multi-agent");
+                assert_eq!(payload.standard_fields.metadata.get("review"), Some("multi-agent"));
                 assert_eq!(payload.standard_fields.completed_at.is_some(), status == "completed");
                 if status == "failed" {
                     assert!(matches!(

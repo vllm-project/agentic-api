@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -7,6 +6,7 @@ use agentic_core::storage::{ConversationStore, ResponseStore, create_pool_with_s
 use agentic_core::test_support::TestContext;
 use agentic_core::tool::GatewayExecutorRegistration;
 use agentic_core::tool::file_search::{FileSearchHandler, FileSearchService};
+use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::file_search::{AttachFileRequest, CreateVectorStoreRequest, FileSearchConfig};
 use agentic_core::types::request_response::ResponsePayload;
 use either::Either;
@@ -302,7 +302,7 @@ async fn file_search_continuations_keep_each_rounds_reasoning_before_its_call() 
             let conversation_id = if conversation {
                 Some(
                     ctx.conv_handler
-                        .create("default_tenant", &BTreeMap::new(), &[])
+                        .create("default_tenant", &ConversationMetadata::new(), &[])
                         .await
                         .unwrap()
                         .id,

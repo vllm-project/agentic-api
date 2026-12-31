@@ -565,6 +565,37 @@ def _record_duplicate_items(
     _item_request(client, proxy_url, "GET", items_path, params={"order": "asc"})
 
 
+# One form over each metadata limit.
+METADATA_OVER_LIMITS: list[dict[str, Any]] = [
+    {f"k{index}": "v" for index in range(17)},
+    {"": "v"},
+    {"k" * 65: "v"},
+    {"k": "v" * 513},
+    {"k": 1},
+]
+# 16 pairs, one with a key of 64 and a value of 512 characters that take three bytes each.
+METADATA_AT_LIMITS = {"\u5024" * 64: "\u5024" * 512, **{f"k{index}": "v" for index in range(15)}}
+
+
+def _record_metadata_limits(client: httpx.Client, proxy_url: str, model: str) -> None:
+    """Send metadata over each limit, and at all of them, on conversation create and update; then the refused forms on
+    /v1/responses, where a refused request never reaches the model.
+    """
+    refused, accepted = METADATA_OVER_LIMITS, METADATA_AT_LIMITS
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", "/v1/conversations", body={"metadata": metadata}, expected_status=None)
+    conversation = _item_request(client, proxy_url, "POST", "/v1/conversations", body={"metadata": accepted})["id"]
+    path = f"/v1/conversations/{conversation}"
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", path, body={"metadata": metadata}, expected_status=None)
+    _item_request(client, proxy_url, "GET", path)
+    _item_request(client, proxy_url, "POST", path, body={"metadata": {**accepted, "k0": "\u5024" * 512}})
+    for metadata in refused:
+        _item_request(client, proxy_url, "POST", "/v1/responses", expected_status=None, body={
+            "model": model, "conversation": conversation, "input": "Reply with only OK.", "metadata": metadata,
+            "stream": False})
+
+
 def _record_concurrent_writes(client: httpx.Client, proxy_url: str, model: str) -> None:
     """Change a conversation while its streamed turn B runs, once per case on a fresh conversation.
 
@@ -2133,6 +2164,7 @@ def run_items(
         )
         # The first item on the page survived deletion; reuse its real public ID.
         _record_duplicate_items(client, proxy_url, cursor_items_path, page["data"][0]["id"])
+        _record_metadata_limits(client, proxy_url, model)
         return
 
     conv_id = _create_conversation(client, proxy_url)
@@ -3297,6 +3329,17 @@ def _record_files_search_deletion(client: httpx.Client, proxy_url: str, target: 
         _files_request(client, proxy_url, "DELETE", f"/v1/files/{file_id}")
 
 
+def _record_files_search_metadata(client: httpx.Client, proxy_url: str) -> None:
+    """Create vector stores with metadata over each limit, then one at all of them. No file, embedding or model call."""
+    # The second long key shows which characters of a key the error quotes.
+    for metadata in [*METADATA_OVER_LIMITS, {"abc" + "k" * 59 + "xyz": "v"}]:
+        _files_request(client, proxy_url, "POST", "/v1/vector_stores", json={"metadata": metadata})
+    store_id = _payload_id(_files_json(client, proxy_url, "POST", "/v1/vector_stores",
+                                       json={"metadata": METADATA_AT_LIMITS}))
+    if store_id:
+        _files_request(client, proxy_url, "DELETE", f"/v1/vector_stores/{store_id}")
+
+
 def run_files(
     client: httpx.Client,
     proxy_url: str,
@@ -3321,6 +3364,8 @@ def run_files(
         _record_files_search_history(client, proxy_url, target, model, max_output_tokens)
     if scenario in {"search-deletion", "all"}:
         _record_files_search_deletion(client, proxy_url, target)
+    if scenario in {"search-metadata", "all"}:
+        _record_files_search_metadata(client, proxy_url)
     if scenario in {"compact", "all"}:
         _record_files_compact(client, proxy_url, model, max_output_tokens)
 
@@ -4136,7 +4181,8 @@ def run_responses(
 )
 @click.option(
     "--files-scenario",
-    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-history", "search-deletion", "compact", "all"]),
+    type=click.Choice(["text", "image", "errors", "api", "input", "search", "search-history", "search-deletion",
+                       "search-metadata", "compact", "all"]),
     default="all",
     show_default=True,
     help="Fixed Files API scenario (for --mode files).",
@@ -4421,7 +4467,7 @@ def main(
                           11 if items_scenario == "response-background-stream" else
                           10 if items_scenario == "pagination" else
                           6 if items_scenario == "branch" else
-                          24 if items_scenario == "edge-cases" else
+                          42 if items_scenario == "edge-cases" else
                           18 if items_scenario == "item-id-prefixes" else
                           11 if items_scenario == "response-item-id-prefixes" else
                           22 if items_scenario == "concurrent-writes" else

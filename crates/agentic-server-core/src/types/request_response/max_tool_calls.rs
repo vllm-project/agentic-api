@@ -36,6 +36,7 @@ enum WireValue {
     Decimal(f64),
     Object,
     Array,
+    Null,
 }
 
 impl MaxToolCalls {
@@ -61,6 +62,7 @@ impl MaxToolCalls {
             WireValue::Decimal(_) => JsonKind::Decimal,
             WireValue::Object => JsonKind::Object,
             WireValue::Array => JsonKind::Array,
+            WireValue::Null => JsonKind::Null,
         };
         Err(MaxToolCallsError::InvalidType(received))
     }
@@ -96,6 +98,7 @@ pub enum JsonKind {
     Decimal,
     Object,
     Array,
+    Null,
 }
 
 impl fmt::Display for JsonKind {
@@ -107,6 +110,7 @@ impl fmt::Display for JsonKind {
             Self::Decimal => "a decimal number",
             Self::Object => "an object",
             Self::Array => "an array",
+            Self::Null => "null",
         })
     }
 }
@@ -156,6 +160,7 @@ impl Serialize for MaxToolCalls {
             WireValue::Decimal(value) => serializer.serialize_f64(*value),
             WireValue::Object => serializer.serialize_map(Some(0))?.end(),
             WireValue::Array => serializer.serialize_seq(Some(0))?.end(),
+            WireValue::Null => serializer.serialize_unit(),
         }
     }
 }
@@ -191,12 +196,13 @@ impl From<WireJson> for WireValue {
             WireJson::String(value) => Self::String(value),
             WireJson::Object => Self::Object,
             WireJson::Array => Self::Array,
+            WireJson::Null => Self::Null,
         }
     }
 }
 
 /// A request member's JSON value as a typed parameter check reads it: scalars as sent,
-/// objects and arrays by kind only. `null` is not one; it is the surrounding `Option`.
+/// objects and arrays by kind only.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WireJson {
     Boolean(bool),
@@ -206,6 +212,7 @@ pub(crate) enum WireJson {
     String(String),
     Object,
     Array,
+    Null,
 }
 
 impl WireJson {
@@ -218,6 +225,22 @@ impl WireJson {
             Self::String(_) => JsonKind::String,
             Self::Object => JsonKind::Object,
             Self::Array => JsonKind::Array,
+            Self::Null => JsonKind::Null,
+        }
+    }
+}
+
+impl Serialize for WireJson {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Boolean(value) => serializer.serialize_bool(*value),
+            Self::Unsigned(value) => serializer.serialize_u64(*value),
+            Self::Signed(value) => serializer.serialize_i64(*value),
+            Self::Float(value) => serializer.serialize_f64(*value),
+            Self::String(value) => serializer.serialize_str(value),
+            Self::Object => serializer.serialize_map(Some(0))?.end(),
+            Self::Array => serializer.serialize_seq(Some(0))?.end(),
+            Self::Null => serializer.serialize_unit(),
         }
     }
 }
@@ -259,6 +282,10 @@ impl<'de> Visitor<'de> for WireJsonVisitor {
 
     fn visit_string<E: de::Error>(self, value: String) -> Result<WireJson, E> {
         Ok(WireJson::String(value))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<WireJson, E> {
+        Ok(WireJson::Null)
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireJson, A::Error> {

@@ -8,6 +8,7 @@ use std::{
 use agentic_core::{
     storage::create_pool_with_schema,
     tool::file_search::{Collection, FileSearchRepository, PreparedAttachment, SqliteVecRepository, StoredChunk},
+    types::conversations::ConversationMetadata,
     types::file_search::{
         AttributeValue, ChunkingStrategy, ComparisonFilter, ComparisonOperator, FileCounts, FileObject,
         FileSearchError, FilterValue, SearchFilter, SearchMode, SearchQuery, SearchRequest, VectorStoreFileObject,
@@ -37,7 +38,7 @@ fn test_store() -> VectorStoreObject {
         usage_bytes: 0,
         file_counts: FileCounts::default(),
         status: "completed".into(),
-        metadata: BTreeMap::default(),
+        metadata: ConversationMetadata::default(),
     }
 }
 
@@ -305,7 +306,7 @@ async fn sqlite_vec_indexes_published_chunks_and_excludes_deleted_rows() {
         usage_bytes: 0,
         file_counts: FileCounts::default(),
         status: "completed".into(),
-        metadata: BTreeMap::default(),
+        metadata: ConversationMetadata::default(),
     };
     let attachment = PreparedAttachment {
         object: VectorStoreFileObject {

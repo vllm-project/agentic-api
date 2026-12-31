@@ -8,7 +8,6 @@ use crate::storage::{DbPool, create_pool_with_schema};
 use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
 use crate::types::agent_sessions::{RequiredAction, TurnStatus};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 #[tokio::test]
 async fn terminal_cleanup_retires_late_tool_results_and_processes_queued_messages() {
@@ -260,7 +259,7 @@ async fn waiting_session(handler: &AgentSessionHandler, history_store: Option<&s
         error: None,
         agent: request.agent.into_option().unwrap().into_configuration().unwrap(),
         environment: SessionEnvironment::None,
-        metadata: BTreeMap::new(),
+        metadata: ConversationMetadata::new(),
         vault_ids: Vec::new(),
         usage: None,
         spend_control: SpendControl::default(),

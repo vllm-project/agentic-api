@@ -26,6 +26,7 @@ mod serde_helpers;
 mod standard_response;
 mod text_config;
 mod unsupported;
+pub(crate) use max_tool_calls::WireJson;
 pub use max_tool_calls::{JsonKind, MAX_TOOL_CALLS_PARAM, MaxToolCalls, MaxToolCallsError, OutOfRangeInteger};
 use serde_helpers::{
     default_true, deserialize_conversation, is_absent_or_default_tool_choice, serialize_conversation_object,

@@ -793,7 +793,7 @@ fn overlapping_multi_agent_turns_keep_the_first_turns_pending_call() {
 
 fn check_edge_case_recording(cassette: &Cassette) {
     let turns = &cassette.turns;
-    assert_eq!(turns.len(), 24);
+    assert_eq!(turns.len(), 42);
     for (index, turn) in turns.iter().enumerate() {
         assert_eq!(turn.filename, format!("t{}", index + 1));
     }
@@ -1015,7 +1015,7 @@ fn both_providers_reuse_item_identity_and_preserve_duplicate_occurrences() {
 
 fn check_reused_item_occurrences(recording: &Cassette) {
     let turns = &recording.turns;
-    assert_eq!(turns.len(), 24);
+    assert_eq!(turns.len(), 42);
     let original = &turns[7].response.body.as_ref().unwrap()["data"][2];
     let public_id = original["id"].as_str().unwrap();
     let path = |turn: &Turn| {

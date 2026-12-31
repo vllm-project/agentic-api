@@ -1,644 +1,1177 @@
 turns:
 - filename: t1
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888550
-      id: conv_01a1e7b1-c9c2-7700-8844-22534d39425a
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c88a-7b00-9905-b4cede5f8d4d
+      object: conversation
+      created_at: 1798383388
+      metadata: {}
 - filename: t2
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c88a-7b00-9905-b4cede5f8d4d/items
+    query_params: {}
     body:
       items:
-      - content: test
-        id: item_wrongprefix_6d169d64ac82797e
+      - type: message
+        id: item_wrongprefix_107c2205d38fc8e9
         role: user
-        type: message
+        content: test
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-c9c2-7700-8844-22534d39425a/items
-    query_params: {}
+      content-type: application/json
   response:
-    body:
-      error:
-        code: invalid_value
-        message: 'Invalid ''items[0].id'': ''item_wrongprefix_6d169d64ac82797e''.
-          Expected an ID that begins with ''msg''.'
-        param: items[0].id
-        type: invalid_request_error
+    status_code: 400
     headers:
       content-type: application/json
-    status_code: 400
+    body:
+      error:
+        message: 'Invalid ''items[0].id'': ''item_wrongprefix_107c2205d38fc8e9''.
+          Expected an ID that begins with ''msg''.'
+        type: invalid_request_error
+        param: items[0].id
+        code: invalid_value
 - filename: t3
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c88a-7b00-9905-b4cede5f8d4d/items
+    query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-c9c2-7700-8844-22534d39425a/items
-    query_params: {}
   response:
-    body:
-      data: []
-      first_id: null
-      has_more: false
-      last_id: null
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data: []
+      has_more: false
+      first_id: null
+      last_id: null
 - filename: t4
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888550
-      id: conv_01a1e7b1-c9eb-7342-bac8-c231bae6e248
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c8a8-78e1-89ac-951aeee971da
+      object: conversation
+      created_at: 1798383388
+      metadata: {}
 - filename: t5
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c8a8-78e1-89ac-951aeee971da/items
+    query_params: {}
     body:
       items:
-      - arguments: '{}'
+      - type: function_call
+        id: msg_wrongprefix_f34e9a9e7183ea2a
         call_id: call_prefix_probe
-        id: msg_wrongprefix_5ef367f25be61423
         name: test_fn
-        type: function_call
+        arguments: '{}'
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-c9eb-7342-bac8-c231bae6e248/items
-    query_params: {}
+      content-type: application/json
   response:
-    body:
-      error:
-        code: invalid_value
-        message: 'Invalid ''items[0].id'': ''msg_wrongprefix_5ef367f25be61423''. Expected
-          an ID that begins with ''fc''.'
-        param: items[0].id
-        type: invalid_request_error
+    status_code: 400
     headers:
       content-type: application/json
-    status_code: 400
+    body:
+      error:
+        message: 'Invalid ''items[0].id'': ''msg_wrongprefix_f34e9a9e7183ea2a''. Expected
+          an ID that begins with ''fc''.'
+        type: invalid_request_error
+        param: items[0].id
+        code: invalid_value
 - filename: t6
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c8a8-78e1-89ac-951aeee971da/items
+    query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-c9eb-7342-bac8-c231bae6e248/items
-    query_params: {}
   response:
-    body:
-      data: []
-      first_id: null
-      has_more: false
-      last_id: null
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data: []
+      has_more: false
+      first_id: null
+      last_id: null
 - filename: t7
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888550
-      id: conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c8c9-7643-ac01-f87997023cfb
+      object: conversation
+      created_at: 1798383388
+      metadata: {}
 - filename: t8
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items
+    query_params: {}
     body:
       items:
-      - content: msg1
+      - type: message
         role: user
-        type: message
-      - content: msg2
+        content: msg1
+      - type: message
         role: user
-        type: message
-      - content: msg3
+        content: msg2
+      - type: message
         role: user
-        type: message
+        content: msg3
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items
-    query_params: {}
+      content-type: application/json
   response:
-    body:
-      data:
-      - content:
-        - text: msg1
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c1940abe279
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: msg2
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: msg3
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ca44-72c1-8241-9c1940abe279
-      has_more: false
-      last_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-6571d9988109
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg1
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg2
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg3
+      has_more: false
+      first_id: msg_01a2b800-c8d6-7f21-9d9b-6571d9988109
+      last_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
 - filename: t9
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items
+    query_params:
+      limit: '2'
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items
-    query_params:
-      limit: '2'
   response:
-    body:
-      data:
-      - content:
-        - text: msg3
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: msg2
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      has_more: true
-      last_id: msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg3
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg2
+      has_more: true
+      first_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+      last_id: msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57
 - filename: t10
   request:
+    method: DELETE
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items/msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57
+    query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: DELETE
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items/msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78
-    query_params: {}
   response:
-    body:
-      created_at: 1794888550
-      id: conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c8c9-7643-ac01-f87997023cfb
+      object: conversation
+      created_at: 1798383388
+      metadata: {}
 - filename: t11
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items
+    query_params:
+      after: msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57
+      limit: '2'
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items
-    query_params:
-      after: msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78
-      limit: '2'
   response:
-    body:
-      error:
-        code: null
-        message: No item found with id 'msg_01a1e7b1-ca44-72c1-8241-9c32f9c1cf78'
-        param: after
-        type: invalid_request_error
+    status_code: 404
     headers:
       content-type: application/json
-    status_code: 404
+    body:
+      error:
+        message: No item found with id 'msg_01a2b800-c8d6-7f21-9d9b-659bf8f92b57'
+        type: invalid_request_error
+        param: after
+        code: null
 - filename: t12
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888551
-      id: conv_01a1e7b1-cae0-7b22-b58c-49dc905e7b31
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c922-7d62-8fa0-5809e330d905
+      object: conversation
+      created_at: 1798383388
+      metadata: {}
 - filename: t13
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c922-7d62-8fa0-5809e330d905/items
+    query_params: {}
     body:
       items:
-      - content: 'Duplicate ID probe: first copy.'
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
         role: user
-        type: message
+        content: 'Duplicate ID probe: first copy.'
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-cae0-7b22-b58c-49dc905e7b31/items
-    query_params: {}
+      content-type: application/json
   response:
-    body:
-      data:
-      - content:
-        - text: msg3
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      has_more: false
-      last_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg3
+      has_more: false
+      first_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+      last_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
 - filename: t14
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c922-7d62-8fa0-5809e330d905/items
+    query_params:
+      order: asc
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-cae0-7b22-b58c-49dc905e7b31/items
-    query_params:
-      order: asc
   response:
-    body:
-      data:
-      - content:
-        - text: msg3
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      has_more: false
-      last_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg3
+      has_more: false
+      first_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+      last_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
 - filename: t15
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
-      user-agent: python-httpx/0.28.1
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888551
-      id: conv_01a1e7b1-cb76-78c2-a702-eb89e7ae08fe
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-c971-7fd2-8813-53cfc2b7518b
+      object: conversation
+      created_at: 1798383389
+      metadata: {}
 - filename: t16
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c971-7fd2-8813-53cfc2b7518b/items
+    query_params: {}
     body:
       items:
-      - content: 'Duplicate ID probe: first copy.'
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
         role: user
-        type: message
-      - content: 'Duplicate ID probe: second copy.'
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
+        content: 'Duplicate ID probe: first copy.'
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
         role: user
-        type: message
+        content: 'Duplicate ID probe: second copy.'
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-cb76-78c2-a702-eb89e7ae08fe/items
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 409
+    headers:
+      content-type: application/json
     body:
       error:
-        code: item_conflict
         message: The item was modified or deleted while it was being added. Please
           retry your request.
-        param: item
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 409
+        param: item
+        code: item_conflict
 - filename: t17
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-c971-7fd2-8813-53cfc2b7518b/items
+    query_params:
+      order: asc
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-cb76-78c2-a702-eb89e7ae08fe/items
-    query_params:
-      order: asc
   response:
-    body:
-      data: []
-      first_id: null
-      has_more: false
-      last_id: null
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data: []
+      has_more: false
+      first_id: null
+      last_id: null
 - filename: t18
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items
+    query_params: {}
     body:
       items:
-      - content: 'Duplicate ID probe: first copy.'
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
         role: user
-        type: message
+        content: 'Duplicate ID probe: first copy.'
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items
-    query_params: {}
+      content-type: application/json
   response:
+    status_code: 400
+    headers:
+      content-type: application/json
     body:
       error:
-        code: item_already_in_conversation
         message: Item already in conversation
-        param: items
         type: invalid_request_error
-    headers:
-      content-type: application/json
-    status_code: 400
+        param: items
+        code: item_already_in_conversation
 - filename: t19
   request:
-    body: {}
-    headers:
-      accept: '*/*'
-      authorization: Bearer ***
-      user-agent: python-httpx/0.28.1
     method: GET
-    path: /v1/conversations/conv_01a1e7b1-ca29-7ec2-a407-b2e7abde1d5d/items
+    path: /v1/conversations/conv_01a2b800-c8c9-7643-ac01-f87997023cfb/items
     query_params:
       order: asc
-  response:
-    body:
-      data:
-      - content:
-        - text: msg1
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c1940abe279
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: msg3
-          type: input_text
-        id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ca44-72c1-8241-9c1940abe279
-      has_more: false
-      last_id: msg_01a1e7b1-ca44-72c1-8241-9c5a3ac44fcc
-      object: list
-    headers:
-      content-type: application/json
-    status_code: 200
-- filename: t20
-  request:
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-6571d9988109
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg1
+      - type: message
+        id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: msg3
+      has_more: false
+      first_id: msg_01a2b800-c8d6-7f21-9d9b-6571d9988109
+      last_id: msg_01a2b800-c8d6-7f21-9d9b-65babb420e4a
+- filename: t20
+  request:
     method: POST
     path: /v1/conversations
     query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
   response:
-    body:
-      created_at: 1794888551
-      id: conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-ca17-74c0-b321-b85bfea51c47
+      object: conversation
+      created_at: 1798383389
+      metadata: {}
 - filename: t21
   request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-ca17-74c0-b321-b85bfea51c47/items
+    query_params: {}
     body:
       items:
-      - content: 'Duplicate ID probe: first copy.'
-        id: msg_adf6d77e24f065f2ad7d4ca4b7922e979915d13a53c47a65
+      - type: message
+        id: msg_3fdae90aece3df6190bdcf873df777f79d9863ab2be606f9
         role: user
-        type: message
-      - content: 'Duplicate ID probe: second copy.'
-        id: msg_adf6d77e24f065f2ad7d4ca4b7922e979915d13a53c47a65
+        content: 'Duplicate ID probe: first copy.'
+      - type: message
+        id: msg_3fdae90aece3df6190bdcf873df777f79d9863ab2be606f9
         role: user
-        type: message
+        content: 'Duplicate ID probe: second copy.'
     headers:
       accept: '*/*'
-      authorization: Bearer ***
-      content-type: application/json
       user-agent: python-httpx/0.28.1
-    method: POST
-    path: /v1/conversations/conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828/items
-    query_params: {}
+      content-type: application/json
   response:
-    body:
-      data:
-      - content:
-        - text: 'Duplicate ID probe: first copy.'
-          type: input_text
-        id: msg_01a1e7b1-ccfe-76c1-9485-8c53ccaf5986
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: 'Duplicate ID probe: second copy.'
-          type: input_text
-        id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ccfe-76c1-9485-8c53ccaf5986
-      has_more: false
-      last_id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-ca3e-72c3-811a-e5d2660879a9
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Duplicate ID probe: first copy.'
+      - type: message
+        id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Duplicate ID probe: second copy.'
+      has_more: false
+      first_id: msg_01a2b800-ca3e-72c3-811a-e5d2660879a9
+      last_id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
 - filename: t22
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-ca17-74c0-b321-b85bfea51c47/items
+    query_params:
+      order: asc
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828/items
-    query_params:
-      order: asc
   response:
-    body:
-      data:
-      - content:
-        - text: 'Duplicate ID probe: first copy.'
-          type: input_text
-        id: msg_01a1e7b1-ccfe-76c1-9485-8c53ccaf5986
-        role: user
-        status: completed
-        type: message
-      - content:
-        - text: 'Duplicate ID probe: second copy.'
-          type: input_text
-        id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ccfe-76c1-9485-8c53ccaf5986
-      has_more: false
-      last_id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-ca3e-72c3-811a-e5d2660879a9
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Duplicate ID probe: first copy.'
+      - type: message
+        id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Duplicate ID probe: second copy.'
+      has_more: false
+      first_id: msg_01a2b800-ca3e-72c3-811a-e5d2660879a9
+      last_id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
 - filename: t23
   request:
+    method: DELETE
+    path: /v1/conversations/conv_01a2b800-ca17-74c0-b321-b85bfea51c47/items/msg_01a2b800-ca3e-72c3-811a-e5d2660879a9
+    query_params: {}
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: DELETE
-    path: /v1/conversations/conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828/items/msg_01a1e7b1-ccfe-76c1-9485-8c53ccaf5986
-    query_params: {}
   response:
-    body:
-      created_at: 1794888551
-      id: conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828
-      metadata: {}
-      object: conversation
+    status_code: 200
     headers:
       content-type: application/json
-    status_code: 200
+    body:
+      id: conv_01a2b800-ca17-74c0-b321-b85bfea51c47
+      object: conversation
+      created_at: 1798383389
+      metadata: {}
 - filename: t24
   request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-ca17-74c0-b321-b85bfea51c47/items
+    query_params:
+      order: asc
     body: {}
     headers:
       accept: '*/*'
-      authorization: Bearer ***
       user-agent: python-httpx/0.28.1
-    method: GET
-    path: /v1/conversations/conv_01a1e7b1-ccb5-7b81-9e8a-273d1035f828/items
-    query_params:
-      order: asc
   response:
-    body:
-      data:
-      - content:
-        - text: 'Duplicate ID probe: second copy.'
-          type: input_text
-        id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-        role: user
-        status: completed
-        type: message
-      first_id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-      has_more: false
-      last_id: msg_01a1e7b1-ccfe-76c1-9485-8c6b25d500ac
-      object: list
+    status_code: 200
     headers:
       content-type: application/json
+    body:
+      object: list
+      data:
+      - type: message
+        id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
+        role: user
+        status: completed
+        content:
+        - type: input_text
+          text: 'Duplicate ID probe: second copy.'
+      has_more: false
+      first_id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
+      last_id: msg_01a2b800-ca3e-72c3-811a-e5ee22d590b2
+- filename: t25
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k15: v
+        k16: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata'': too many properties. Expected an object with
+          at most 16 properties, but got an object with 17 properties instead.'
+        type: invalid_request_error
+        param: metadata
+        code: object_above_max_properties
+- filename: t26
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        ? ''
+        : v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': empty string. Property names
+          must have a minimum length of 1.'
+        type: invalid_request_error
+        param: metadata[]
+        code: empty_property_name
+- filename: t27
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': ''kkk...kkk'' is too long.
+          Expected a string with maximum length 64, but got a string with length 65
+          instead.'
+        type: invalid_request_error
+        param: metadata.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+        code: property_name_above_max_length
+- filename: t28
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        k: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata.k'': string too long. Expected a string with
+          maximum length 512, but got a string with length 513 instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: string_above_max_length
+- filename: t29
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        k: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid type for ''metadata.k'': expected a string, but got an integer
+          instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: invalid_type
+- filename: t30
+  request:
+    method: POST
+    path: /v1/conversations
+    query_params: {}
+    body:
+      metadata:
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
     status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      object: conversation
+      created_at: 1798383389
+      metadata:
+        k0: v
+        k1: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+- filename: t31
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k15: v
+        k16: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata'': too many properties. Expected an object with
+          at most 16 properties, but got an object with 17 properties instead.'
+        type: invalid_request_error
+        param: metadata
+        code: object_above_max_properties
+- filename: t32
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        ? ''
+        : v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': empty string. Property names
+          must have a minimum length of 1.'
+        type: invalid_request_error
+        param: metadata[]
+        code: empty_property_name
+- filename: t33
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': ''kkk...kkk'' is too long.
+          Expected a string with maximum length 64, but got a string with length 65
+          instead.'
+        type: invalid_request_error
+        param: metadata.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+        code: property_name_above_max_length
+- filename: t34
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        k: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata.k'': string too long. Expected a string with
+          maximum length 512, but got a string with length 513 instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: string_above_max_length
+- filename: t35
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        k: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid type for ''metadata.k'': expected a string, but got an integer
+          instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: invalid_type
+- filename: t36
+  request:
+    method: GET
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      object: conversation
+      created_at: 1798383389
+      metadata:
+        k0: v
+        k1: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+- filename: t37
+  request:
+    method: POST
+    path: /v1/conversations/conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+    query_params: {}
+    body:
+      metadata:
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k0: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      object: conversation
+      created_at: 1798383389
+      metadata:
+        k0: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k1: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+- filename: t38
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      conversation: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      input: Reply with only OK.
+      metadata:
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k15: v
+        k16: v
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata'': too many properties. Expected an object with
+          at most 16 properties, but got an object with 17 properties instead.'
+        type: invalid_request_error
+        param: metadata
+        code: object_above_max_properties
+- filename: t39
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      conversation: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      input: Reply with only OK.
+      metadata:
+        ? ''
+        : v
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': empty string. Property names
+          must have a minimum length of 1.'
+        type: invalid_request_error
+        param: metadata[]
+        code: empty_property_name
+- filename: t40
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      conversation: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      input: Reply with only OK.
+      metadata:
+        kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: v
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': ''kkk...kkk'' is too long.
+          Expected a string with maximum length 64, but got a string with length 65
+          instead.'
+        type: invalid_request_error
+        param: metadata.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+        code: property_name_above_max_length
+- filename: t41
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      conversation: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      input: Reply with only OK.
+      metadata:
+        k: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata.k'': string too long. Expected a string with
+          maximum length 512, but got a string with length 513 instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: string_above_max_length
+- filename: t42
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      conversation: conv_01a2b800-cbf4-7990-b2ac-7ac6a7e28f84
+      input: Reply with only OK.
+      metadata:
+        k: 1
+      stream: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid type for ''metadata.k'': expected a string, but got an integer
+          instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: invalid_type

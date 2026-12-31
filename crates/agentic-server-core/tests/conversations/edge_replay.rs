@@ -3,8 +3,9 @@
 use super::{IdPairs, Turn, Value, cassette, compare_value, remap_error_message};
 use agentic_core::executor::{ConversationHandler, ExecutorError};
 use agentic_core::storage::{ConversationStore, create_pool_with_schema};
-use agentic_core::types::conversations::{CreateConversationRequest, CreateItemRequest};
+use agentic_core::types::conversations::{CreateConversationRequest, CreateItemRequest, UpdateConversationRequest};
 use agentic_core::types::io::{ItemLimit, ItemOrder, ItemPage};
+use agentic_core::types::request_response::RequestPayload;
 use serde_json::json;
 
 pub(super) use crate::support::replay::remap_ids;
@@ -21,6 +22,13 @@ pub(super) async fn execute_step(
         .get(2)
         .map(|id| ids.forward.get(*id).expect("known conversation").as_str());
     match (turn.request.method.as_str(), segments.len()) {
+        ("POST", 2) if segments[1] == "responses" => {
+            // The scenario's Responses requests are all refused for their metadata.
+            let request: RequestPayload = serde_json::from_value(body).unwrap();
+            Err(Box::new(
+                request.metadata.unwrap().ensure_within_limits().unwrap_err().into(),
+            ))
+        }
         ("POST", 2) => {
             let request: CreateConversationRequest = serde_json::from_value(body).unwrap();
             let conversation = handler
@@ -30,6 +38,17 @@ pub(super) async fn execute_step(
                     &request.items.unwrap_or_default(),
                 )
                 .await?;
+            Ok(serde_json::to_value(conversation).unwrap())
+        }
+        ("POST", 3) => {
+            let request: UpdateConversationRequest = serde_json::from_value(body).unwrap();
+            let updated = handler
+                .update_metadata("default_tenant", conversation.unwrap(), request.metadata)
+                .await?;
+            Ok(serde_json::to_value(updated).unwrap())
+        }
+        ("GET", 3) => {
+            let conversation = handler.retrieve("default_tenant", conversation.unwrap()).await?;
             Ok(serde_json::to_value(conversation).unwrap())
         }
         ("POST", 4) => {
@@ -72,7 +91,7 @@ pub(super) async fn execute_step(
 async fn gateway_matches_openai_item_status_codes_and_bodies() {
     // `OpenAI` stores tool items with fields the gateway omits (an `in_progress` status, null shell limits), so the
     // prefix scenario compares the stored items' identity and kind rather than their full bodies.
-    for (scenario, turns, full_bodies) in [("edge-cases", 24, true), ("item-id-prefixes", 18, false)] {
+    for (scenario, turns, full_bodies) in [("edge-cases", 42, true), ("item-id-prefixes", 18, false)] {
         replay_openai_recording(scenario, turns, full_bodies).await;
     }
 }

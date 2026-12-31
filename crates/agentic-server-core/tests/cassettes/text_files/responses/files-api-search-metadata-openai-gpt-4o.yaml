@@ -1,0 +1,248 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+        k15: v
+        k16: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata'': too many properties. Expected an object with
+          at most 16 properties, but got an object with 17 properties instead.'
+        type: invalid_request_error
+        param: metadata
+        code: object_above_max_properties
+- filename: t2
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        ? ''
+        : v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': empty string. Property names
+          must have a minimum length of 1.'
+        type: invalid_request_error
+        param: metadata[]
+        code: empty_property_name
+- filename: t3
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': ''kkk...kkk'' is too long.
+          Expected a string with maximum length 64, but got a string with length 65
+          instead.'
+        type: invalid_request_error
+        param: metadata.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+        code: property_name_above_max_length
+- filename: t4
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        k: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid ''metadata.k'': string too long. Expected a string with
+          maximum length 512, but got a string with length 513 instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: string_above_max_length
+- filename: t5
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        k: 1
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid type for ''metadata.k'': expected a string, but got an integer
+          instead.'
+        type: invalid_request_error
+        param: metadata.k
+        code: invalid_type
+- filename: t6
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        abckkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkxyz: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: 'Invalid property name in ''metadata'': ''abc...xyz'' is too long.
+          Expected a string with maximum length 64, but got a string with length 65
+          instead.'
+        type: invalid_request_error
+        param: metadata.abckkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkxyz
+        code: property_name_above_max_length
+- filename: t7
+  request:
+    method: POST
+    path: /v1/vector_stores
+    query_params: {}
+    body:
+      metadata:
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b32ce4e54308191b2b1b3aafd8d9382
+      object: vector_store
+      created_at: 1798491726
+      name: null
+      description: null
+      usage_bytes: 0
+      file_counts:
+        in_progress: 0
+        completed: 0
+        failed: 0
+        cancelled: 0
+        total: 0
+      status: completed
+      expires_after: null
+      expires_at: null
+      last_active_at: 1798491726
+      metadata:
+        値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値: 値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値値
+        k0: v
+        k1: v
+        k2: v
+        k3: v
+        k4: v
+        k5: v
+        k6: v
+        k7: v
+        k8: v
+        k9: v
+        k10: v
+        k11: v
+        k12: v
+        k13: v
+        k14: v
+- filename: t8
+  request:
+    method: DELETE
+    path: /v1/vector_stores/vs_6b32ce4e54308191b2b1b3aafd8d9382
+    query_params: {}
+    body: {}
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: vs_6b32ce4e54308191b2b1b3aafd8d9382
+      object: vector_store.deleted
+      deleted: true

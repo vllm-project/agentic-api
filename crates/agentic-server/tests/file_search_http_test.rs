@@ -574,3 +574,35 @@ async fn files_api_rows_follow_the_recorded_upload_lookup_and_delete_rules() {
     assert_eq!(error(&body)["param"], "after");
     assert_eq!(error(&body)["message"], format!("No such File object: {missing}"));
 }
+
+/// `OpenAI`'s recorded creates: metadata over each limit, then at all of them, in characters of three bytes.
+#[tokio::test]
+async fn vector_store_metadata_gets_openais_answers() {
+    let cassette = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../agentic-server-core/tests/cassettes/text_files/responses/files-api-search-metadata-openai-gpt-4o.yaml"
+    );
+    let recorded: Value = serde_yaml::from_str(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let server = gateway().await;
+    let client = reqwest::Client::new();
+    let turns = recorded["turns"].as_array().unwrap();
+    let creates: Vec<_> = turns
+        .iter()
+        .filter(|turn| turn["request"]["method"] == "POST")
+        .collect();
+    assert_eq!(creates.len(), 7);
+    for turn in creates {
+        let request = client.post(format!("{}/v1/vector_stores", server.url));
+        let response = request.json(&turn["request"]["body"]).send().await.unwrap();
+        assert_eq!(
+            response.status().as_u16(),
+            turn["response"]["status_code"],
+            "{}",
+            turn["filename"]
+        );
+        let answer: Value = response.json().await.unwrap();
+        for member in ["error", "metadata"] {
+            assert_eq!(answer[member], turn["response"]["body"][member], "{}", turn["filename"]);
+        }
+    }
+}

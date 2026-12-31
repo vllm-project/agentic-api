@@ -30,6 +30,7 @@ use crate::types::agent_sessions::{
     AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
     SessionStatus, SessionTurn, SpendControl, UpdateSession,
 };
+use crate::types::conversations::ConversationMetadata;
 use crate::types::io::{InOutItem, InputItem, McpCall, OutputItem};
 use crate::types::tools::mcp_result_text;
 use crate::types::{ReasoningEffortLevel, RequestField, ServiceTier};
@@ -189,6 +190,9 @@ impl AgentSessionHandler {
     /// Returns an error for invalid fields, a missing session, or a conflicting update.
     pub async fn update(&self, tenant: &str, id: &str, request: UpdateSession) -> SessionResult<SessionResource> {
         SessionRequestError::reject_unknown(&request.extra, "")?;
+        if let Some(metadata) = request.metadata.as_ref() {
+            metadata.ensure_within_limits().map_err(SessionRequestError::from)?;
+        }
         if request.agent.is_null() {
             return Err(SessionRequestError::null_object("agent").into());
         }
@@ -208,7 +212,7 @@ impl AgentSessionHandler {
             let (mut session, revision) = self.current(tenant, id).await?;
             match &request.metadata {
                 RequestField::Value(metadata) => session.metadata.clone_from(metadata),
-                RequestField::Null => session.metadata.clear(),
+                RequestField::Null => session.metadata = ConversationMetadata::new(),
                 RequestField::Missing => {}
             }
             if let Some(agent) = request.agent.as_ref() {

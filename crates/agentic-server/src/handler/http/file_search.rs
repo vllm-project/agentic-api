@@ -214,6 +214,9 @@ pub(crate) async fn create_vector_store(State(state): State<AppState>, req: Requ
         Ok(request) => request,
         Err(error) => return error,
     };
+    if let Err(error) = request.metadata.ensure_within_limits() {
+        return executor_error_response(error.into());
+    }
     result(search.create_vector_store(request).await)
 }
 

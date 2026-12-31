@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agentic_core::executor::ExecutionContext;
+use agentic_core::executor::modes::agent_sessions::SessionError;
 use agentic_core::storage::{DbPool, create_pool_with_schema};
 use agentic_core::types::agent_sessions::{AgentsRequestPayload, SessionSubagent};
 use agentic_core::types::io::input::ResolvedFiles;
@@ -710,6 +711,31 @@ async fn owner_checks_cover_mutation_history_and_live_events() {
             .is_ok()
     );
     exec.agent_sessions.delete("owner", id).await.unwrap();
+}
+
+#[tokio::test]
+async fn metadata_over_a_limit_is_refused_on_create_and_update() {
+    let model = MockServer::start_deque(vec![answer("OK", "limits")]).await;
+    let (state, _directory) = stored_state(model.url()).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let create = |metadata: Value| {
+        let request = json!({"agent":{"model":"test-model"},"input":"hello","metadata":metadata});
+        let request = serde_json::from_value(request).unwrap();
+        exec.agent_sessions
+            .create("owner".into(), request, Arc::clone(&exec), http::HeaderMap::new())
+    };
+    let refused = create(json!({"k": 1})).await.err();
+    let (session, _) = create(json!({"k": "v"})).await.unwrap();
+    let update = serde_json::from_value(json!({"metadata": {"k": "v".repeat(513)}})).unwrap();
+    let update = exec.agent_sessions.update("owner", &session.id, update).await.err();
+    for (error, code) in [(refused, "invalid_type"), (update, "string_above_max_length")] {
+        let Some(SessionError::Request(error)) = error else {
+            panic!("expected a request error: {error:?}")
+        };
+        assert_eq!(error.code.as_deref(), Some(code));
+        assert_eq!(error.param.as_deref(), Some("metadata.k"));
+    }
+    exec.agent_sessions.shutdown().await;
 }
 
 #[tokio::test]

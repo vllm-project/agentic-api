@@ -77,7 +77,17 @@ mod tests {
         assert_eq!(conversation.conversation_id, "conv_123");
         assert_eq!(conversation.created_at, 1_704_067_200);
         assert_eq!(conversation.tenant_id.as_deref(), Some("tenant_test"));
-        assert_eq!(conversation.metadata.get("key").map(String::as_str), Some("value"));
+        assert_eq!(conversation.metadata.get("key"), Some("value"));
+    }
+
+    #[test]
+    fn metadata_saved_over_the_request_limits_still_loads() {
+        let saved = ConversationMetadata::from(std::array::from_fn::<_, 17, _>(|index| {
+            (format!("k{index}"), "v".repeat(513))
+        }));
+        assert!(saved.ensure_within_limits().is_err());
+        let row = row(Some(&encode_metadata(&saved).unwrap()));
+        assert_eq!(ConversationData::try_from(row).unwrap().metadata, saved);
     }
 
     #[test]

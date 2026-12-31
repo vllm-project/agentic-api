@@ -997,3 +997,46 @@ async fn test_conversations_are_open_without_configured_authentication() {
 
 #[path = "conversations/regressions.rs"]
 mod regressions;
+
+#[tokio::test]
+async fn metadata_over_a_limit_gets_openais_error() {
+    let cassette = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../agentic-server-core/tests/cassettes/conversations/conversations-edge-cases-openai.yaml"
+    );
+    let recorded: serde_json::Value = serde_yaml::from_str(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let (llm_url, _h1) = spawn_mock_llm().await;
+    let (gw_url, _h2) = spawn_gateway(test_state_with_storage(&llm_url, None).await).await;
+    let client = reqwest::Client::new();
+    let created = client.post(format!("{gw_url}/v1/conversations")).send().await.unwrap();
+    let conversation: serde_json::Value = created.json().await.unwrap();
+    let id = conversation["id"].as_str().unwrap();
+
+    // t25 to t29 create, t31 to t35 update, t38 to t42 ask for a response, each with the same five refused forms.
+    for (first, path) in [
+        (25, "/v1/conversations".to_owned()),
+        (31, format!("/v1/conversations/{id}")),
+        (38, "/v1/responses".to_owned()),
+    ] {
+        for turn in &recorded["turns"].as_array().unwrap()[first - 1..first + 4] {
+            let mut body = json!({"metadata": turn["request"]["body"]["metadata"]});
+            if path == "/v1/responses" {
+                body["model"] = json!("test-model");
+                body["input"] = json!("Reply with only OK.");
+            }
+            let response = client.post(format!("{gw_url}{path}")).json(&body).send().await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{path}: {}",
+                turn["filename"]
+            );
+            let answer: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(
+                answer["error"], turn["response"]["body"]["error"],
+                "{path}: {}",
+                turn["filename"]
+            );
+        }
+    }
+}

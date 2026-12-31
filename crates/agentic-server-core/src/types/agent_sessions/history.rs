@@ -61,6 +61,9 @@ impl HistoryStoreParams {
             return Err(SessionRequestError { kind: "invalid_request_error".into(), code: Some("invalid_type".into()),
                 message: "Invalid type for 'metadata': expected an object with string keys and string values, but got null instead.".into(), param: Some("metadata".into()) });
         }
+        if let Some(metadata) = self.metadata.as_ref() {
+            metadata.ensure_within_limits()?;
+        }
         Ok(())
     }
 
@@ -235,9 +238,14 @@ mod tests {
     fn history_params_preserve_missing_fields_and_validate_strings() {
         let update: HistoryStoreParams = serde_json::from_value(json!({"metadata":{}})).unwrap();
         assert!(update.name.is_missing());
-        assert_eq!(update.metadata.as_ref().unwrap().len(), 0);
-        assert!(serde_json::from_value::<HistoryStoreParams>(json!({"metadata":{"a":1}})).is_err());
-        for wire in [json!({"metadata":null}), json!({"name":null}), json!({"unknown":"x"})] {
+        assert!(update.metadata.as_ref().unwrap().is_empty());
+        for wire in [
+            json!({"metadata":null}),
+            json!({"metadata":{"a":1}}),
+            json!({"metadata":{"a":"v".repeat(513)}}),
+            json!({"name":null}),
+            json!({"unknown":"x"}),
+        ] {
             assert!(
                 serde_json::from_value::<HistoryStoreParams>(wire)
                     .unwrap()

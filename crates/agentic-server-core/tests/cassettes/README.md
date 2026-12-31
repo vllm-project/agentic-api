@@ -520,7 +520,7 @@ blocks the client received back in a follow-up request and checks that the gatew
 | `responses` | Chains turns via `previous_response_id`. Supported with `--vllm`. Common mode for gateway-backed built-in tool cassettes. |
 | `messages` | Anthropic Messages API (`/v1/messages`). Stateless: resends the full `messages` history each turn. With `--tool-outputs`, a turn following a `tool_use` feeds back matching `tool_result` blocks (keyed by tool name) instead of prompting. Supported with `--vllm`. |
 | `conv` | Creates a conversation object, passes `conversation` id each turn. |
-| `items` | Scripted Conversation Items API continuation, deletion, response-branch, and pagination scenarios. `--turns` is 5, 6 for `branch`, 10 for `pagination`, or 19 for `edge-cases`; each numbered step is one HTTP request. |
+| `items` | Scripted Conversation Items API continuation, deletion, response-branch, and pagination scenarios. `--turns` is 5, 6 for `branch`, 10 for `pagination`, or 42 for `edge-cases`; each numbered step is one HTTP request. |
 | `isolation` | Two independent conversations (A and B) recorded into one cassette. |
 | `mixed` | Turn 1 uses `conversation` id, turns 2+ switch to `previous_response_id`. |
 | `store_true_then_store_false` | Turn 1: `store=true` with conversation id. Remaining turns: `store=false`, still pass conversation id. |
@@ -1298,6 +1298,7 @@ bytes and boundary.
 | `files-search` | text model | vector store creation with `file_ids`, retrieval and listing, attaching a file with `attributes`, search with filters, ranking, list queries, and invalid parameters, then the Responses `file_search` tool with `include`, streaming, `tool_choice`, filters, continuation, missing or empty `vector_store_ids`, and after detaching, deleting a file, and deleting the store |
 | `files-search-history` | text model | search without including results and answer only `READY`; retrieve the response and history with and without `include`; recall the unquoted codeword and deployment owner with no tools, using both `previous_response_id` and a conversation; delete the recorded resources (24 HTTP exchanges) |
 | `files-search-deletion` | no inference | upload and ingest a file, delete the upload, poll its vector-store attachment for up to 60 seconds, then inspect listing and search before cleanup; captures eventual deletion without assuming immediate disappearance |
+| `files-search-metadata` | no inference | vector store creation with `metadata` over each limit, twice with a key that is too long, then at every limit, and the deletion of that store (8 HTTP exchanges) |
 | `files-compact` | text model | client-facing `/v1/responses/compact` over a file by `file_id`, inline `file_data`, `previous_response_id`, and a conversation, a turn continuing each window, then the window and compaction again after the files are deleted |
 
 The `files-search-deletion` captures preserve a timing difference: OpenAI still returned the attachment and its

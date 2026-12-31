@@ -81,6 +81,11 @@ All notable changes to Agentic API are documented here.
 
 ### Fixed
 
+- Request `metadata` follows the Responses API's limits on conversations, Responses, vector stores, Agents Sessions and
+  their history stores (#521): at most 16 pairs, keys of 1 to 64 characters, values of up to 512, string values only. A
+  request over a limit is a 400 with the API's code, parameter and message, and the same error on the WebSocket.
+  Conversations and sessions used to store metadata of any size, and vector stores counted bytes. Metadata stored before
+  still loads.
 - Responses report the sampling values the model server used (#434). An omitted `temperature` or `top_p` shows the
   served model's default, where it used to show `1.0`, and `presence_penalty`, `frequency_penalty` and `top_logprobs`
   show the values in effect, where they used to show `0`. JSON, SSE, WebSocket and stored responses agree, over HTTP

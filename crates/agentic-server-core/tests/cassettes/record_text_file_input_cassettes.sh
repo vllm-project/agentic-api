@@ -39,6 +39,9 @@
 #                  of unquoted passages through both continuation modes
 #   files-search-deletion
 #                  poll vector-store membership after deleting the upload
+#   files-search-metadata
+#                  vector stores with metadata over each limit, then one at all
+#                  of them; needs no model, file, or embedding call
 #   files-compact  client-facing /v1/responses/compact over a file referenced
 #                  by file_id, inline file_data, previous_response_id, and a
 #                  conversation item, continuing from each window, then again
@@ -358,6 +361,7 @@ expected_words = {
     "search": [],
     "search-history": [],
     "search-deletion": [],
+    "search-metadata": [],
     "compact": [],
 }[scenario]
 
@@ -400,7 +404,11 @@ for index, turn in enumerate(turns, start=1):
     else:
         errors.append((index, status, response.get("body")))
 
-if scenario != "errors" and uploads == 0:
+if scenario == "search-metadata":
+    statuses = [turn["response"]["status_code"] for turn in turns]
+    if statuses != [400] * 6 + [200] * 2:
+        raise SystemExit(f"ERROR: search-metadata must record six refused creates, a create and a delete, not {statuses}")
+elif scenario != "errors" and uploads == 0:
     raise SystemExit(f"ERROR: {path} has no successful Files API upload")
 if scenario in {"input", "search", "compact"} and not any(marker in text for text in answers):
     raise SystemExit(f"ERROR: no {scenario} answer contains {marker}; no file content reached the model")
@@ -495,7 +503,7 @@ record_provider_suite() {
         record_files_scenario errors "$provider" "$conversation_flag" "$conversation_endpoint" "$model" \
           "$BASE_DIR/files-api-errors-${provider}-${model_slug}.yaml"
         ;;
-      files-api|files-input|files-search|files-search-history|files-search-deletion|files-compact)
+      files-api|files-input|files-search|files-search-history|files-search-deletion|files-search-metadata|files-compact)
         local kind="${scenario#files-}"
         local name="$kind"
         [[ "$kind" == "api" ]] && name=endpoints
