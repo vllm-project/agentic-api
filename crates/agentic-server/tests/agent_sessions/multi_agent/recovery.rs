@@ -760,24 +760,10 @@ async fn incomplete_child_round_keeps_its_client_call_pending() {
         )))
         .await
         .unwrap();
-        let body = client()
-            .post(format!("{url}/v1/responses"))
-            .json(&json!({"model":"test-model", "input":"Delegate work", "stream":stream,
-                "tools":[{"type":"function", "name":"get_weather", "parameters":{"type":"object"}}],
-                "multi_agent":{"enabled":true}}))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        let completed = if stream {
-            assert_complete_response_items(&support::named_sse_events(body.lines())).clone()
-        } else {
-            serde_json::from_str(&body).unwrap()
-        };
+        let request = json!({"model":"test-model", "input":"Delegate work", "stream":stream,
+            "tools":[{"type":"function", "name":"get_weather", "parameters":{"type":"object"}}],
+            "multi_agent":{"enabled":true}});
+        let (completed, _) = create_response(&client(), &url, &request).await;
         let call = completed["output"]
             .as_array()
             .unwrap()
@@ -866,6 +852,26 @@ async fn failed_child_round_keeps_a_recoverable_checkpoint() {
     upstream.abort();
 }
 
+/// Creates a response, checking a stream's item lifecycle, and returns the final response with its events.
+async fn create_response(client: &reqwest::Client, url: &str, request: &Value) -> (Value, Vec<Value>) {
+    let body = client
+        .post(format!("{url}/v1/responses"))
+        .json(request)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    if request["stream"] == false {
+        return (serde_json::from_str(&body).unwrap(), Vec::new());
+    }
+    let events = support::named_sse_events(body.lines());
+    (assert_complete_response_items(&events).clone(), events)
+}
+
 fn assert_complete_response_items(events: &[Value]) -> &Value {
     assert!(
         !events
@@ -946,27 +952,7 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
             "tools":[{"type":"function", "name":"get_weather", "parameters":{"type":"object"}}],
             "multi_agent":{"enabled":true}});
         for (turn, expected) in ["Child text before failure", "Child recovered"].into_iter().enumerate() {
-            let body = client
-                .post(format!("{url}/v1/responses"))
-                .json(&request)
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .text()
-                .await
-                .unwrap();
-            let events = if stream {
-                support::named_sse_events(body.lines())
-            } else {
-                Vec::new()
-            };
-            let completed = if stream {
-                assert_complete_response_items(&events).clone()
-            } else {
-                serde_json::from_str(&body).unwrap()
-            };
+            let (completed, events) = create_response(&client, &url, &request).await;
             let output = completed["output"].as_array().unwrap();
             if turn == 0 {
                 assert_eq!(completed["usage"]["input_tokens"], 11);
