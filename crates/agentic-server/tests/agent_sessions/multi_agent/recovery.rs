@@ -623,6 +623,86 @@ async fn subagent_finishing_after_a_failed_root_keeps_its_result() {
     upstream.abort();
 }
 
+/// As `OpenAI` records it, interrupting a running worker cancels its turn, and a task queued before the
+/// interrupt runs as the worker's next turn.
+#[tokio::test]
+async fn interrupt_cancels_the_running_turn_and_runs_the_queued_task_next() {
+    let started = Arc::new(Notify::new());
+    let roots = Arc::new(AtomicUsize::new(0));
+    let router = {
+        let started = Arc::clone(&started);
+        Router::new().route(
+            "/v1/responses",
+            post(move |Json(request): Json<Value>| {
+                let started = Arc::clone(&started);
+                let roots = Arc::clone(&roots);
+                async move {
+                    let input = request["input"].to_string();
+                    if input.contains("You are a subagent") {
+                        if input.contains("Reply QUEUED") {
+                            return sse(answer("QUEUED", "queued"));
+                        }
+                        started.notify_one();
+                        pending::<()>().await;
+                    }
+                    let reply = match roots.fetch_add(1, Ordering::SeqCst) {
+                        0 => root_reply(0, "Spell the numbers"),
+                        1 => {
+                            started.notified().await;
+                            collaboration(
+                                "followup_task",
+                                &json!({"target":"worker", "message":"Reply QUEUED"}),
+                                "queue",
+                            )
+                        }
+                        2 => collaboration("interrupt_agent", &json!({"target":"worker"}), "interrupt"),
+                        3 => collaboration("wait_agent", &json!({"timeout_ms":10_000}), "wait"),
+                        round => answer("Coordinator completed", &format!("root_{round}")),
+                    };
+                    sse(reply)
+                }
+            }),
+        )
+    };
+    let (model, upstream) = spawn_model(router).await;
+    let (state, directory) = stored_state(&model).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
+        "agent":{"model":"test-model", "multi_agent":{"enabled":true}}, "input":"Delegate work", "stream":false
+    })))
+    .await;
+    let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    wait_idle(&client, &path).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
+    let pool = create_pool_with_schema(Some(&format!(
+        "sqlite://{}",
+        directory.path().join("sessions.db").display()
+    )))
+    .await
+    .unwrap();
+    let child: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, status FROM agent_session_turns WHERE subagent_id IS NOT NULL ORDER BY created_at, id",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    let statuses: Vec<_> = child.iter().map(|(_, status)| status.as_str()).collect();
+    assert_eq!(statuses, ["cancelled", "completed"], "{child:?}");
+    let subagent: String =
+        sqlx::query_scalar("SELECT subagent_id FROM agent_session_turns WHERE subagent_id IS NOT NULL")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    let queued = read_json(client.get(format!("{path}/subagents/{subagent}/turns/{}/items", child[1].0))).await;
+    assert!(queued.to_string().contains("QUEUED"), "{queued}");
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+}
+
 fn failed_response(reply: MockResponse) -> MockResponse {
     terminal_response(reply, "failed")
 }
