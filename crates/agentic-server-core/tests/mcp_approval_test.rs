@@ -317,19 +317,32 @@ const LOOPED: (&str, &str) = ("mcp-approval-tool-choice", "t6");
 type Recording = support::Cassette<Value>;
 
 /// The turns of a `MCP_RECORD_CASE=approval` recording: `OpenAI` with `gpt-5.6-sol`, the gateway serving
-/// `Qwen/Qwen3.8-27B-FP8` on vLLM.
-fn recording(scenario: &str, provider: &str) -> Recording {
+/// `Qwen/Qwen3.8-27B-FP8` on vLLM. The body of a streamed turn is the response it ends with.
+fn recording(scenario: &str, provider: &str, stream: bool) -> Recording {
     let model = if provider == "openai" {
         "gpt-5.6-sol"
     } else {
         "Qwen-Qwen3.8-27B-FP8"
     };
+    let mode = if stream { "streaming" } else { "nonstreaming" };
     let path = format!(
-        "{}/tests/cassettes/mcp/{scenario}-{provider}-{model}-nonstreaming.yaml",
+        "{}/tests/cassettes/mcp/{scenario}-{provider}-{model}-{mode}.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
-    serde_yaml::from_str(&text).unwrap()
+    let mut recording: Recording = serde_yaml::from_str(&text).unwrap();
+    for turn in &mut recording.turns {
+        if let Some(last) = recorded_events(turn).last() {
+            turn.response.body = Some(last["response"].clone());
+        }
+    }
+    recording
+}
+
+/// The events of a recorded turn; none if it was not streamed or got an error.
+fn recorded_events(turn: &support::Turn<Value>) -> Vec<Value> {
+    let lines = turn.response.sse.iter().flatten().flat_map(|entry| entry.lines());
+    support::named_sse_events(lines)
 }
 
 fn recorded(recording: &Recording) -> Vec<(String, u16, Value)> {
@@ -386,13 +399,20 @@ fn assert_items_streamed(events: &[Value], output: &[Value]) {
     }
 }
 
-/// Sends the requests of a recording through this code, returning the answers, executed MCP calls and upstream
-/// requests. The model repeats the calls and messages of the recording, but for the turns that never reach it.
-async fn replay(
-    scenario: &str,
-    recording: &Recording,
-    stream: bool,
-) -> (Vec<(String, u16, Value)>, Vec<Value>, Vec<Value>) {
+/// What this code did with the requests of a recording.
+struct Replay {
+    answers: Vec<(String, u16, Value)>,
+    /// The events of each turn that was streamed, without the last one.
+    streams: Vec<Vec<Value>>,
+    /// The MCP calls that ran.
+    calls: Vec<Value>,
+    /// The upstream requests.
+    upstream: Vec<Value>,
+}
+
+/// Sends the requests of a recording through this code. The model repeats the calls and messages of the recording, but
+/// for the turns that never reach it.
+async fn replay(scenario: &str, recording: &Recording, stream: bool) -> Replay {
     let turns = recording.turns.iter();
     let turns = turns.filter(|turn| REFUSED != (scenario, turn.filename.as_str()));
     let answers = turns.filter_map(|turn| turn.response.body.as_ref());
@@ -419,14 +439,18 @@ async fn replay(
     .await;
     let conversations = &fixture.exec_ctx.conv_handler;
     let (mut ids, mut conversation) = (IdPairs::default(), String::new());
-    let mut turns = Vec::new();
+    let (mut answers, mut streams) = (Vec::new(), Vec::new());
     for turn in &recording.turns {
+        let mut events = Vec::new();
         let (status, body) = if turn.request.path == "/v1/responses" {
             let mut request = remap_ids(&turn.request.body, &ids);
             request["tools"][0]["server_url"] = json!(server.url);
             request["stream"] = json!(stream);
             match send(&fixture, serde_json::from_value(request).unwrap()).await {
-                Ok((_, response)) => (200, response),
+                Ok((streamed, response)) => {
+                    events = streamed;
+                    (200, response)
+                }
                 Err(error) => (
                     error.http_status().as_u16(),
                     serde_json::from_slice(&error.into_response_body()).unwrap(),
@@ -451,9 +475,30 @@ async fn replay(
         for (theirs, ours) in recorded.iter().zip(named_ids(&body)) {
             ids.compare(theirs, &ours, &turn.filename);
         }
-        turns.push((turn.filename.clone(), status, body));
+        answers.push((turn.filename.clone(), status, body));
+        streams.push(events);
     }
-    (turns, server.calls().await, fixture.request_bodies().await)
+    Replay {
+        answers,
+        streams,
+        calls: server.calls().await,
+        upstream: fixture.request_bodies().await,
+    }
+}
+
+/// The events that present items, with what they say of a call. The deltas of a message are the model's own.
+fn presented(events: &[Value]) -> Vec<Value> {
+    let presents =
+        |event: &&Value| event["item"].is_object() || event["type"].as_str().unwrap().starts_with("response.mcp_");
+    let presented = events.iter().filter(presents).map(|event| {
+        let item = &event["item"];
+        json!({
+            "event": event["type"], "output_index": event["output_index"], "item": item["type"], "status": item["status"],
+            "has_arguments": item["arguments"].as_str().map(|arguments| !arguments.is_empty()),
+            "names_a_request": item["approval_request_id"].is_string(),
+        })
+    });
+    presented.collect()
 }
 
 /// Asserts that the gateway answers every turn as `OpenAI` does, but for the `refused` ones and [`LOOPED`].
@@ -493,7 +538,7 @@ fn assert_answers_as_openai(
 /// `mcp-approval` declares one `require_approval` form in each turn. `mcp-approval-resume` answers requests: through
 /// `previous_response_id` an approval (t2), a refusal (t4), a repeated answer (t5) and one for another response's request
 /// (t7); inline with other arguments (t8); then in a conversation an approval (t11), its listing (t12) and a repeated
-/// answer (t13). A stream ends with the same answers.
+/// answer (t13). `OpenAI` got the same requests as streams, and a stream presents the items as its own does.
 #[tokio::test]
 async fn openais_recorded_requests_get_the_same_answers() {
     let search = |query: &str| json!(["microsoft_docs_search", {"query": query}]);
@@ -504,14 +549,21 @@ async fn openais_recorded_requests_get_the_same_answers() {
             Some(vec![search("Azure Functions timer trigger"); 3]),
         ),
     ] {
-        let openai = recording(scenario, "openai");
         for stream in [false, true] {
-            let (answers, calls, _) = replay(scenario, &openai, stream).await;
-            assert_answers_as_openai(scenario, &recorded(&openai), &answers, &[REFUSED]);
+            let openai = recording(scenario, "openai", stream);
+            let gateway = replay(scenario, &openai, stream).await;
+            assert_answers_as_openai(scenario, &recorded(&openai), &gateway.answers, &[REFUSED]);
             assert!(
-                ran.as_ref().is_none_or(|ran| &calls == ran),
-                "t2, t8 and t11 run one call each: {calls:?}"
+                ran.as_ref().is_none_or(|ran| &gateway.calls == ran),
+                "t2, t8 and t11 run one call each: {:?}",
+                gateway.calls
             );
+            for (turn, events) in openai.turns.iter().zip(&gateway.streams) {
+                if REFUSED != (scenario, turn.filename.as_str()) {
+                    let expected = presented(&recorded_events(turn));
+                    assert_eq!(presented(events), expected, "{scenario} {}", turn.filename);
+                }
+            }
         }
     }
 }
@@ -522,7 +574,10 @@ async fn openais_recorded_requests_get_the_same_answers() {
 #[test]
 fn the_recorded_gateway_answers_as_openai_does() {
     for scenario in ["mcp-approval", "mcp-approval-resume", "mcp-approval-tool-choice"] {
-        let (openai, gateway) = (recording(scenario, "openai"), recording(scenario, "gateway"));
+        let (openai, gateway) = (
+            recording(scenario, "openai", false),
+            recording(scenario, "gateway", false),
+        );
         assert_answers_as_openai(scenario, &recorded(&openai), &recorded(&gateway), &[REFUSED]);
     }
 }
@@ -532,8 +587,13 @@ fn the_recorded_gateway_answers_as_openai_does() {
 #[tokio::test]
 async fn the_recorded_tool_choices_reach_inference() {
     let scenario = "mcp-approval-tool-choice";
-    let gateway = recording(scenario, "gateway");
-    let (answers, calls, upstream) = replay(scenario, &gateway, false).await;
+    let gateway = recording(scenario, "gateway", false);
+    let Replay {
+        answers,
+        calls,
+        upstream,
+        ..
+    } = replay(scenario, &gateway, false).await;
     assert_eq!(outline(&answers), outline(&recorded(&gateway)));
     assert_eq!(upstream.len(), gateway.turns.len(), "each turn has one inference round");
     for (request, turn) in upstream.iter().zip(&gateway.turns) {
