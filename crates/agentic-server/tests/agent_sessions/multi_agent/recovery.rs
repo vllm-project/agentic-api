@@ -575,6 +575,54 @@ async fn failed_root_retires_a_checkpointed_child_wait_before_continuation() {
     upstream.abort();
 }
 
+/// A subagent that finishes after its root's model response failed keeps its history.
+#[tokio::test]
+async fn subagent_finishing_after_a_failed_root_keeps_its_result() {
+    let root_failed = Arc::new(Notify::new());
+    let roots = Arc::new(AtomicUsize::new(0));
+    let router = {
+        let root_failed = Arc::clone(&root_failed);
+        Router::new().route(
+            "/v1/responses",
+            post(move |Json(request): Json<Value>| {
+                let root_failed = Arc::clone(&root_failed);
+                let roots = Arc::clone(&roots);
+                async move {
+                    if request["input"].to_string().contains("You are a subagent") {
+                        root_failed.notified().await;
+                        return sse(answer("Child finished after root", "late_child"));
+                    }
+                    if roots.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return sse(root_reply(0, "Finish later"));
+                    }
+                    root_failed.notify_one();
+                    sse(failed_response(answer("Root partial", "root_failed")))
+                }
+            }),
+        )
+    };
+    let (model, upstream) = spawn_model(router).await;
+    let (state, _directory) = stored_state(&model).await;
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
+        "agent":{"model":"test-model", "multi_agent":{"enabled":true}}, "input":"Delegate work", "stream":false
+    })))
+    .await;
+    let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
+    wait_idle(&client, &path).await;
+    let turns = read_json(client.get(format!("{path}/turns"))).await;
+    assert_eq!(turns["data"][0]["status"], "failed", "{turns}");
+    let children = read_json(client.get(format!("{path}/subagents"))).await;
+    let child = children["data"][0]["id"].as_str().unwrap();
+    let items = read_json(client.get(format!("{path}/subagents/{child}/items"))).await;
+    assert!(items.to_string().contains("Child finished after root"), "{items}");
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+}
+
 fn failed_response(reply: MockResponse) -> MockResponse {
     terminal_response(reply, "failed")
 }

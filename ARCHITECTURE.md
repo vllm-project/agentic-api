@@ -735,7 +735,8 @@ Interrupting a hidden child cancels its round at once; the root is not an interr
 Hidden child rounds and their automatic compaction share a process-wide pool of inference slots beside the per-session
 permit. Each owned task acquires its slot before inference; cancellation drops a waiting acquisition or its held permit.
 A root turn that ends without completing, through cancellation, failure, or recovery, closes the child
-turns it left running; their pending items take the visibility chosen for the root turn's items.
+turns it left running; their pending items take the visibility chosen for the root turn's items. A failed root
+discards its own final output but still saves the child turns that finished and the settled tree.
 Rehydration reconciles the saved tree with its owning turn's terminal status before
 accepting new input.
 

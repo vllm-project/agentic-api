@@ -70,10 +70,12 @@ pub(crate) async fn persist(
         output
     {
         let status = payload.status.parse::<ResponseStatus>().unwrap_or_default();
-        // A cancelled managed session retains completed history and the settled tree for its next turn.
-        let cancelled_session = matches!(output, TurnOutput::AgentSession(..)) && payload.status == "cancelled";
+        // A cancelled managed session retains completed history and the settled tree for its next turn. A failed one
+        // discards its own output but keeps the work it delegated: finished subagent turns and the settled tree.
+        let session = matches!(output, TurnOutput::AgentSession(..))
+            && (payload.status != "failed" || ctx.multi_agent_tree.is_some());
         if payload.id.is_empty()
-            || !(cancelled_session || matches!(status, ResponseStatus::Completed | ResponseStatus::Incomplete))
+            || !(session || matches!(status, ResponseStatus::Completed | ResponseStatus::Incomplete))
         {
             return Ok(());
         }
@@ -138,7 +140,11 @@ async fn write_turn(
                 "session persistence identity does not match the request".into(),
             ));
         }
-        let items = turn_items(&mut ctx, &payload.output, None);
+        let items = if payload.status == "failed" {
+            Vec::new()
+        } else {
+            turn_items(&mut ctx, &payload.output, None)
+        };
         return exec_ctx
             .agent_sessions
             .persist(identity, items, &metadata, failures, subagents)
