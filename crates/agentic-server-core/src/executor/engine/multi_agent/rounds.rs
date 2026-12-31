@@ -211,22 +211,7 @@ impl MultiAgentRun {
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
         let turn = completion.owner;
-        let mut outcome = completion.outcome;
-        if let AgentTaskOutcome::Finished(Ok(CompletedWork::Round(round))) = &mut outcome
-            && !turn.agent.is_root()
-            && matches!(round.result.payload.status.as_str(), "error" | "failed")
-        {
-            // Failed inference consumed tokens but never admitted its calls. Preserve usage and
-            // the last completed context, then follow the existing task-failure path.
-            if let Some(session) = &mut self.session {
-                session.usage(&turn, round.result.payload.usage);
-            }
-            accumulate_usage(&mut self.payload.usage, round.result.payload.usage.take());
-            outcome = AgentTaskOutcome::Finished(Err(ExecutorError::StreamError(
-                "subagent inference did not complete".into(),
-            )));
-        }
-        let completed = match outcome {
+        let completed = match completion.outcome {
             AgentTaskOutcome::Finished(Ok(round)) => round,
             AgentTaskOutcome::Interrupted => {
                 self.contexts
@@ -300,6 +285,13 @@ impl MultiAgentRun {
             request,
             tool_search,
         } = completed;
+        if !turn.agent.is_root() && matches!(payload.status.as_str(), "error" | "failed") {
+            // Failed rounds never admitted calls to model history. Keep their other output on the
+            // normal terminal path so already-streamed text finishes and the root can continue.
+            payload
+                .output
+                .retain(|item| !matches!(item, OutputItem::FunctionCall(_)));
+        }
         if let Some(session) = &mut self.session {
             session.usage(turn, payload.usage);
             if turn.agent.is_root() {

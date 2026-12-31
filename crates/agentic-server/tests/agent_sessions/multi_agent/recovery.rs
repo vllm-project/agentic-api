@@ -536,13 +536,12 @@ async fn failed_root_retires_a_checkpointed_child_wait_before_continuation() {
     upstream.abort();
 }
 
-fn failed_call_response() -> MockResponse {
-    let MockResponse::Sse(body) = collaboration("get_weather", &json!({}), "failed_call") else {
-        unreachable!()
-    };
+fn failed_response(reply: MockResponse) -> MockResponse {
+    let MockResponse::Sse(body) = reply else { unreachable!() };
     let body = body
         .lines()
         .filter_map(|line| line.strip_prefix("data: "))
+        .filter(|line| *line != "[DONE]")
         .fold(String::new(), |mut body, line| {
             let mut event: Value = serde_json::from_str(line).unwrap();
             if event["type"] == "response.completed" {
@@ -571,7 +570,7 @@ async fn failed_child_round_keeps_a_recoverable_checkpoint() {
                 async move {
                     if request["input"].to_string().contains("You are a subagent") {
                         sse(if children.fetch_add(1, Ordering::SeqCst) == 0 {
-                            failed_call_response()
+                            failed_response(collaboration("get_weather", &json!({}), "failed_call"))
                         } else {
                             answer("Child recovered", "recovered")
                         })
@@ -615,6 +614,74 @@ async fn failed_child_round_keeps_a_recoverable_checkpoint() {
         assert_eq!(turns["data"][0]["status"], "completed", "{turns}");
     }
     exec.agent_sessions.shutdown().await;
+    server.abort();
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn responses_failed_child_terminal_keeps_text_and_allows_continuation() {
+    let roots = Arc::new(AtomicUsize::new(0));
+    let children = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let roots = Arc::clone(&roots);
+            let children = Arc::clone(&children);
+            async move {
+                sse(if request["input"].to_string().contains("You are a subagent") {
+                    if children.fetch_add(1, Ordering::SeqCst) == 0 {
+                        failed_response(answer("Child text before failure", "failed_text"))
+                    } else {
+                        answer("Child recovered", "recovered")
+                    }
+                } else {
+                    root_reply(roots.fetch_add(1, Ordering::SeqCst), "Do work")
+                })
+            }
+        }),
+    );
+    let (model, upstream) = spawn_model(router).await;
+    let (state, _directory) = stored_state(&model).await;
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let mut request = json!({"model":"test-model", "input":"Delegate work", "stream":true,
+        "multi_agent":{"enabled":true}});
+    for expected in ["Child text before failure", "Child recovered"] {
+        let stream = client
+            .post(format!("{url}/v1/responses"))
+            .json(&request)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let events = support::named_sse_events(stream.lines());
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event["type"].as_str(), Some("error" | "response.failed"))),
+            "{events:?}"
+        );
+        let completed = events
+            .iter()
+            .find(|event| event["type"] == "response.completed")
+            .expect("the root completes after the child's terminal response");
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == "response.output_item.done"
+                    && event["item"]["content"][0]["text"] == expected),
+            "{events:?}"
+        );
+        if expected == "Child text before failure" {
+            assert_eq!(completed["response"]["usage"]["input_tokens"], 11);
+        }
+        request["previous_response_id"] = completed["response"]["id"].clone();
+        request["input"] = json!("Reuse the worker");
+    }
     server.abort();
     upstream.abort();
 }

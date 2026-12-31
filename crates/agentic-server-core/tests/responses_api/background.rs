@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::{Json, Router, routing::post};
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Semaphore, watch};
 
 use super::{cassette, counterpart, replay_turn, spawn_gateway};
 
@@ -93,8 +93,8 @@ fn completions(turns: &[Value]) -> HashMap<String, VecDeque<Option<Value>>> {
 /// A model call held until the replay releases it.
 struct Gate {
     permits: Semaphore,
-    /// Signalled when the model call arrives and waits at the gate.
-    reached: Notify,
+    /// Whether the current model call is waiting, without retaining earlier arrivals for a reused input key.
+    reached: watch::Sender<bool>,
 }
 
 /// Model calls held until the replay releases them, one release per call, by input key.
@@ -110,7 +110,7 @@ impl Gates {
                         key,
                         Arc::new(Gate {
                             permits: Semaphore::new(0),
-                            reached: Notify::new(),
+                            reached: watch::channel(false).0,
                         }),
                     )
                 })
@@ -120,22 +120,38 @@ impl Gates {
 
     async fn pass(&self, key: &str) {
         if let Some(gate) = self.0.get(key) {
-            gate.reached.notify_one();
+            gate.reached.send_replace(true);
             gate.permits.acquire().await.unwrap().forget();
+            gate.reached.send_replace(false);
         }
     }
 
     /// Waits until the model call for `key` has arrived and is held at its gate.
     async fn wait_reached(&self, key: &str) {
         if let Some(gate) = self.0.get(key) {
-            let reached = tokio::time::timeout(WAIT, gate.reached.notified()).await;
-            assert!(reached.is_ok(), "model call for {key:?} was not reached");
+            let mut arrival = gate.reached.subscribe();
+            let reached = tokio::time::timeout(WAIT, arrival.wait_for(|waiting| *waiting)).await;
+            assert!(matches!(reached, Ok(Ok(_))), "model call for {key:?} was not reached");
         }
     }
 
     fn release(&self, key: &str) {
         self.0[key].permits.add_permits(1);
     }
+}
+
+#[tokio::test]
+async fn reused_input_gate_waits_for_the_current_model_call() {
+    let gates = Gates::new(["reused prompt".to_owned()]);
+    gates.release("reused prompt");
+    gates.pass("reused prompt").await;
+    let mut reached = Box::pin(gates.wait_reached("reused prompt"));
+    assert!(futures::poll!(reached.as_mut()).is_pending());
+    let next = gates.clone();
+    let call = tokio::spawn(async move { next.pass("reused prompt").await });
+    reached.await;
+    gates.release("reused prompt");
+    call.await.unwrap();
 }
 
 /// A model that answers each call with the next recorded completion for its input key, gives every answer new item

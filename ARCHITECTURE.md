@@ -721,10 +721,10 @@ route token frames through the coordinator or rerun tools.
 At a client-tool continuation, one item-metadata query restores the root and unfinished child turns' output
 cursors, including pending output. Rebuilding the relay therefore preserves indexes within the same public turn.
 Child text, MCP and web-search streams remain hidden, and complete transcripts remain available through the child
-history routes. An upstream disconnect or failed inference in a hidden child stream
-fails that child without admitting unexecuted calls into its last completed context. Reported usage is retained.
-Responses still fails the response
-if an upstream disconnect leaves a publicly presented child item unfinished. The tree checkpoint holds
+history routes. A failed child response retains reported usage and finishes its other public output through the
+normal terminal path, without admitting unexecuted function calls into its last completed context. An upstream
+disconnect in a hidden child stream fails only that child; Responses still fails the response if a disconnect
+leaves a publicly presented child item unfinished. The tree checkpoint holds
 every agent's inference context, including shared per-agent compaction, so multi-agent sessions store
 no internal context rows; compaction is not emitted or listed as a public Session item.
 Cancellation reaches the tree owner between coordinator steps, so a pending storage write finishes;
