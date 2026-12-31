@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -95,66 +94,6 @@ impl McpServerEntry {
         } else {
             client
         })
-    }
-}
-
-#[derive(Default)]
-pub struct McpClientPool {
-    clients: HashMap<String, Arc<McpClient>>,
-    connection_errors: HashMap<String, String>,
-}
-
-impl McpClientPool {
-    /// Connect validated request-declared servers without trace context or baggage.
-    pub async fn from_params_with_allowed_hosts(params: &[McpToolParam], allowed_hosts: &[String]) -> Self {
-        let servers: HashMap<String, McpServerEntry> = params
-            .iter()
-            .filter_map(|param| server_entry_from_param(param, allowed_hosts))
-            .collect();
-        Self::connect_all(servers, false).await
-    }
-
-    /// Connect the servers an operator configured. They are trusted with the
-    /// caller's trace context and baggage.
-    pub async fn from_config(servers: HashMap<String, McpServerEntry>) -> Self {
-        Self::connect_all(servers, true).await
-    }
-
-    async fn connect_all(servers: HashMap<String, McpServerEntry>, propagate_trace_context: bool) -> Self {
-        let mut clients = HashMap::with_capacity(servers.len());
-        let mut connection_errors = HashMap::new();
-
-        for (server_label, entry) in servers {
-            match entry.connect(propagate_trace_context).await {
-                Ok(client) => {
-                    clients.insert(server_label, Arc::new(client));
-                }
-                Err(error) => {
-                    let error_message = error.to_string();
-                    tracing::warn!(
-                        server_label = %server_label,
-                        error = %error_message,
-                        "failed to connect MCP server from config"
-                    );
-                    connection_errors.insert(server_label, error_message);
-                }
-            }
-        }
-
-        Self {
-            clients,
-            connection_errors,
-        }
-    }
-
-    #[must_use]
-    pub fn get(&self, server_label: &str) -> Option<&Arc<McpClient>> {
-        self.clients.get(server_label)
-    }
-
-    #[must_use]
-    pub fn connection_error(&self, server_label: &str) -> Option<&str> {
-        self.connection_errors.get(server_label).map(String::as_str)
     }
 }
 

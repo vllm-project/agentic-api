@@ -78,6 +78,9 @@ All notable changes to Agentic API are documented here.
   API default for such a value, so remove that field.
 - `presence_penalty` and `frequency_penalty` are typed fields of `RequestPayload` and `UpstreamRequest`, no longer
   entries in `extra` (#434). The gateway now rejects a value that is not a number or `null` with a `400`.
+- `agentic_core`: `McpClientPool` is removed (#712); the gateway's reconnecting server connection replaces it. Use
+  `McpClient::connect` or `McpClient::connect_stdio`, with `with_trace_context_propagation` for a trusted server.
+  `connect` accepts any host, so check a URL taken from a request first.
 
 ### Fixed
 
@@ -103,7 +106,8 @@ All notable changes to Agentic API are documented here.
 - The gateway reconnects to a configured MCP server whose stdio process exits, or whose hostname moves to another
   address once the old one stops accepting connections. Later calls used to fail until the gateway restarted. A call
   that may already have reached the server is not repeated. The network connection to an HTTP MCP server now times out
-  after 10 seconds.
+  after 10 seconds. A failed connection is reported as `tools/call failed for MCP server '…'` or
+  `tools/list failed …`, no longer as `… failed to connect` (#712).
 
 ## [0.11.0] - 2026-12-04
 

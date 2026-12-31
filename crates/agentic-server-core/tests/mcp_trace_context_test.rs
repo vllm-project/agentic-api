@@ -12,8 +12,7 @@ use std::collections::HashMap;
 use agentic_core::config::ToolRuntimeConfig;
 use agentic_core::executor::ExecuteRequest;
 use agentic_core::tool::GatewayExecutors;
-use agentic_core::tool::{McpClientPool, McpServerEntry};
-use agentic_core::types::tools::McpToolParam;
+use agentic_core::tool::{McpClient, McpServerEntry};
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -79,14 +78,13 @@ fn trace_id_of(traceparent: &str) -> &str {
 
 /// Run one `tools/call` under a root span whose baggage was extracted from an inbound
 /// `baggage` header, returning the root's trace id.
-async fn call_under_root(pool: &McpClientPool, inbound_baggage: &str) -> String {
+async fn call_under_root(client: &McpClient, inbound_baggage: &str) -> String {
     let root = tracing::info_span!("test.root");
     let inbound = HashMap::from([("baggage".to_owned(), inbound_baggage.to_owned())]);
     let parent = opentelemetry::global::get_text_map_propagator(|propagator| propagator.extract(&inbound));
     let _ = root.set_parent(parent);
     let trace_id = format!("{}", root.context().span().span_context().trace_id());
-    pool.get("tools")
-        .expect("connected")
+    client
         .call_tool("echo", Some(Map::new()))
         .instrument(root)
         .await
@@ -206,18 +204,10 @@ async fn only_configured_mcp_servers_receive_the_calling_trace_and_baggage() {
         ("tracestate".to_owned(), "vendor=stale".to_owned()),
         ("baggage".to_owned(), "tenant=stale".to_owned()),
     ]);
-    let configured = McpClientPool::from_config(HashMap::from([(
-        "tools".to_owned(),
-        McpServerEntry::Http {
-            url,
-            headers: Some(configured_headers),
-            allowed_tools: None,
-            require_approval: None,
-            description: None,
-            defer_loading: None,
-        },
-    )]))
-    .await;
+    let configured = McpClient::connect(&url, Some(configured_headers))
+        .await
+        .expect("connected")
+        .with_trace_context_propagation();
     let trace_id = call_under_root(&configured, "tenant=acme").await;
     {
         let seen = seen.lock().unwrap();
@@ -260,27 +250,23 @@ async fn only_configured_mcp_servers_receive_the_calling_trace_and_baggage() {
         );
     }
 
-    // Request-declared: nothing beyond what the request itself supplied.
+    // Without the opt-in, as for a request-declared server: nothing is added.
     let (url, seen) = spawn_recording_mcp().await;
-    let param: McpToolParam = serde_json::from_value(json!({"server_label": "tools", "server_url": url})).unwrap();
-    let declared = McpClientPool::from_params_with_allowed_hosts(&[param], &[]).await;
-    call_under_root(&declared, "tenant=acme").await;
+    let untrusted = McpClient::connect(&url, None).await.expect("connected");
+    call_under_root(&untrusted, "tenant=acme").await;
     {
         let seen = seen.lock().unwrap();
         let headers = seen.headers.as_ref().expect("tools/call reached the server");
         assert!(
             headers.get("traceparent").is_none(),
-            "no trace context for a request-declared server"
+            "no trace context for an untrusted server"
         );
-        assert!(
-            headers.get("baggage").is_none(),
-            "no baggage for a request-declared server"
-        );
+        assert!(headers.get("baggage").is_none(), "no baggage for an untrusted server");
         let meta = seen.meta.as_ref().unwrap();
         for field in ["traceparent", "tracestate", "baggage"] {
             assert!(
                 meta.get(field).is_none(),
-                "no {field} in _meta for a request-declared server: {meta}"
+                "no {field} in _meta for an untrusted server: {meta}"
             );
         }
     }

@@ -10,7 +10,7 @@ mod server_connection;
 pub use approval::McpApprovalError;
 pub use client::{McpClient, McpError, McpOperation};
 pub use handler::{McpDiscoveredHandler, McpHandler};
-pub use pool::{McpClientPool, McpServerEntry};
+pub use pool::McpServerEntry;
 pub(crate) use server_connection::McpServerConnection;
 
 pub(crate) mod messages;

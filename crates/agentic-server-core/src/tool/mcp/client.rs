@@ -96,7 +96,7 @@ pub enum McpError {
 }
 
 impl McpError {
-    /// Whether the request never left the gateway because no connection to the server could be opened.
+    /// Whether the request never left the gateway, so sending it again cannot run it twice.
     pub(super) fn is_undelivered(&self) -> bool {
         let Self::Operation {
             source: ServiceError::TransportSend(transport),
