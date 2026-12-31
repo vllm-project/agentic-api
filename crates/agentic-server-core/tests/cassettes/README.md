@@ -685,7 +685,8 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_mcp_cassettes.sh` | Native MCP counter tool discovery and calls (streaming + non-streaming); with `MCP_RECORD_CASE=approval`, one turn per `require_approval` form and the answers to approval requests and the `tool_choice` they come with, against Microsoft Learn MCP (`mcp-approval`, `mcp-approval-resume` and `mcp-approval-tool-choice` items scenarios) | gateway and OpenAI reference |
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
-| `record_max_output_tokens_cassettes.sh` | `max_output_tokens` over a response whose MCP call splits it into two inference rounds | gateway and OpenAI reference |
+| `record_max_output_tokens_cassettes.sh` | `max_output_tokens` over a response whose MCP call splits it into two inference rounds | OpenAI reference |
+| `record_max_output_tokens_gateway.py` | The same for the gateway: a limit inside the second round, and one that the tool call uses up | gateway, and its upstream traffic to vLLM |
 | `record_code_interpreter_cassettes.sh` | One code-interpreter calculation; OpenAI blocking/SSE and gateway blocking/SSE/WebSocket | gateway and OpenAI reference |
 | `record_messages_tool_choice.py` | Forced `any` and named Messages searches followed by an automatic answer (JSON + SSE) | gateway's upstream traffic to vLLM |
 | `record_image_input_cassettes.sh` | Matching two-turn image-input conversations (streaming + non-streaming) | gateway and OpenAI reference |

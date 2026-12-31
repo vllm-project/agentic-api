@@ -1,6 +1,7 @@
 //! `max_output_tokens` bounds a whole response, so the rounds of a built-in tool loop share it.
 //!
-//! `record_max_output_tokens_cassettes.sh` records `OpenAI`'s side, which the first test pins.
+//! `record_max_output_tokens_cassettes.sh` records `OpenAI` and the gateway in front of vLLM, which the first two tests
+//! pin.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -11,10 +12,11 @@ use agentic_core::test_support::TestContext;
 use agentic_core::tool::WebSearchHandler;
 use agentic_core::types::io::ResponsesInput;
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
+use axum::response::IntoResponse;
 use either::Either;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use support::{MockResponse, MockServer, Search};
+use support::{MockResponse, MockServer, Search, Turn};
 
 mod support;
 
@@ -107,13 +109,18 @@ async fn run(payload: RequestPayload, rounds: Vec<MockResponse>) -> (ResponsePay
     (response, llm.request_bodies().await)
 }
 
+/// The turns of one leg, recorded in front of `source`.
+fn recording(leg: &str, source: &str) -> Vec<Turn> {
+    support::load_cassette(&format!(
+        "{}/tests/cassettes/max_output_tokens/max-output-tokens-{leg}-{source}-nonstreaming.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .turns
+}
+
 /// One leg of the recording: the limit that was sent, and `OpenAI`'s response.
 fn openai(leg: &str) -> (i64, Value) {
-    let mut cassette = support::load_cassette(&format!(
-        "{}/tests/cassettes/max_output_tokens/max-output-tokens-{leg}-openai-reference-gpt-5.6-sol-nonstreaming.yaml",
-        env!("CARGO_MANIFEST_DIR")
-    ));
-    let turn = cassette.turns.remove(0);
+    let turn = recording(leg, "openai-reference-gpt-5.6-sol").remove(0);
     let limit = turn.request.body.max_output_tokens.unwrap();
     (i64::try_from(limit).unwrap(), turn.response.body.unwrap())
 }
@@ -148,6 +155,87 @@ fn openai_counts_the_limit_over_both_rounds() {
             (&json!("message"), &json!("incomplete")),
         ]
     );
+}
+
+/// Serves the MCP tools and the call result of a recorded response.
+async fn recorded_mcp_server(output: &Value) -> String {
+    let item = |kind: &str| {
+        let items = output.as_array().unwrap();
+        items.iter().find(|item| item["type"] == kind).unwrap().clone()
+    };
+    let (mut list, call) = (item("mcp_list_tools"), item("mcp_call"));
+    for tool in list["tools"].as_array_mut().unwrap() {
+        tool["inputSchema"] = tool["input_schema"].take();
+    }
+    let app = axum::Router::new().route(
+        "/mcp",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| async move {
+            let result = match request["method"].as_str().unwrap() {
+                "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "recorded", "version": "0"}}),
+                "tools/list" => json!({"tools": list["tools"]}),
+                "tools/call" => json!({"content": [{"type": "text", "text": call["output"]}], "isError": false}),
+                _ => return http::StatusCode::ACCEPTED.into_response(),
+            };
+            axum::Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result})).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+/// The gateway in front of vLLM. `limited` ends inside the round after the MCP call. In `exhausted` the round with the
+/// call takes the whole limit.
+#[tokio::test]
+async fn vllm_is_asked_for_what_the_tool_call_left() {
+    for (leg, rounds) in [("limited", 2), ("exhausted", 1)] {
+        let client = recording(leg, "gateway-Qwen-Qwen3-0.6B").remove(0);
+        let upstream = recording(leg, "gateway-upstream-Qwen-Qwen3-0.6B");
+        assert_eq!(upstream.len(), rounds, "{leg}");
+
+        // Every round was sent the limit minus what vLLM had reported for the rounds before it.
+        let limit = client.request.body.max_output_tokens.unwrap();
+        let mut left = limit;
+        for round in &upstream {
+            assert_eq!(round.request.body.max_output_tokens, Some(left), "{leg}");
+            left -= round.response.body.as_ref().unwrap()["usage"]["output_tokens"]
+                .as_u64()
+                .unwrap();
+        }
+        assert_eq!(left, 0, "{leg}");
+
+        let recorded = client.response.body.unwrap();
+        let mut request = json!({"model": "test-model", "input": client.request.body.input, "store": true,
+            "stream": false, "tools": client.request.body.tools, "max_output_tokens": limit});
+        request["tools"][0]["server_url"] = json!(recorded_mcp_server(&recorded["output"]).await);
+        let answers = upstream.iter().map(MockResponse::from_turn).collect();
+        let fixture = support::TestFixture::new_with_responses(answers).await;
+        let request = serde_json::from_value(request).unwrap();
+        let response = support::unwrap_blocking(
+            ExecuteRequest::new(request, Arc::clone(&fixture.exec_ctx))
+                .run()
+                .await
+                .unwrap(),
+        );
+
+        let sent: Vec<_> = upstream
+            .iter()
+            .map(|round| json!(round.request.body.max_output_tokens))
+            .collect();
+        assert_eq!(limits_sent(&fixture.request_bodies().await), sent, "{leg}");
+        let response = serde_json::to_value(&response).unwrap();
+        for replayed in [&recorded, &response] {
+            assert_eq!(replayed["status"], "incomplete", "{leg}");
+            assert_eq!(replayed["incomplete_details"]["reason"], "max_output_tokens", "{leg}");
+            assert_eq!(replayed["usage"]["output_tokens"], limit, "{leg}");
+            assert_eq!(replayed["max_output_tokens"], limit, "{leg}");
+            let output = replayed["output"].as_array().unwrap();
+            let call = output.iter().find(|item| item["type"] == "mcp_call").unwrap();
+            assert_eq!(call["status"], "completed", "{leg}");
+        }
+    }
 }
 
 #[tokio::test]
