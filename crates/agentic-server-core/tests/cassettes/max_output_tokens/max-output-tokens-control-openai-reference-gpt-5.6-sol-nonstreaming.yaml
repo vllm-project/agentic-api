@@ -1,0 +1,741 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-5.6-sol
+      input: Do exactly this, in this order. (1) Write the numbers from 1 to 80, one
+        per line. (2) Call microsoft_docs_search once, with the query "Azure Functions".
+        (3) Write the numbers from 1 to 80 again, one per line. Write nothing else.
+      stream: false
+      store: true
+      max_output_tokens: 4096
+      tools:
+      - type: mcp
+        server_label: learn
+        server_url: https://learn.microsoft.com/api/mcp
+        allowed_tools:
+        - microsoft_docs_search
+        require_approval: never
+      tool_choice: auto
+      reasoning:
+        effort: low
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_0f870fcbcc68bd47006b3126d1167c87d299890cccdf1d6557
+      object: response
+      created_at: 1798383313
+      status: completed
+      access_programs: null
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1798383316
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 4096
+      max_tool_calls: null
+      model: gpt-5.6-sol
+      moderation: null
+      output:
+      - id: mcpl_0f870fcbcc68bd47006b3126d129e487d2b0003b3c2ad451b9
+        type: mcp_list_tools
+        server_label: learn
+        tools:
+        - annotations:
+            read_only: true
+          description: 'Search official Microsoft/Azure documentation to find the
+            most relevant and trustworthy content for a user''s query. This tool returns
+            up to 10 high-quality content chunks (each max 500 tokens), extracted
+            from Microsoft Learn and other official sources. Each result includes
+            the article title, URL, and a self-contained content excerpt optimized
+            for fast retrieval and reasoning. Always use this tool to quickly ground
+            your answers in accurate, first-party Microsoft/Azure knowledge.
+
+
+            ## Follow-up Pattern
+
+            To ensure completeness, use microsoft_docs_fetch when high-value pages
+            are identified by search. The fetch tool complements search by providing
+            the full detail. This is a required step for comprehensive results.'
+          input_schema:
+            type: object
+            properties:
+              query:
+                description: a query or topic about Microsoft/Azure products, services,
+                  platforms, developer tools, frameworks, or APIs
+                type: string
+                default: null
+          name: microsoft_docs_search
+      - id: rs_0f870fcbcc68bd47006b3126d2365487d29161a64801962c86
+        type: reasoning
+        content: []
+        encrypted_content: gAAAAABrMSbUHzMcIlTcsdeIgEA8fOG3wgDV6zqv81mlakMMkvYccNHBez74cE7Cy9rBsvCwVYseFTCGPNDGhk61gUVNKyQdKcymg19LeFuPpMrNAH6kDW_0HG0VqTXTM_rj8jjjaj1NX0aS9gx48pygHIEjnjYvr5PjG0ftb5UqHCUo5vNKmCWaRQ-4yghh3jdwg8MPMJovJ3Lgxj8DCoOutZjumyds_5PZOUeZsA7Cv8EPYO_xBe6HynFcMZLdtT5ptoYvlcEcDNFuyQIz2VYLrakszs1RIWFOkirE183GCvTrqX_rpVXq2ArNE3ogVhnNF7Ynpq8J_-EKc4Pxnw_AX790HbHA277ncFYiEkNmb3yvl8sNmxoRbBMRWJMtlccvwALAkIRn-ziG4E7cc3DWs2ClZ-o6ED6aQh2zYmmnibonPCmlujR5f9acT1JRZ1TtVStNWcoDQR_di5vEvWc4SFpUwZmbxb9LaIhiGKamdqC28yUrW-dqsPaHp9KN9WvzBnAB3yjdmNNqEywO6pmJ14cTGItPrXwYSVs0BblTWY5jXcZa7v9_B2p31K4Pa0hMv06UrgMilovuZttTWWAjZj363xao76NAUVbIrSjsuNrQIhQwiKfs-YH8PkDPyPv8eeorNzGXh_IRHPiqGpwvdEDoX_noBg-a5_mmj9djIHps2g-GPwWGEyhd66ezvRsha-dFlA8iVJwo4fXKhMRqoAf3USHFaNZ07Tks5AInGFXd0nzK7oDyLYRHgaBByfIipSmQWwv6bwhY1X5pUeaUWRvE5bH7G5cVF-HP5Nah9Koe-YbUXZJzQ-ycsfk_MXDZAJCmarrg0tJlx2d7gU5VCZ6cEK2AX12VSvsBxIblNCfVnAqJ7KKogQov1D1-puPi5RzhcFTmcIgycSMUKKMXroygC91dsxLfltLHMGx0otkXXe_op4mYCQrKkgjNZyZ00BEORccQpeYdvPx5EJYIEksAqhXMplFmlRLmEe2Lgl5_jDsdQ1mvT3vv4Q7s1Xv-iKqW6RJoLC8Zc1862h7JRL72e18T2383qyFXSecxzS6scwy1IJp0HMc-kSBQ5atXyKnbwkhsOlmXF9aE9MXaEyKQWWS7GmKi3TRhBZ0ePSz3ryiucWWhkI6Bfv-u3HXSoDu0kvVGb9NksEJCMTe_uH83EEXUYKYxh0l4ccinNmPBVTiFg_fPJBD2uWjjJkOWOkhExyqoMnucGUB9WJL0PAruo2SYtJKZtP6dIV7prwdCIfpJqpmEvts1xCno1fgDrLg5nOkHAfktjg_KviGt2z2XiJyIdQSUlPpseUUvwKo2rdsMFY9nnaU3pUcHaOXbufzipHhGnf-IAyBdEQGthafuNd6o-hez_rinvRRSszzrVQD97kk-NbrJYOg2UqhbCyObN8c7WXgMS-56mVV5LJlHiWmPWT567cAEnFpRjDSHsHR-yklpfCO-TBpY94wxF5IBt2-aHCugUzY0MpLeC2y_hwZAFrwk5sYl_0BIb1Lonz5iY5uikSS_tSCndzuozvtRXBVFHle2bt4Izd6PlIcoJzZKaNr5Iqs8j1M3hk-psImQJY1S03YMFcxiM_sIutUtDQohoAuucgQdODv5zmKcQtsevr3ePtV7vXTpePNzPGw6yYvIfsWWPa8PnNCvKuKmnysPy_KeEfOPszJWwLTzhQy-wYByHSHRQPNditILjC6s1y3yhTJ5L3RF2ydRhVcrtVcWj_8yRjrrkVQKGVy8UmOU0h63V6sfILspzph6i2ITtarcz33VUXKOBicZjyNOBIejHMBVD9WyxXr6CEmsKzGX7SdQKn77a04MDW7kkYTsPXUJwEzRikwOnROFErWhrPRHdAJYeSCP90OSc7qWbIEtn_X5jrNgEzOnScU_ifklRQRSXKFUY3XWM7-UFx283tfATgcrxSCr60PoWt1X59p1SwyogRfnBTe_mK2A6X3DPhqrJU_P6j6tVfaxg4kDe7cviWn5OAf9vy3II0GjHgCEDyrZpq6AczL7TF_OsWC4QJgIZbyy707iniyOESPjqUISApZUoa8iAzMdrmeeTcQ9sO5_16zV-yQxIxHpHMcp3WVj5Zd4FWMZMH9WitDeKCz-hVFUV0XK3OZxR5zpkId5G_Q7sZZcSwNBGy8B1AgOGZAQauXmuxNgll7GZTDWQFVYtqMG5jHJqgQoiF5aRZBMgCbMhoNK2rWeJgVbXs0PiKL-jLI7TNNcGx4BAWc1ki5R5ZKcLvUPeZwAg6zna-MAKhRZVMkH9pEJpBnjHi94IcaA5KCxUEC6zfPVH0VpLe8gWCv47I-WIoitYriagSX1uynLvh-yXeyqsLUqsSsWrhLTmkQgSxXe-7ZVMeFk4plqrbrzYyvyN6XhSymx0CwEV9Ln4xjbAYSlKyn1tfnvtolOdNII0VjVjVAycbPobDSouG_bweDurD9BqzFRS-2SVliSX8gNKsW1MWCWn5pFr5YBpJZWE9WyG9N5eSa-fWXo5PmQtxiD6fKlADCXvDpED0qClt2ENM9VCOoZKl26Q8EAS4DOQ0y_wUEsCSP1UNdNCtWJFpoQPrt7lR2ZKkFJyCbysm0SJwNoYx5MBCVo4_4nshjSfBqYfLv9uNpCMr80kWx2_YDPylftFwn1TYsQMfWrz_k-GvEOJ9c9FeFpbPgqkoA9YBjrFOB6Nx1r6k0WYV18Y4-tHCzKvkLkU5uzqm7TWSXjcf-LGwp7bNTJ4THBHqRpnUpakRfIPy5vdD06smOKH-RWlBr4jelvDNRRsDNRnOLMJjF9BapJFY69iPFMFd4d9Gt92ODN51dcZnDu2i1pNk_UxiMGi2wyI2n_Lw==
+        summary: []
+      - id: msg_0f870fcbcc68bd47006b3126d253a487d2aa831417c979981d
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: '1
+
+            2
+
+            3
+
+            4
+
+            5
+
+            6
+
+            7
+
+            8
+
+            9
+
+            10
+
+            11
+
+            12
+
+            13
+
+            14
+
+            15
+
+            16
+
+            17
+
+            18
+
+            19
+
+            20
+
+            21
+
+            22
+
+            23
+
+            24
+
+            25
+
+            26
+
+            27
+
+            28
+
+            29
+
+            30
+
+            31
+
+            32
+
+            33
+
+            34
+
+            35
+
+            36
+
+            37
+
+            38
+
+            39
+
+            40
+
+            41
+
+            42
+
+            43
+
+            44
+
+            45
+
+            46
+
+            47
+
+            48
+
+            49
+
+            50
+
+            51
+
+            52
+
+            53
+
+            54
+
+            55
+
+            56
+
+            57
+
+            58
+
+            59
+
+            60
+
+            61
+
+            62
+
+            63
+
+            64
+
+            65
+
+            66
+
+            67
+
+            68
+
+            69
+
+            70
+
+            71
+
+            72
+
+            73
+
+            74
+
+            75
+
+            76
+
+            77
+
+            78
+
+            79
+
+            80
+
+            '
+        phase: commentary
+        role: assistant
+      - id: mcp_0f870fcbcc68bd47006b3126d3011087d29cf155b6d14caebc
+        type: mcp_call
+        status: completed
+        approval_request_id: null
+        arguments: '{"query":"Azure Functions"}'
+        error: null
+        name: microsoft_docs_search
+        output: '{"results": [{"title": "What is Azure Functions?", "content": "#
+          What is Azure Functions?\nAzure Functions is a serverless solution that
+          allows you to build robust apps while using less code, and with less infrastructure
+          and lower costs. Instead of worrying about deploying and maintaining servers,
+          you can use the cloud infrastructure to provide all the up-to-date resources
+          needed to keep your applications running.\nYou focus on the code that matters
+          most to you, in the most productive language for you, and Azure Functions
+          handles the rest. For a list of supported languages, see [Supported languages
+          in Azure Functions](https://learn.microsoft.com/azure/azure-functions/supported-languages).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-overview"},
+          {"title": "Get started with Azure Functions (programming-language-csharp)",
+          "content": "# Get started with Azure Functions (programming-language-csharp)\nAzure
+          Functions lets you implement your system''s logic as event-driven, readily
+          available blocks of code. These code blocks are called functions. This article
+          helps you find the most useful Azure Functions content quickly. For more
+          general information about Azure Functions, see the [Introduction to Azure
+          Functions](https://learn.microsoft.com/azure/azure-functions/functions-overview).\nChoose
+          a programming language or hosted skills at the top of the article.\n## Create
+          your first function\nComplete a quickstart article to create and deploy
+          your first functions in less than five minutes.\nYou can create your first
+          function by using one of the following tools:\n1. [Azure Developer CLI (azd)](https://learn.microsoft.com/azure/azure-functions/create-first-function-azure-developer-cli)\n2.
+          [Command line](https://learn.microsoft.com/azure/azure-functions/how-to-create-function-azure-cli)\n3.
+          [Visual Studio Code](https://learn.microsoft.com/azure/azure-functions/how-to-create-function-vs-code)\n4.
+          [Visual Studio](https://learn.microsoft.com/azure/azure-functions/functions-create-your-first-function-visual-studio)\n##
+          Review end-to-end samples\nThese sites let you browse existing functions
+          reference projects and samples in your desired language:\n1. [Awesome azd
+          template library](https://azure.github.io/awesome-azd/?tags=functions&tags=dotnetCsharp)\n2.
+          [Azure Functions samples in GitHub](https://github.com/search?q=topic%3Aazure-functions+org%3AAzure-Samples+fork%3Atrue+language%3AC%23&type=repositories&l=C%23)\n3.
+          [Azure samples browser](https://learn.microsoft.com/en-us/samples/browse/?expanded=azure&languages=csharp&products=azure-functions)\n##
+          Scenarios\nHere are some common scenarios to help you get started:\n1. [Process
+          file uploads](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#process-file-uploads)\n2.
+          [Real-time stream and event processing](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#real-time-stream-and-event-processing)\n3.
+          [Build AI-enabled apps](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-ai-enabled-apps)\n4.
+          [Run scheduled tasks](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#run-scheduled-tasks)\n5.
+          [Build a scalable web API](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-scalable-web-api)\n6.
+          [Build a serverless workflow](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-serverless-workflow)\n7.
+          [Respond to database changes](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#respond-to-database-changes)\n8.
+          [Create reliable message systems](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#create-reliable-message-systems)",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-get-started"},
+          {"title": "What is Azure Functions?", "content": "# What is Azure Functions?\n##
+          Development lifecycle\nFunctions supports you through every stage of app
+          development:\n1. **Code** in [C#, Java, JavaScript, PowerShell, Python,
+          or Go](https://learn.microsoft.com/azure/azure-functions/supported-languages),
+          or use [custom handlers](https://learn.microsoft.com/azure/azure-functions/functions-custom-handlers)
+          for languages like Rust.\n2. **Develop and debug** locally with [Visual
+          Studio, Visual Studio Code, Maven, and other tools](https://learn.microsoft.com/azure/azure-functions/functions-develop-local).\n3.
+          **Deploy** to Azure using [CLI, CI/CD pipelines, or your IDE](https://learn.microsoft.com/azure/azure-functions/functions-deployment-technologies).\n4.
+          **Monitor** performance and diagnose issues with built-in [Azure Monitor
+          and Application Insights](https://learn.microsoft.com/azure/azure-functions/functions-monitoring)
+          integration.\n## Hosting options\nFunctions provides various [hosting options](https://learn.microsoft.com/azure/azure-functions/functions-scale)
+          for your business needs and application workload.\n| Hosting option | Description|
+          \n|  --- | ---  |\n| [Flex Consumption plan](https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan)
+          | **Recommended.** Fast event-driven scaling, virtual network integration,
+          and pay-as-you-go billing. |\n| [Premium plan](https://learn.microsoft.com/azure/azure-functions/functions-premium-plan)
+          | Always-warm instances for the fastest response times, unlimited execution
+          duration, and virtual network integration. |\n| [Dedicated plan](https://learn.microsoft.com/azure/azure-functions/dedicated-plan)
+          | Run functions in an existing App Service plan with predictable scaling
+          and costs. |\n| [Container Apps](https://learn.microsoft.com/azure/container-apps/functions-overview)
+          | Deploy fully customized containerized function apps alongside microservices
+          in Azure Container Apps. |\n| [Consumption plan](https://learn.microsoft.com/azure/azure-functions/consumption-plan)
+          | Legacy serverless plan (Windows only). Use the Flex Consumption plan for
+          new apps. |\n\nFor a detailed comparison, see [Azure Functions hosting options](https://learn.microsoft.com/azure/azure-functions/functions-scale).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-overview#development-lifecycle"},
+          {"title": "Get started with Azure Functions (hosted-skills)", "content":
+          "# Get started with Azure Functions (hosted-skills)\nAzure Functions lets
+          you implement your system''s logic as event-driven, readily available blocks
+          of code. These code blocks are called functions. This article helps you
+          find the most useful Azure Functions content quickly. For more general information
+          about Azure Functions, see the [Introduction to Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-overview).\nChoose
+          a programming language or hosted skills at the top of the article.\n## Create
+          your first hosted skill\nUse [Azure Functions hosted skills](https://learn.microsoft.com/azure/azure-functions/functions-hosted-skills)
+          to build event-driven AI apps. Define instructions in Markdown and add tools
+          and Python code when you need more control.\nChoose a quickstart to create
+          your first hosted skill:\n1. [Azure Developer CLI (azd)](https://learn.microsoft.com/azure/azure-functions/scenario-hosted-skills)\n2.
+          [Canvas](https://learn.microsoft.com/azure/azure-functions/functions-hosted-skills-canvas)\n3.
+          [AI coding assistant](https://learn.microsoft.com/azure/azure-functions/functions-hosted-skills-ai-coding-assistant)\n##
+          Scenarios\nFor examples that combine events, AI reasoning, and business
+          systems, see [Hosted skills scenarios](https://learn.microsoft.com/azure/azure-functions/functions-hosted-skills-scenarios).\nHere
+          are some common scenarios to help you get started:\n1. [Process file uploads](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#process-file-uploads)\n2.
+          [Real-time stream and event processing](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#real-time-stream-and-event-processing)\n3.
+          [Build AI-enabled apps](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-ai-enabled-apps)\n4.
+          [Run scheduled tasks](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#run-scheduled-tasks)\n5.
+          [Build a scalable web API](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-scalable-web-api)\n6.
+          [Build a serverless workflow](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-serverless-workflow)\n7.
+          [Respond to database changes](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#respond-to-database-changes)\n8.
+          [Create reliable message systems](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#create-reliable-message-systems)",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-get-started"},
+          {"title": "Azure Functions scenarios (programming-language-javascript)",
+          "content": "# Azure Functions scenarios (programming-language-javascript)\n##
+          Build AI-enabled apps\nUse Azure Functions to make data and APIs available
+          to AI clients and to add AI reasoning to event-driven applications.\n###
+          Make your data and APIs available to AI\nAI clients and agents need tools
+          that provide controlled access to business data, APIs, and application logic.
+          You can use Azure Functions to build and host remote Model Context Protocol
+          (MCP) servers that expose these capabilities as tools. Functions provides
+          managed hosting, authentication, networking, monitoring, and scaling for
+          your MCP server.\nFor example, you might expose product inventory, customer
+          account data, or an existing business API as tools that an AI client can
+          discover and call.\n[![Diagram showing an AI client calling a remote MCP
+          server hosted by Azure Functions, which provides controlled access to business
+          APIs and data.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/ai-tools-mcp-server.png)](media/functions-scenarios/ai-tools-mcp-server-expanded.png#lightbox)\n1.
+          [Quickstart: Build a custom remote MCP server using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-custom-remote-mcp-server)\n2.
+          [Quickstart: Build MCP Apps using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-mcp-apps)\n3.
+          [Quickstart: Host servers built with MCP SDKs on Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-host-mcp-server-sdks)\n4.
+          [Tutorial: Host an MCP server on Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-mcp-tutorial)\n5.
+          [Reference: MCP binding for Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-bindings-mcp)\n6.
+          [Use AI tools and models in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-create-ai-enabled-apps#tools-and-mcp-servers)\n##
+          Run scheduled tasks\nFunctions enables you to run your code based on a [cron
+          schedule](https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage)
+          that you define.\nTo learn more, see [Create a function in the Azure portal
+          that runs on a schedule](https://learn.microsoft.com/azure/azure-functions/functions-create-scheduled-function).\nFor
+          example, you might analyze a financial services customer database for duplicate
+          entries every 15 minutes to avoid multiple communications going out to the
+          same customer.\n[![Diagram of a scheduled task where a function cleans a
+          database every 15 minutes deduplicating entries based on business logic.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/scheduled-task.png)](media/functions-scenarios/scheduled-task-expanded.png#lightbox)\nConsider
+          this example:\n1. [Quickstart: Run scheduled tasks using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-scheduled-tasks?pivots=programming-language-javascript)",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-ai-enabled-apps"},
+          {"title": "What is Azure Functions?", "content": "# What is Azure Functions?\n##
+          Scenarios\nFunctions provides a comprehensive set of event-driven [triggers
+          and bindings](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings)
+          that connect your functions to other services without having to write extra
+          code.\nThe following list includes common integrated scenarios that use
+          Functions.\n| If you want to... | then...| \n|  --- | ---  |\n| [Process
+          file uploads](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#process-file-uploads)
+          | Run code when a file is uploaded or changed in blob storage. |\n| [Process
+          data in real time](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#real-time-stream-and-event-processing)
+          | Capture and transform data from event and IoT source streams on the way
+          to storage. |\n| [Build AI-enabled apps](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-ai-enabled-apps)
+          | Make data and APIs available to AI clients, and add AI reasoning to event-driven
+          applications with [hosted skills](https://learn.microsoft.com/azure/azure-functions/functions-hosted-skills).
+          |\n| [Run scheduled task](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#run-scheduled-tasks)
+          | Execute data clean-up code on predefined timed intervals. |\n| [Build
+          a scalable web API](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-scalable-web-api)
+          | Implement a set of REST endpoints for your web applications using HTTP
+          triggers. |\n| [Build a serverless workflow](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-a-serverless-workflow)
+          | Create an event-driven workflow from a series of functions using Durable
+          Functions. |\n| [Respond to database changes](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#respond-to-database-changes)
+          | Run custom logic when a document is created or updated in a database.
+          |\n| [Create reliable message systems](https://learn.microsoft.com/azure/azure-functions/functions-scenarios#create-reliable-message-systems)
+          | Process message queues using Azure Queue Storage, Service Bus, or Event
+          Hubs. |\n| [Integrate with SaaS and business services](https://learn.microsoft.com/azure/azure-functions/functions-connectors-overview)
+          | Use managed connectors to respond to events and call operations in services
+          such as Microsoft 365, Teams, and SharePoint. |\n\nThese scenarios allow
+          you to build event-driven systems using modern architectural patterns. For
+          more information, see [Azure Functions scenarios](https://learn.microsoft.com/azure/azure-functions/functions-scenarios).",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-overview#scenarios"},
+          {"title": "Azure Functions scenarios (programming-language-typescript)",
+          "content": "# Azure Functions scenarios (programming-language-typescript)\n##
+          Build AI-enabled apps\nUse Azure Functions to make data and APIs available
+          to AI clients and to add AI reasoning to event-driven applications.\n###
+          Make your data and APIs available to AI\nAI clients and agents need tools
+          that provide controlled access to business data, APIs, and application logic.
+          You can use Azure Functions to build and host remote Model Context Protocol
+          (MCP) servers that expose these capabilities as tools. Functions provides
+          managed hosting, authentication, networking, monitoring, and scaling for
+          your MCP server.\nFor example, you might expose product inventory, customer
+          account data, or an existing business API as tools that an AI client can
+          discover and call.\n[![Diagram showing an AI client calling a remote MCP
+          server hosted by Azure Functions, which provides controlled access to business
+          APIs and data.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/ai-tools-mcp-server.png)](media/functions-scenarios/ai-tools-mcp-server-expanded.png#lightbox)\n1.
+          [Quickstart: Build a custom remote MCP server using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-custom-remote-mcp-server)\n2.
+          [Quickstart: Build MCP Apps using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-mcp-apps)\n3.
+          [Quickstart: Host servers built with MCP SDKs on Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-host-mcp-server-sdks)\n4.
+          [Tutorial: Host an MCP server on Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-mcp-tutorial)\n5.
+          [Reference: MCP binding for Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-bindings-mcp)\n6.
+          [Use AI tools and models in Azure Functions](https://learn.microsoft.com/azure/azure-functions/functions-create-ai-enabled-apps#tools-and-mcp-servers)\n##
+          Run scheduled tasks\nFunctions enables you to run your code based on a [cron
+          schedule](https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer#usage)
+          that you define.\nTo learn more, see [Create a function in the Azure portal
+          that runs on a schedule](https://learn.microsoft.com/azure/azure-functions/functions-create-scheduled-function).\nFor
+          example, you might analyze a financial services customer database for duplicate
+          entries every 15 minutes to avoid multiple communications going out to the
+          same customer.\n[![Diagram of a scheduled task where a function cleans a
+          database every 15 minutes deduplicating entries based on business logic.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/scheduled-task.png)](media/functions-scenarios/scheduled-task-expanded.png#lightbox)\nConsider
+          this example:\n1. [Quickstart: Run scheduled tasks using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-scheduled-tasks?pivots=programming-language-typescript)",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-scenarios#build-ai-enabled-apps"},
+          {"title": "Azure Functions scenarios (programming-language-csharp)", "content":
+          "# Azure Functions scenarios (programming-language-csharp)\nOften, you build
+          systems that react to a series of critical events. Whether you''re building
+          a web API, responding to database changes, or processing event streams or
+          messages, you can use Azure Functions to implement these systems.\nIn many
+          cases, a function [integrates with an array of cloud services](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings)
+          to provide feature-rich implementations. The following list shows common
+          (but by no means exhaustive) scenarios for Azure Functions.\nSelect your
+          development language at the top of the article.\n## Process file uploads\nYou
+          can use functions in several ways to process files into or out of a blob
+          storage container. To learn more about options for triggering on a blob
+          container, see [Working with blobs](https://learn.microsoft.com/azure/azure-functions/storage-considerations#working-with-blobs)
+          in the best practices documentation.\nFor example, in a retail solution,
+          a partner system can submit product catalog information as files into blob
+          storage. You can use a blob-triggered function to validate, transform, and
+          process the files into the main system as you upload them.\n[![Diagram of
+          a file upload process using Azure Functions.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/process-file-uploads.png)](media/functions-scenarios/process-file-uploads-expanded.png#lightbox)\nThe
+          following tutorials use an Azure Blob trigger (Azure Event Grid based) to
+          process files in a blob container:\n1. [Quickstart: Respond to blob storage
+          events by using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-blob-storage-events)\n2.
+          [Sample: Blob trigger with the Event Grid source type](https://github.com/Azure-Samples/functions-quickstart-dotnet-azd-eventgrid-blob)\n3.
+          [Tutorial (events): Trigger Azure Functions on blob containers by using
+          an event subscription](https://learn.microsoft.com/azure/azure-functions/functions-event-grid-blob-trigger)\n4.
+          [Tutorial (polling): Upload and analyze a file with Azure Functions and
+          Blob Storage](https://learn.microsoft.com/azure/storage/blobs/blob-upload-function-trigger)\nFor
+          example, you can use the Blob trigger with an event subscription on blob
+          containers:", "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-scenarios"},
+          {"title": "Azure Functions scenarios (programming-language-javascript)",
+          "content": "# Azure Functions scenarios (programming-language-javascript)\nOften,
+          you build systems that react to a series of critical events. Whether you''re
+          building a web API, responding to database changes, or processing event
+          streams or messages, you can use Azure Functions to implement these systems.\nIn
+          many cases, a function [integrates with an array of cloud services](https://learn.microsoft.com/azure/azure-functions/functions-triggers-bindings)
+          to provide feature-rich implementations. The following list shows common
+          (but by no means exhaustive) scenarios for Azure Functions.\nSelect your
+          development language at the top of the article.\n## Process file uploads\nYou
+          can use functions in several ways to process files into or out of a blob
+          storage container. To learn more about options for triggering on a blob
+          container, see [Working with blobs](https://learn.microsoft.com/azure/azure-functions/storage-considerations#working-with-blobs)
+          in the best practices documentation.\nFor example, in a retail solution,
+          a partner system can submit product catalog information as files into blob
+          storage. You can use a blob-triggered function to validate, transform, and
+          process the files into the main system as you upload them.\n[![Diagram of
+          a file upload process using Azure Functions.](https://learn.microsoft.com/azure/azure-functions/media/functions-scenarios/process-file-uploads.png)](media/functions-scenarios/process-file-uploads-expanded.png#lightbox)\nThe
+          following tutorials use an Azure Blob trigger (Azure Event Grid based) to
+          process files in a blob container:\n1. [Quickstart: Respond to blob storage
+          events by using Azure Functions](https://learn.microsoft.com/azure/azure-functions/scenario-blob-storage-events)\n2.
+          [Sample: Blob trigger with the Event Grid source type](https://github.com/Azure-Samples/functions-quickstart-javascript-azd-eventgrid-blob)\n3.
+          [Tutorial: Trigger Azure Functions on blob containers by using an event
+          subscription](https://learn.microsoft.com/azure/azure-functions/functions-event-grid-blob-trigger)",
+          "contentUrl": "https://learn.microsoft.com/azure/azure-functions/functions-scenarios"},
+          {"title": "Azure Functions libraries for .NET", "content": "# Azure Functions
+          libraries for .NET\n## Overview\n[Azure Functions](https://learn.microsoft.com/en-us/azure/azure-functions/functions-overview)
+          is a solution for easily running small pieces of code, or *functions*, in
+          Azure. Azure Functions supports a [serverless](https://azure.microsoft.com/solutions/serverless/)
+          execution model.\n## Durable Functions extension\n*Durable Functions* is
+          an extension of [Azure Functions](https://learn.microsoft.com/en-us/azure/azure-functions/functions-overview)
+          that lets you write stateful functions in a serverless compute environment.
+          The extension lets you define stateful workflows by writing [*orchestrator
+          functions*](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-orchestrations)
+          and stateful entities by writing [*entity functions*](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-entities)
+          using the Azure Functions programming model. Behind the scenes, the extension
+          manages state, checkpoints, and restarts for you, allowing you to focus
+          on your business logic.\nInstall the extension [NuGet package](https://www.nuget.org/packages/Microsoft.Azure.WebJobs.Extensions.DurableTask)
+          directly from the Visual Studio [Package Manager console](https://learn.microsoft.com/en-us/nuget/tools/package-manager-console)
+          or with the [.NET Core CLI](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-add-package).\nThe
+          Azure API reference documentation supports [version 2.x of the Durable Functions
+          extension](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/functions/runtime).\n###
+          Visual Studio package manager\n```powershell\nInstall-Package Microsoft.Azure.WebJobs.Extensions.DurableTask\n```\n###
+          .NET Core CLI\n```dotnetcli\ndotnet add package Microsoft.Azure.WebJobs.Extensions.DurableTask\n```\n###
+          Getting started\n## Samples\nView the [complete list](https://learn.microsoft.com/en-us/samples/browse/?products=azure-functions&languages=csharp)
+          of Azure Functions samples.", "contentUrl": "https://learn.microsoft.com/dotnet/api/overview/azure/functions?view=azure-dotnet#overview"}]}'
+        server_label: learn
+      - id: msg_0f870fcbcc68bd47006b3126d3bc2487d291e315e616b49458
+        type: message
+        status: completed
+        content:
+        - type: output_text
+          annotations: []
+          logprobs: []
+          text: '1
+
+            2
+
+            3
+
+            4
+
+            5
+
+            6
+
+            7
+
+            8
+
+            9
+
+            10
+
+            11
+
+            12
+
+            13
+
+            14
+
+            15
+
+            16
+
+            17
+
+            18
+
+            19
+
+            20
+
+            21
+
+            22
+
+            23
+
+            24
+
+            25
+
+            26
+
+            27
+
+            28
+
+            29
+
+            30
+
+            31
+
+            32
+
+            33
+
+            34
+
+            35
+
+            36
+
+            37
+
+            38
+
+            39
+
+            40
+
+            41
+
+            42
+
+            43
+
+            44
+
+            45
+
+            46
+
+            47
+
+            48
+
+            49
+
+            50
+
+            51
+
+            52
+
+            53
+
+            54
+
+            55
+
+            56
+
+            57
+
+            58
+
+            59
+
+            60
+
+            61
+
+            62
+
+            63
+
+            64
+
+            65
+
+            66
+
+            67
+
+            68
+
+            69
+
+            70
+
+            71
+
+            72
+
+            73
+
+            74
+
+            75
+
+            76
+
+            77
+
+            78
+
+            79
+
+            80'
+        phase: final_answer
+        role: assistant
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: low
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: mcp
+        allowed_tools:
+        - microsoft_docs_search
+        headers: null
+        require_approval: never
+        server_description: null
+        server_label: learn
+        server_url: https://learn.microsoft.com/api/mcp
+      top_logprobs: 0
+      top_p: 0.98
+      truncation: disabled
+      usage:
+        input_tokens: 5901
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 379
+        output_tokens_details:
+          reasoning_tokens: 25
+        total_tokens: 6280
+      user: null
+      metadata: {}

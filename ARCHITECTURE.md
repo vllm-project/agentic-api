@@ -1848,6 +1848,10 @@ round:
   `public_item_index` keeps later public indexes contiguous for deferred frames. After a
   refusal, `AgentPipeline` withholds gateway-executed tools from later upstream requests
   without changing the persisted `enriched_request.tools`.
+- `max_output_tokens` bounds the response, not one inference call. `AgentTurn` owns one `OutputAllowance`
+  (`engine/agent_turn/output_allowance.rs`): each round is sent what the earlier rounds left, and the upstream's reported
+  `usage.output_tokens` is deducted from it. A round that would continue the tool loop with nothing left ends the
+  response as `incomplete` with reason `max_output_tokens`. Agents of a multi-agent run keep the limit per inference call.
 - Each scheduler slot retains its `GatewayEventPlan`; `gateway/lifecycle.rs`'s `emit_gateway_start_events` and
   `emit_gateway_completed_events` synthesize public lifecycle events for gateway-executed
   web search, MCP, and optional code-interpreter calls from those same slots. A code-interpreter

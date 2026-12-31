@@ -7,10 +7,14 @@
 
 mod approvals;
 mod hosted_search;
+mod output_allowance;
 mod round_policy;
+mod state;
 
 use super::accumulate_usage;
+use output_allowance::OutputAllowance;
 use round_policy::{AsyncContinuations, ClientCalls, classify_round};
+pub(super) use state::AgentExecutionState;
 use std::{collections::HashMap, num::NonZeroUsize};
 
 use tracing::Instrument as _;
@@ -119,80 +123,11 @@ pub(super) struct AgentTurn<'a> {
     max_rounds: NonZeroUsize,
     next_round: usize,
     tool_call_budget: BuiltInToolCallBudget,
+    output_allowance: OutputAllowance,
     async_continuations: AsyncContinuations,
-}
-
-/// A resumable execution snapshot. Canonical input remains with the coordinator
-/// while an owned copy of this state is used by cancellable round work.
-#[derive(Clone)]
-pub(super) struct AgentExecutionState {
-    registry: ToolRegistry,
-    max_rounds: NonZeroUsize,
-    next_round: usize,
-    tool_call_budget: BuiltInToolCallBudget,
-    async_continuations: AsyncContinuations,
-}
-
-impl AgentExecutionState {
-    /// Rebuild the registry after live discovery without restarting the round budget.
-    pub(super) async fn refresh_tools(
-        &mut self,
-        agent: &mut AgentPipeline,
-        exec: &ExecutionContext,
-        budget: &ExecutorResponseBudget,
-    ) -> ExecutorResult<()> {
-        self.registry = build_tool_registry(agent, exec, budget, None).await?;
-        Ok(())
-    }
-
-    pub(super) fn take_discovery_output(&mut self, history: &ResponsesInput) -> Vec<OutputItem> {
-        // Discovery belongs to the response, including agents whose forked
-        // context omits the root's already-published discovery item.
-        self.registry.cache_listed_mcp_tools(history);
-        let output = self
-            .registry
-            .mcp_list_tool_items()
-            .cloned()
-            .map(OutputItem::McpListTools)
-            .collect();
-        self.registry.clear_mcp_list_tool_items();
-        output
-    }
-    pub(super) fn requires_client_action(&self, item: &OutputItem) -> bool {
-        self.registry.requires_client_action(item)
-    }
-    pub(super) fn restart(&mut self) {
-        self.next_round = 0;
-        self.async_continuations = AsyncContinuations::default();
-    }
 }
 
 impl<'a> AgentTurn<'a> {
-    pub(super) fn resume(
-        pipeline: &'a mut AgentPipeline,
-        exec_ctx: &'a ExecutionContext,
-        state: AgentExecutionState,
-    ) -> Self {
-        Self {
-            pipeline,
-            exec_ctx,
-            registry: state.registry,
-            max_rounds: state.max_rounds,
-            next_round: state.next_round,
-            tool_call_budget: state.tool_call_budget,
-            async_continuations: state.async_continuations,
-        }
-    }
-
-    pub(super) fn execution_state(&self) -> AgentExecutionState {
-        AgentExecutionState {
-            registry: self.registry.clone(),
-            max_rounds: self.max_rounds,
-            next_round: self.next_round,
-            tool_call_budget: self.tool_call_budget.clone(),
-            async_continuations: self.async_continuations,
-        }
-    }
     pub(super) async fn new(
         agent: &'a mut AgentPipeline,
         exec_ctx: &'a ExecutionContext,
@@ -203,6 +138,7 @@ impl<'a> AgentTurn<'a> {
         let registry = build_tool_registry(agent, exec_ctx, response_budget, history).await?;
         hosted_search::reject_failed_mcp_listing(&registry)?;
         let tool_call_budget = BuiltInToolCallBudget::new(agent.request.original_request.max_tool_calls_limit()?);
+        let output_allowance = OutputAllowance::of(&agent.request);
         Ok(Self {
             pipeline: agent,
             registry,
@@ -210,6 +146,7 @@ impl<'a> AgentTurn<'a> {
             max_rounds,
             next_round: 0,
             tool_call_budget,
+            output_allowance,
             async_continuations: AsyncContinuations::default(),
         })
     }
@@ -244,6 +181,7 @@ impl<'a> AgentTurn<'a> {
             continuation.mark_outputs_compacted(output_offset);
         }
         let output_offset = output_offset + usize::from(compaction.is_some());
+        self.output_allowance.apply(&mut self.pipeline.request.enriched_request);
         let round_span = inference_round(round);
         let timer = self.exec_ctx.metrics.stage(Stage::Inference);
         let stream_upstream = self.pipeline.is_streaming();
@@ -270,6 +208,7 @@ impl<'a> AgentTurn<'a> {
         // Only what this round's upstream response reported; an absent
         // `usage` records nothing.
         self.exec_ctx.metrics.record_response_usage(payload.usage.as_ref());
+        self.output_allowance.spend(payload.usage.as_ref());
         let mut round_usage = compaction_usage;
         accumulate_usage(&mut round_usage, payload.usage.take());
         payload.usage = round_usage;
@@ -372,13 +311,13 @@ impl<'a> AgentTurn<'a> {
             // been emitted. Do not start another inference round after steering.
             RoundDecision::Incomplete("steered".to_owned())
         } else {
-            classify_round(
+            self.output_allowance.decide(classify_round(
                 client_calls,
                 gateway_results,
                 round,
                 self.max_rounds.get(),
                 &mut self.async_continuations,
-            )
+            ))
         }
     }
 

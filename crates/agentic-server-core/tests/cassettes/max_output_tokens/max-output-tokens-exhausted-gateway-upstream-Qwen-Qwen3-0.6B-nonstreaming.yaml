@@ -1,0 +1,214 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-0.6B
+      input:
+      - type: message
+        role: user
+        content: Call microsoft_docs_search exactly once, with the query "Azure Functions".
+          After you have its result, write the numbers from 1 to 80, one per line.
+      stream: false
+      tools:
+      - type: function
+        name: mcp__learn__microsoft_docs_search
+        description: 'Search official Microsoft/Azure documentation to find the most
+          relevant and trustworthy content for a user''s query. This tool returns
+          up to 10 high-quality content chunks (each max 500 tokens), extracted from
+          Microsoft Learn and other official sources. Each result includes the article
+          title, URL, and a self-contained content excerpt optimized for fast retrieval
+          and reasoning. Always use this tool to quickly ground your answers in accurate,
+          first-party Microsoft/Azure knowledge.
+
+
+          ## Follow-up Pattern
+
+          To ensure completeness, use microsoft_docs_fetch when high-value pages are
+          identified by search. The fetch tool complements search by providing the
+          full detail. This is a required step for comprehensive results.'
+        parameters:
+          type: object
+          properties:
+            query:
+              description: a query or topic about Microsoft/Azure products, services,
+                platforms, developer tools, frameworks, or APIs
+              type: string
+              default: null
+        strict: false
+      temperature: 0.0
+      max_output_tokens: 782
+      parallel_tool_calls: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_84b314b200d79980
+      created_at: 1798724860
+      incomplete_details: null
+      instructions: null
+      metadata: null
+      model: Qwen/Qwen3-0.6B
+      object: response
+      output:
+      - id: rs_9aedc2a2e91149aa
+        summary: []
+        type: reasoning
+        content:
+        - text: '
+
+            Okay, the user wants me to call the Microsoft Docs Search function exactly
+            once with the query "Azure Functions". Then, after getting the result,
+            I need to write the numbers from 1 to 80, each on a line. Let me check
+            the tools provided.
+
+
+            First, I need to make sure I use the correct function. The available tool
+            is mcp__learn__microsoft_docs_search. The parameters require a query string.
+            The user specified "Azure Functions" as the query, so that''s straightforward.
+
+
+            Once I get the result, I should extract the content chunks. The tool returns
+            up to 10 high-quality chunks. Then, after that, I need to list numbers
+            1 to 80. But wait, the user said "after you have its result", so I need
+            to first call the search function and then process the response.
+
+
+            Wait, the instructions say to call the function exactly once. So first,
+            call mcp__learn__microsoft_docs_search with the query. Then, once the
+            result is available, write the numbers. But the user''s instruction is
+            to call the function once and then proceed. So maybe the answer is to
+            first call the function and then output the numbers. But the user''s query
+            is to call the function once and then write the numbers. So the steps
+            are: call the function once, then write the numbers.
+
+
+            But the user''s message says "Call microsoft_docs_search exactly once,
+            with the query... After you have its result, write the numbers...". So
+            the answer should first call the function once, then after the result
+            is retrieved, list the numbers. However, the user might expect that once
+            the function is called, the numbers are generated. But since the user
+            is asking to call the function once and then write the numbers, perhaps
+            the answer is to first call the function and then output the numbers.
+            But the assistant''s response should include both steps. However, the
+            user''s instruction says "Call... After... write...". So maybe the assistant
+            should first call the function and then generate the numbers. But the
+            user''s message is a bit ambiguous. Let me check again.
+
+
+            The user''s query is: "Call microsoft_docs_search exactly once, with the
+            query "Azure Functions". After you have its result, write the numbers
+            from 1 to 80, one per line."
+
+
+            So the assistant needs to first call the function once, then after getting
+            the result, generate the numbers. But the user might expect that once
+            the function is called, the numbers are written. However, the way the
+            instructions are written, perhaps the assistant should first call the
+            function and then proceed to list the numbers. But since the user is asking
+            to call the function once and then write the numbers, the assistant''s
+            response should include both steps. However, the user''s message might
+            be structured as two separate parts: first call the function, then write
+            the numbers. So the assistant''s answer should first call the function,
+            then output the numbers. But the user''s instruction says "Call... After...
+            write...". So perhaps the assistant should first call the function and
+            then generate the numbers. Therefore, the correct approach is to first
+            call the function once, then after that, list the numbers from 1 to 80.
+            But since the user is asking to call the function once and then write
+            the numbers, the assistant''s answer should include both steps. However,
+            the user''s message might be expecting that once the function is called,
+            the numbers are written. But the way the instructions are written, perhaps
+            the assistant should first call the function and then proceed to list
+            the numbers. Therefore, the answer is to first call the function once,
+            then list the numbers.
+
+            '
+          type: reasoning_text
+        encrypted_content: null
+        status: null
+      - arguments: '{"query": "Azure Functions"}'
+        call_id: chatcmpl-tool-b6241d424ec42a92
+        name: mcp__learn__microsoft_docs_search
+        type: function_call
+        id: fc_a3acd6bb5eeeaaa8
+        async: null
+        caller: null
+        namespace: null
+        status: completed
+      parallel_tool_calls: false
+      temperature: 0.0
+      tool_choice: auto
+      tools:
+      - name: mcp__learn__microsoft_docs_search
+        parameters:
+          type: object
+          properties:
+            query:
+              description: a query or topic about Microsoft/Azure products, services,
+                platforms, developer tools, frameworks, or APIs
+              type: string
+              default: null
+        strict: false
+        type: function
+        allowed_callers: null
+        async: null
+        defer_loading: null
+        description: 'Search official Microsoft/Azure documentation to find the most
+          relevant and trustworthy content for a user''s query. This tool returns
+          up to 10 high-quality content chunks (each max 500 tokens), extracted from
+          Microsoft Learn and other official sources. Each result includes the article
+          title, URL, and a self-contained content excerpt optimized for fast retrieval
+          and reasoning. Always use this tool to quickly ground your answers in accurate,
+          first-party Microsoft/Azure knowledge.
+
+
+          ## Follow-up Pattern
+
+          To ensure completeness, use microsoft_docs_fetch when high-value pages are
+          identified by search. The fetch tool complements search by providing the
+          full detail. This is a required step for comprehensive results.'
+        output_schema: null
+      top_p: 1.0
+      background: false
+      max_output_tokens: 782
+      max_tool_calls: null
+      previous_response_id: null
+      prompt: null
+      prompt_cache_options: null
+      prompt_cache_key: null
+      prompt_cache_retention: null
+      reasoning: null
+      safety_identifier: null
+      service_tier: auto
+      status: completed
+      text: null
+      top_logprobs: null
+      truncation: disabled
+      usage:
+        input_tokens: 346
+        input_tokens_details:
+          cached_tokens: 256
+          cache_write_tokens: 0
+          input_tokens_per_turn: []
+          cached_tokens_per_turn: []
+        output_tokens: 782
+        output_tokens_details:
+          reasoning_tokens: 751
+          tool_output_tokens: 0
+          output_tokens_per_turn: []
+          tool_output_tokens_per_turn: []
+        total_tokens: 1128
+      user: null
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      kv_transfer_params: null
+      ec_transfer_params: null
+      input_messages: null
+      output_messages: null

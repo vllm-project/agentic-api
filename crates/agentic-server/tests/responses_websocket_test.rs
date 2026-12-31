@@ -4249,6 +4249,62 @@ async fn test_websocket_executes_web_search_gateway_tool() {
     );
 }
 
+/// A tool call that uses up `max_output_tokens` ends the response. The next response continues from its history and
+/// has the whole limit again, also where only the connection keeps that history.
+#[tokio::test]
+async fn websocket_max_output_tokens_ends_a_tool_loop_but_not_the_next_response() {
+    let search_call = web_search_function_call_sse_response().replace(
+        "\"status\":\"completed\",\"usage\":null",
+        "\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":100,\"total_tokens\":110}",
+    );
+    for store in [true, false] {
+        let mock_llm = MockResponsesServer::start(vec![
+            search_call.clone(),
+            sse_response("resp_final", "msg_final", "Use async carefully."),
+        ])
+        .await;
+        let mock_you = MockYouSearchServer::start().await;
+        let fixture = storage_backed_state_with_web_search(&mock_llm.url, Some(&mock_you.url)).await;
+        let (gateway_url, _gateway) = spawn_gateway(fixture.state.clone()).await;
+        let mut ws = connect_responses_ws(&gateway_url).await;
+        let mut request = json!({
+            "type": "response.create",
+            "model": "test-model",
+            "input": "search rust async",
+            "tools": [{"type": "web_search"}],
+            "max_output_tokens": 100,
+            "store": store
+        });
+
+        send_json(&mut ws, request.clone()).await;
+        let events = recv_until_completed(&mut ws).await;
+        let ended = events.last().expect("terminal event");
+        assert_eq!(ended["type"], "response.incomplete", "store={store}");
+        assert_eq!(ended["response"]["incomplete_details"]["reason"], "max_output_tokens");
+        assert_eq!(ended["response"]["output"][0]["type"], "web_search_call");
+        assert_eq!(mock_llm.request_bodies().await.len(), 1, "no round without tokens left");
+
+        request["input"] = json!("now answer");
+        request["previous_response_id"] = ended["response"]["id"].clone();
+        send_json(&mut ws, request).await;
+        let events = recv_until_completed(&mut ws).await;
+        assert_eq!(
+            events.last().expect("terminal event")["type"],
+            "response.completed",
+            "store={store}"
+        );
+        let llm_requests = mock_llm.request_bodies().await;
+        assert_eq!(llm_requests.len(), 2);
+        assert_eq!(llm_requests[1]["max_output_tokens"], 100);
+        let input = llm_requests[1]["input"].as_array().unwrap();
+        assert_eq!(input.len(), 4, "store={store}");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[1]["call_id"], input[2]["call_id"]);
+        assert_eq!(input[3]["content"], "now answer");
+    }
+}
+
 #[tokio::test]
 async fn test_websocket_preserves_plain_function_tool_call_events() {
     let mock = MockResponsesServer::start(vec![sse_function_call_response("resp_upstream_1", "get_weather")]).await;
