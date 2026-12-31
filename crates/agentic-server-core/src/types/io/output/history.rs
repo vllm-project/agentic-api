@@ -1,8 +1,10 @@
 //! Conversion of stored output to continuation input and history bookkeeping.
 
 use super::OutputItem;
-use crate::types::io::InputItem;
+use crate::types::event::MessageStatus;
 use crate::types::io::input::{InputFunctionToolCall, InputToolSearchCall};
+use crate::types::io::{ComputerCallStatus, InputItem, ShellCallStatus};
+use crate::types::tools::ToolSearchStatus;
 
 impl OutputItem {
     /// Shapes a stored output item as continuation input.
@@ -40,6 +42,33 @@ impl OutputItem {
             Self::MultiAgentCallOutput(item) => Some(InputItem::MultiAgentCallOutput(item.clone().into())),
             Self::AgentMessage(item) => Some(InputItem::AgentMessage(item.clone().into())),
             Self::Unknown { .. } => None,
+        }
+    }
+
+    /// Marks a call that never ran `incomplete` and returns its call ID; other items are unchanged.
+    pub(crate) fn mark_call_incomplete(&mut self) -> Option<&str> {
+        match self {
+            Self::FunctionCall(call) => {
+                call.status = MessageStatus::Incomplete;
+                Some(&call.call_id)
+            }
+            Self::CustomToolCall(call) => {
+                call.status = Some(MessageStatus::Incomplete);
+                Some(&call.call_id)
+            }
+            Self::ShellCall(call) => {
+                call.status = Some(ShellCallStatus::Incomplete);
+                Some(&call.call_id)
+            }
+            Self::ComputerCall(call) => {
+                call.status = Some(ComputerCallStatus::Incomplete);
+                Some(&call.call_id)
+            }
+            Self::ToolSearchCall(call) => {
+                call.status = ToolSearchStatus::Incomplete;
+                call.call_id.as_deref()
+            }
+            _ => None,
         }
     }
 }

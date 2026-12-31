@@ -17,7 +17,6 @@ use crate::tool::ToolSearchHandler;
 use crate::types::{
     agent::{AgentCompletion, AgentTurnKey},
     client_calls::{ClientCallId, ClientCallKind, ClientCallOwner, ClientCallRegistration},
-    event::MessageStatus,
     io::{InOutItem, InputItem, MultiAgentAction, OutputItem, ResponsesInput, input::FunctionToolResultMessage},
     request_response::IncompleteDetails,
     tools::ToolSearchStatus,
@@ -472,15 +471,14 @@ impl MultiAgentRun {
 }
 
 /// A failed round ran no tools and admits no calls: collaboration actions, which are never presented,
-/// are dropped, and client calls stay in public output as `incomplete`, so no client runs them.
+/// are dropped, and every other call, raw or native, stays in public output as `incomplete`, so no client runs it.
 fn reject_failed_round_calls(output: &mut Vec<OutputItem>, tool_failures: &mut HashMap<String, String>) {
     output.retain(|item| {
         !matches!(item, OutputItem::FunctionCall(call) if MultiAgentAction::from_tool_name(&call.name).is_some())
     });
     for item in output.iter_mut() {
-        if let OutputItem::FunctionCall(call) = item {
-            call.status = MessageStatus::Incomplete;
-            tool_failures.insert(call.call_id.clone(), FAILED_ROUND_CALL.into());
+        if let Some(call_id) = item.mark_call_incomplete() {
+            tool_failures.insert(call_id.to_owned(), FAILED_ROUND_CALL.into());
         }
     }
 }
@@ -490,4 +488,46 @@ fn reject_failed_round_calls(output: &mut Vec<OutputItem>, tool_failures: &mut H
 pub(super) struct RegisteredClientCalls {
     pub(super) synchronous: bool,
     pub(super) asynchronous: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_round_marks_every_client_call_incomplete_and_drops_collaboration() {
+        let mut output: Vec<OutputItem> = serde_json::from_value(serde_json::json!([
+            {"type":"function_call", "id":"fc_spawn", "call_id":"call_spawn", "name":"spawn_agent",
+                "arguments":"{}", "status":"completed"},
+            {"type":"function_call", "id":"fc_1", "call_id":"call_function", "name":"get_weather",
+                "arguments":"{}", "status":"completed"},
+            {"type":"custom_tool_call", "id":"ctc_1", "call_id":"call_custom", "name":"patch",
+                "input":"x", "status":"completed"},
+            {"type":"shell_call", "id":"sh_1", "call_id":"call_shell", "action":{"commands":["ls"]},
+                "status":"completed"},
+            {"type":"computer_call", "id":"cu_1", "call_id":"call_computer", "actions":[],
+                "pending_safety_checks":[], "status":"completed"},
+            {"type":"tool_search_call", "id":"ts_1", "call_id":"call_search", "execution":"client",
+                "arguments":{}, "status":"completed"}
+        ]))
+        .unwrap();
+        let mut failures = HashMap::new();
+        reject_failed_round_calls(&mut output, &mut failures);
+        let output = serde_json::to_value(&output).unwrap();
+        let output = output.as_array().unwrap();
+        assert_eq!(output.len(), 5, "the collaboration action is dropped: {output:?}");
+        assert!(output.iter().all(|item| item["status"] == "incomplete"), "{output:?}");
+        let mut failed: Vec<_> = failures.keys().map(String::as_str).collect();
+        failed.sort_unstable();
+        assert_eq!(
+            failed,
+            [
+                "call_computer",
+                "call_custom",
+                "call_function",
+                "call_search",
+                "call_shell"
+            ]
+        );
+    }
 }
