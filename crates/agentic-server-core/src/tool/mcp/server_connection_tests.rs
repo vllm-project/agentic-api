@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,10 +10,12 @@ use axum::{Json, Router};
 use futures::future::join_all;
 use rmcp::model::CallToolResult;
 use serde_json::{Map, Value, json};
-use tokio::sync::OnceCell;
 
 use super::McpServerConnection;
+use crate::tool::mcp::client::test_support::resolving_to;
 use crate::tool::mcp::{McpClient, McpError, McpServerEntry};
+
+const HOSTNAME_URL: &str = "http://mcp.test/mcp";
 
 #[derive(Clone, Copy, PartialEq)]
 enum FirstRequestFault {
@@ -28,7 +31,7 @@ struct McpRequests {
 }
 
 struct McpFixture {
-    url: String,
+    address: SocketAddr,
     requests: Arc<McpRequests>,
     server: tokio::task::JoinHandle<()>,
 }
@@ -44,29 +47,42 @@ impl McpFixture {
             .route("/mcp", post(answer))
             .with_state((Arc::clone(&requests), fault));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, requests, server }
+        Self {
+            address,
+            requests,
+            server,
+        }
     }
 
-    async fn stop(self) {
+    async fn stop(self) -> Arc<McpRequests> {
         self.server.abort();
         self.server.await.unwrap_err();
+        self.requests
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/mcp", self.address)
     }
 
     fn connection(&self) -> McpServerConnection {
-        McpServerConnection::configured(
-            "fixture".to_owned(),
-            McpServerEntry::Http {
-                url: self.url.clone(),
-                headers: None,
-                allowed_tools: None,
-                require_approval: Some("never".to_owned()),
-                description: None,
-                defer_loading: None,
-            },
-        )
+        connection_to(self.url())
     }
+}
+
+fn connection_to(url: String) -> McpServerConnection {
+    McpServerConnection::configured(
+        "fixture".to_owned(),
+        McpServerEntry::Http {
+            url,
+            headers: None,
+            allowed_tools: None,
+            require_approval: Some("never".to_owned()),
+            description: None,
+            defer_loading: None,
+        },
+    )
 }
 
 async fn answer(
@@ -108,24 +124,44 @@ async fn call(connection: &McpServerConnection) -> Result<CallToolResult, Arc<Mc
 }
 
 #[tokio::test]
-async fn concurrent_calls_to_a_moved_server_share_one_new_connection() {
+async fn concurrent_calls_after_a_hostname_moves_share_one_new_connection() {
     let old = McpFixture::start().await;
     let new = McpFixture::start().await;
-    let stale = Arc::new(McpClient::connect(&old.url, None).await.unwrap());
-    let connection = new.connection();
-    *connection.latest_attempt.lock().unwrap() = Arc::new(OnceCell::new_with(Some(Ok(Arc::clone(&stale)))));
-    old.stop().await;
+    let connection = connection_to(HOSTNAME_URL.to_owned());
+    resolving_to(old.address, call(&connection)).await.unwrap();
+    let stale = connection.client().await.unwrap();
+    let old_requests = old.stop().await;
 
-    for result in join_all((0..8).map(|_| call(&connection))).await {
+    let calls = join_all((0..8).map(|_| call(&connection)));
+    for result in resolving_to(new.address, calls).await {
         result.unwrap();
     }
 
+    assert_eq!(old_requests.call.load(Ordering::SeqCst), 1);
     assert_eq!(new.requests.initialize.load(Ordering::SeqCst), 1);
     assert_eq!(new.requests.call.load(Ordering::SeqCst), 8);
     assert!(
         stale.is_lost(),
         "calls still queued on the old client must not wait for it"
     );
+}
+
+#[tokio::test]
+async fn a_call_delivered_before_a_hostname_moves_is_not_sent_to_the_new_address() {
+    let old = McpFixture::start_faulty(FirstRequestFault::CallResponseLost).await;
+    let new = McpFixture::start().await;
+    let connection = connection_to(HOSTNAME_URL.to_owned());
+    resolving_to(old.address, connection.client()).await.unwrap();
+
+    resolving_to(new.address, call(&connection))
+        .await
+        .expect_err("the old server received the call and never answered");
+    let old_requests = old.stop().await;
+    assert_eq!(old_requests.call.load(Ordering::SeqCst), 1);
+    assert_eq!(new.requests.call.load(Ordering::SeqCst), 0);
+
+    resolving_to(new.address, call(&connection)).await.unwrap();
+    assert_eq!(new.requests.call.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -145,7 +181,7 @@ async fn a_call_whose_response_is_lost_is_not_repeated() {
 #[tokio::test]
 async fn requests_on_a_retired_client_are_never_sent() {
     let fixture = McpFixture::start().await;
-    let client = McpClient::connect(&fixture.url, None).await.unwrap();
+    let client = McpClient::connect(&fixture.url(), None).await.unwrap();
     client.retire();
 
     let error = client.call_tool("work", Some(Map::new())).await.unwrap_err();

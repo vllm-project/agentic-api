@@ -25,7 +25,7 @@ use tokio::process::Command;
 use super::bounded_http::{BoundedMcpHttpClient, is_unsent};
 use super::propagation::W3cPropagation;
 
-#[cfg(feature = "mcp-test-support")]
+#[cfg(any(test, feature = "mcp-test-support"))]
 #[doc(hidden)]
 pub mod test_support;
 
@@ -382,10 +382,7 @@ async fn pinned_http_client(server_url: &str) -> Result<http_client::Client, Mcp
     let port = url.port_or_known_default().ok_or(McpError::UnresolvableHost)?;
     match url.host().ok_or(McpError::UnresolvableHost)? {
         url::Host::Domain(host) => {
-            let addresses = tokio::net::lookup_host((host, port))
-                .await
-                .map_err(McpError::ResolveHost)?
-                .collect::<Vec<_>>();
+            let addresses = resolve_host(host, port).await.map_err(McpError::ResolveHost)?;
             if addresses.is_empty() {
                 return Err(McpError::UnresolvableHost);
             }
@@ -393,6 +390,14 @@ async fn pinned_http_client(server_url: &str) -> Result<http_client::Client, Mcp
         }
         url::Host::Ipv4(_) | url::Host::Ipv6(_) => http_client_for_literal_address(),
     }
+}
+
+async fn resolve_host(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    #[cfg(any(test, feature = "mcp-test-support"))]
+    if let Some(address) = test_support::resolved_address() {
+        return Ok(vec![address]);
+    }
+    Ok(tokio::net::lookup_host((host, port)).await?.collect())
 }
 
 fn http_client_for_addresses(host: &str, addresses: &[SocketAddr]) -> Result<http_client::Client, McpError> {
@@ -411,7 +416,7 @@ fn http_client_builder() -> http_client::ClientBuilder {
         .no_proxy()
         .connect_timeout(SOCKET_CONNECT_TIMEOUT)
         .redirect(http_client::redirect::Policy::none());
-    #[cfg(feature = "mcp-test-support")]
+    #[cfg(any(test, feature = "mcp-test-support"))]
     let builder = test_support::apply_root_certificate(builder);
     builder
 }
