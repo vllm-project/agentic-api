@@ -41,6 +41,7 @@ use deferred::DeferredFrames;
 use projection::SourceProjection;
 use serde_json::Value;
 use session::SessionPresentation;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 
@@ -77,7 +78,7 @@ impl Default for RelayLimits {
 enum RelaySink {
     /// Collect-only and JSON execution present nothing and defer nothing.
     Detached,
-    Session(SessionPresentation),
+    Session(Box<SessionPresentation>),
     /// SSE: this relay stamps each frame and awaits the bounded client queue.
     Client(Sender<StreamEvent>),
     /// A retained WebSocket response: the sink shares its sequence with
@@ -85,6 +86,8 @@ enum RelaySink {
     Response(ResponseEventSink),
     /// A multi-agent round task: the response owner's relay projects and stamps.
     Agent(AgentFrameSink),
+    /// A Sessions subagent round: inference still streams upstream, but its frames are never presented.
+    Hidden,
 }
 
 pub(super) struct StreamRelay {
@@ -126,14 +129,20 @@ impl StreamRelay {
         Self::with_sink(RelaySink::Agent(sink), limits)
     }
 
+    /// A Sessions subagent round: frames are accepted where they are produced instead of crossing to the
+    /// response owner only to be dropped there.
+    pub(super) fn hidden() -> Self {
+        Self::with_sink(RelaySink::Hidden, RelayLimits::default())
+    }
+
     pub(super) fn session(
         identity: SessionTurnIdentity,
         channel: Arc<SessionChannel>,
-        output_offset: usize,
+        output_offsets: HashMap<String, usize>,
         limits: RelayLimits,
     ) -> Self {
         Self::with_sink(
-            RelaySink::Session(SessionPresentation::new(identity, channel, output_offset)),
+            RelaySink::Session(Box::new(SessionPresentation::new(identity, channel, output_offsets))),
             limits,
         )
     }
@@ -153,6 +162,11 @@ impl StreamRelay {
 
     /// Whether frames reach a client. Callers of a detached relay collect output instead.
     pub(super) const fn is_live(&self) -> bool {
+        !matches!(self.sink, RelaySink::Detached | RelaySink::Hidden)
+    }
+
+    /// Whether inference streams from upstream. A hidden subagent streams without presenting its frames.
+    pub(super) const fn streams_upstream(&self) -> bool {
         !matches!(self.sink, RelaySink::Detached)
     }
 
@@ -253,7 +267,7 @@ impl StreamRelay {
     /// event.
     async fn send(&mut self, frame: &mut EventFrame) -> ExecutorResult<bool> {
         let sent = match &mut self.sink {
-            RelaySink::Detached => false,
+            RelaySink::Detached | RelaySink::Hidden => false,
             RelaySink::Session(presentation) => {
                 presentation.present(frame)?;
                 // Response start still opens shared gateway tool delivery, even though Sessions owns its lifecycle.

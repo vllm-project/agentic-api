@@ -296,6 +296,7 @@ fn text_item(id: String, kind: AssistantBlockKind, text: String, status: Message
             reasoning.status = Some(match status {
                 MessageStatus::InProgress => ReasoningStatus::InProgress,
                 MessageStatus::Completed => ReasoningStatus::Completed,
+                MessageStatus::Incomplete => ReasoningStatus::Incomplete,
             });
             if status == MessageStatus::Completed {
                 reasoning.content.push(ReasoningTextContent::new(text));

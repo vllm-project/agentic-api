@@ -15,6 +15,7 @@ use context::{RestoredAgents, fork_history, mail_input, prepare_agent, restore_a
 
 use indexmap::IndexMap;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     num::NonZeroUsize,
     time::Duration,
@@ -71,6 +72,29 @@ struct AgentContext {
     execution: AgentExecutionState,
     request: RequestPayload,
     tool_search: Option<ToolSearchState>,
+}
+
+impl AgentContext {
+    /// Adopts a completed round's context: its own input becomes the history, followed by outputs
+    /// accepted while it ran.
+    fn finish_round(
+        &mut self,
+        execution: AgentExecutionState,
+        request: RequestPayload,
+        tool_search: Option<ToolSearchState>,
+    ) {
+        self.execution = execution;
+        self.stored.history = request.input.input_items().map(Cow::into_owned).collect();
+        self.stored.history.append(&mut self.inputs_during_round);
+        self.generation += 1;
+        self.request = request;
+        self.tool_search = tool_search;
+        self.discovery_dirty = false;
+        if let Some(state) = self.tool_search.clone() {
+            self.stored.loaded_tools = state.into_public_metadata().loaded_tools;
+        }
+        self.stored.rounds += 1;
+    }
 }
 
 struct CompletedRound {
@@ -251,10 +275,8 @@ impl MultiAgentRun {
             &CheckpointLimits::for_response(self.max_retained_bytes),
         )?;
         pipeline.request.multi_agent_tree = Some(tree);
-        if let Some(session) = self.session.take() {
-            session
-                .checkpoint(&mut self.completed_items, &pipeline.tool_failures)
-                .await?;
+        if let Some(mut session) = self.session.take() {
+            pipeline.subagent_turns = session.checkpoint(&mut self.completed_items, &pipeline.tool_failures)?;
         }
         self.payload.output = self.completed_items.into_values().collect();
         self.payload.standard_fields.completed_at = (self.payload.status == "completed").then(utcnow_str);
@@ -334,6 +356,8 @@ impl MultiAgentRun {
                     break;
                 }
             }
+            // Quiescent executions use final persistence; ongoing work publishes finished children now.
+            self.publish_finished_session_turns(pipeline).await?;
             let deadline = self
                 .contexts
                 .values()

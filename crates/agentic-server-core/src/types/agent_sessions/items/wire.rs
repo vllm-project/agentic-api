@@ -375,14 +375,13 @@ impl From<InputMessage> for ItemWire {
     }
 }
 
+/// A Sessions call has no incomplete status; a call that stopped before it finished never ran.
 fn tool_status(status: Option<MessageStatus>, failed: bool) -> GatewayCallStatus {
-    if failed {
-        GatewayCallStatus::Failed
-    } else {
-        match status {
-            Some(MessageStatus::InProgress) => GatewayCallStatus::InProgress,
-            Some(MessageStatus::Completed) | None => GatewayCallStatus::Completed,
-        }
+    match status {
+        _ if failed => GatewayCallStatus::Failed,
+        Some(MessageStatus::InProgress) => GatewayCallStatus::InProgress,
+        Some(MessageStatus::Completed) | None => GatewayCallStatus::Completed,
+        Some(MessageStatus::Incomplete) => GatewayCallStatus::Failed,
     }
 }
 

@@ -3,11 +3,13 @@ use crate::events::{EventPayload, WireEvent, normalize_sse_line};
 use crate::executor::gateway_accumulator::STREAM_EVENT_BUFFER;
 use crate::executor::upstream::tests::request_context;
 use crate::types::agent::AgentIdentity;
-use crate::types::agent_sessions::SessionEventData;
+use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurn};
 use crate::types::io::{AgentAttribution, AgentSessionCall, GatewayCallStatus, OutputItem, WaitForSubagents};
+use crate::types::io::{InOutItem, InputItem};
 use crate::utils::common::serialize_to_string;
 use futures::poll;
 use serde_json::json;
+use std::collections::HashMap;
 use std::task::Poll;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -763,7 +765,7 @@ async fn a_session_never_presents_raw_reasoning_content_parts() {
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut presentation = SessionPresentation::new(identity, Arc::clone(&channel), 0);
+    let mut presentation = SessionPresentation::new(identity, Arc::clone(&channel), HashMap::new());
     for line in [
         r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[],"content":[]}}"#,
         r#"data: {"type":"response.content_part.added","output_index":0,"item_id":"rs_1","content_index":0,"part":{"type":"reasoning_text","text":""}}"#,
@@ -791,7 +793,7 @@ async fn session_child_calls_keep_their_start_order_without_live_public_items() 
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut relay = StreamRelay::session(identity, channel, 0, RelayLimits::default());
+    let mut relay = StreamRelay::session(identity, channel, HashMap::new(), RelayLimits::default());
     let child = AgentIdentity::root().child("worker").unwrap();
     let source = AgentRoundId {
         agent: child.clone(),
@@ -847,7 +849,8 @@ async fn session_function_reserves_its_index_before_arguments_finish() {
         turn_id: "turn".into(),
         agent_id: "agent".into(),
     };
-    let mut presentation = SessionPresentation::new(identity, channel, 3);
+    let offsets = HashMap::from([(identity.turn_id.clone(), 3)]);
+    let mut presentation = SessionPresentation::new(identity, channel, offsets);
     for line in [
         r#"data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"weather","arguments":"","status":"in_progress"}}"#,
         r#"data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[],"status":"in_progress"}}"#,
@@ -871,4 +874,96 @@ async fn session_function_reserves_its_index_before_arguments_finish() {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn session_child_hosted_results_keep_turn_identity_errors_and_round_indexes() {
+    let channel = Arc::new(SessionChannel::new(
+        "sess".into(),
+        DEFAULT_MAX_STREAM_EVENT_BYTES,
+        CancellationToken::new(),
+    ));
+    let mut subscription = channel.subscribe(false);
+    let identity = SessionTurnIdentity {
+        tenant_id: "tenant".into(),
+        session_id: "sess".into(),
+        turn_id: "root".into(),
+        agent_id: "agent".into(),
+    };
+    let mut relay = StreamRelay::session(identity, channel, HashMap::new(), RelayLimits::default());
+    for (ordinal, (turn_id, expected_index, error)) in [
+        ("child_a", 0, None),
+        ("child_b", 0, Some("No such file")),
+        ("child_a", 1, None),
+        ("child_a_continued", 0, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turn: SessionTurn = serde_json::from_value(json!({
+            "id": turn_id, "object": "agent.session.turn", "session_id": "sess",
+            "agent_id": "agent", "subagent_id": "child", "status": "in_progress", "created_at": 0,
+        }))
+        .unwrap();
+        let output: OutputItem = serde_json::from_value(json!({
+            "type": "function_call", "id": format!("fc_{ordinal}"), "call_id": format!("call_{ordinal}"),
+            "name": "notes.read_file", "arguments": "{\"path\":\"note.md\"}", "status": "completed",
+        }))
+        .unwrap();
+        let input: InputItem = serde_json::from_value(json!({
+            "type": "function_call_output", "id": format!("fco_{ordinal}"), "call_id": format!("call_{ordinal}"),
+            "output": "answer", "status": "completed",
+        }))
+        .unwrap();
+        let input = InOutItem::Input(input);
+        let discovery = serde_json::from_value(json!({
+            "type": "mcp_list_tools", "id": "discovery", "server_label": "notes", "tools": [],
+        }))
+        .unwrap();
+        relay.subagent_item(&turn, &discovery, None, None).unwrap();
+        relay.subagent_item(&turn, &output, Some(&input), error).unwrap();
+        let mut events = Vec::new();
+        for _ in 0..3 {
+            events.push(serde_json::to_value(&subscription.next().await.unwrap().data).unwrap());
+        }
+        assert_eq!(events[0]["type"], "agent.session.turn.item.added");
+        assert!(events[0].get("output_index").is_none_or(Value::is_null));
+        assert_eq!(events[0]["item"]["status"], "in_progress");
+        assert_eq!(events[1]["type"], "agent.session.turn.item.done");
+        assert_eq!(events[1]["output_index"], expected_index);
+        assert_eq!(events[1]["item"]["id"], events[0]["item"]["id"]);
+        assert_eq!(events[1]["item"]["arguments"], events[0]["item"]["arguments"]);
+        assert_eq!(events[2]["type"], "agent.session.turn.item.added");
+        assert!(events[2].get("output_index").is_none_or(Value::is_null));
+        assert_eq!(events[2]["item"]["id"], format!("fco_{ordinal}"));
+        let mut saved = SessionItem::from_canonical(input, turn_id).unwrap().unwrap();
+        saved.failed = error.is_some();
+        saved.tool_error = error.map(str::to_owned);
+        assert_eq!(events[2]["item"], serde_json::to_value(saved).unwrap());
+        for event in &events {
+            assert_eq!(event["turn_id"], turn_id);
+            assert_eq!(event["item"]["turn_id"], turn_id);
+        }
+        assert_eq!(events[2]["item"]["error"], json!(error));
+        for event in &events[1..] {
+            assert_eq!(
+                event["item"]["status"],
+                if error.is_some() { "failed" } else { "completed" }
+            );
+        }
+        assert!(poll!(Box::pin(subscription.next())).is_pending());
+    }
+    // Unanswered child functions have no hosted result to publish.
+    let turn: SessionTurn = serde_json::from_value(json!({
+        "id": "client_child", "object": "agent.session.turn", "session_id": "sess",
+        "agent_id": "agent", "status": "in_progress", "created_at": 0,
+    }))
+    .unwrap();
+    let output = serde_json::from_value(json!({
+        "type": "function_call", "id": "fc_client", "call_id": "call_client",
+        "name": "client_function", "arguments": "{}", "status": "completed",
+    }))
+    .unwrap();
+    relay.subagent_item(&turn, &output, None, None).unwrap();
+    assert!(poll!(Box::pin(subscription.next())).is_pending());
 }

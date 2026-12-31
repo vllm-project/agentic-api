@@ -148,14 +148,28 @@ across a gateway restart after a completed turn or a client-tool wait.
 `create_subagent_call`, `send_subagent_input_call`, `wait_for_subagents_call`, and
 `interrupt_subagent_call` items on the root SSE stream. These output items cannot be supplied
 as client input. A create rejected by the concurrency limit returns its error to the model and,
-as in the OpenAI recording, adds no public item. The root item and turn lists contain the root
-transcript; use the child item routes for each child's transcript. A child turn can also be
+as in the OpenAI recording, adds no public item. Only spawned subagents can be interrupted: a
+subagent that targets `/root` receives `root is not a spawned agent`, again with no public item.
+Input sent to a running subagent before it is interrupted still runs afterward, as OpenAI records.
+The gateway offers interrupt followed by new input for stopping and reusing a subagent. The root item and
+turn lists contain the root transcript; use the child item routes for each child's transcript. A child turn can also be
 retrieved by its ID through `/turns/{turn_id}`, but its items require the matching subagent path.
 
 Child history uses the shared `items` table. Migration `0017_agent_subagents.sql` extends turn
 records with child ownership and a cursor for the items included in the coordinator checkpoint.
-No additional tables or copies of public history are created. Child output and terminal turn
-state commit together under the session's execution lease.
+No additional tables or copies of public history are created. The coordinator checkpoint holds every
+agent's inference context, so a multi-agent session stores only public items. Child output and terminal
+turn state commit in the root's checkpoint transaction, under the session's execution lease, as children
+finish, when the root execution ends, or when it waits for a client tool. A completed child's history is
+available while the root is still generating, matching the OpenAI recording. Early checkpoints also retain completed output from
+still-active children, without duplicating it on completion. A restart therefore never restores a tree
+that disagrees with stored child turns.
+
+`max_concurrent_subagents` accepts OpenAI's range. A session's own inference slot covers its root;
+subagent inference across all sessions, including automatic compaction, shares 256 inference slots and waits for
+one instead of failing.
+Subagent token frames stay local to their rounds. The parent session relay presents completed hosted-function
+calls and results with the child's turn ID; full child transcripts remain available through child history.
 
 Automatic context compaction uses the shared per-agent compactor. Its checkpoints stay internal;
 root and child history routes retain their public transcripts. A model transport failure in a child
@@ -390,14 +404,16 @@ MCP, cancellation, steering, idempotency, disconnects, and stream options. Infer
 text, token usage, model-specific reasoning, identifiers, timestamps, and pricing
 vary by provider; protocol behavior is checked independently of those values.
 
-`test_agent_memory_live.py` records fresh memory requests through a real gateway and model, comparing them with
-OpenAI's recorded errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
+`record_agent_sessions.py` captures fresh memory requests through a real gateway and model. Rust Sessions tests
+replay recorded calls through the gateway with scripted inference and compare errors, tool results and SSE lifecycles. The memory suite covers read/write/append, shared stores,
 signed line ranges, missing notes, invalid paths and revisions, client-tool success/failure/cancellation, streaming,
 deferred functions, and mixed memory/history/web-search/MCP/function turns. Multi-agent recordings also exercise shared memory in children, history at the root,
-delegated tool failures, and reuse of the same children across a client-tool continuation. OpenAI emits some child
-memory calls and results on the root stream; the gateway currently exposes those through child history only. The
-validator's `--include-probes` option reports this streaming gap. Live tests verify storage and tool outcomes before
-marking that exact streaming difference as an expected failure. The cassette README contains the commands.
+delegated tool failures, and reuse of the same children across a client-tool continuation. Child hosted-function calls
+and results are presented at completed round boundaries with the child's turn ID; their complete transcript remains
+in child history. Four OpenAI repeats streamed both children in two runs and one child in two runs. The gateway
+presents every completed child hosted-function pair using the recorded lifecycle, without imitating the varying
+omissions. Child text, MCP and web-search streams remain hidden. Rust replay tests require child SSE lifecycle parity as
+well as matching saved items, errors and tool results. The cassette README contains the commands and repeat evidence.
 The HTTP replay tests additionally execute the captured OpenAI tool arguments against gateway storage with scripted
 inference. Hosted memory results are saved in session items; the root live SSE stream contains the root call's added/done events.
 

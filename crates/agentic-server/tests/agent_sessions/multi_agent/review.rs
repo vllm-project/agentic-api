@@ -1,7 +1,7 @@
 //! Regressions for concurrent root client calls, parked children, and non-streaming discovery.
 
 use super::*;
-use reqwest::Client;
+use reqwest::{Client, Response};
 use std::fmt::Write;
 use std::str::from_utf8;
 use std::sync::atomic::AtomicBool;
@@ -164,6 +164,21 @@ async fn wait_turn_status(client: &Client, path: &str, id: &str, status: &str) {
     .unwrap();
 }
 
+async fn read_created_session(stream: &mut Response) -> (Value, String) {
+    let mut received = String::new();
+    let session = loop {
+        received.push_str(from_utf8(&stream.chunk().await.unwrap().unwrap()).unwrap());
+        let complete = received.rfind("\n\n").map_or("", |end| &received[..end]);
+        if let Some(event) = support::named_sse_events(complete.lines())
+            .into_iter()
+            .find(|event| event["type"] == "agent.session.created")
+        {
+            break event["session"].clone();
+        }
+    };
+    (session, received)
+}
+
 async fn assert_concurrent_client_output(combined: bool, wait: bool, child_first: bool) {
     let release_child = Arc::new(Notify::new());
     let resumed = Arc::new(Notify::new());
@@ -185,17 +200,7 @@ async fn assert_concurrent_client_output(combined: bool, wait: bool, child_first
         .unwrap()
         .error_for_status()
         .unwrap();
-    let mut received = String::new();
-    let session = loop {
-        received.push_str(from_utf8(&stream.chunk().await.unwrap().unwrap()).unwrap());
-        let complete = received.rfind("\n\n").map_or("", |end| &received[..end]);
-        if let Some(event) = support::named_sse_events(complete.lines())
-            .into_iter()
-            .find(|event| event["type"] == "agent.session.created")
-        {
-            break event["session"].clone();
-        }
-    };
+    let (session, mut received) = read_created_session(&mut stream).await;
     let path = format!("{url}{PATH}/{}", session["id"].as_str().unwrap());
     let required = wait_action(&client, &path).await;
     assert_subagent_queries(&client, &path, &session).await;
@@ -645,10 +650,13 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
                 let children = Arc::clone(&children);
                 async move {
                     let reply = if request["input"].to_string().contains("You are a subagent") {
-                        if children.fetch_add(1, Ordering::SeqCst) == 0 {
-                            collaboration("wait_agent", &json!({"timeout_ms":60_000}), "child_wait")
-                        } else {
-                            answer("Child finished", "child")
+                        match children.fetch_add(1, Ordering::SeqCst) {
+                            0 => collaboration("list_agents", &json!({}), "list_first"),
+                            1 => collaboration("list_agents", &json!({}), "list_second"),
+                            2 => collaboration("notes.list", &json!({}), "before_wait"),
+                            3 => collaboration("wait_agent", &json!({"timeout_ms":60_000}), "child_wait"),
+                            4 => collaboration("notes.list", &json!({}), "after_wait"),
+                            _ => answer("Child finished", "child"),
                         }
                     } else {
                         match rounds.fetch_add(1, Ordering::SeqCst) {
@@ -676,14 +684,21 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
     let exec = Arc::clone(&state.exec_ctx);
     let (url, server) = spawn_gateway(state).await;
     let client = client();
-    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
-        "agent":{"model":"test-model", "multi_agent":{"enabled":true}, "tools":[{"type":"function", "name":"get_weather", "description":"Get weather", "parameters":{"type":"object", "properties":{}}}]},
-        "input":"Delegate and call get_weather"
-    }))).await;
+    let store = read_json(client.post(format!("{url}/v1/agents/memory_stores")).json(&json!({}))).await;
+    let mut stream = client.post(format!("{url}{PATH}")).json(&json!({
+        "agent":{"model":"test-model", "multi_agent":{"enabled":true}, "tools":[
+            {"type":"function", "name":"get_weather", "description":"Get weather", "parameters":{"type":"object", "properties":{}}},
+            {"type":"memory", "store_id":store["id"]}
+        ]},
+        "input":"Delegate and call get_weather", "stream":true
+    })).send().await.unwrap().error_for_status().unwrap();
+    let (session, mut received) = read_created_session(&mut stream).await;
     let id = session["id"].as_str().unwrap();
     let path = format!("{url}{PATH}/{id}");
     let required = wait_action(&client, &path).await;
     let action = &required["required_actions"][0];
+    // Force an outer-round restart, rather than admitting the result while the coordinator is still live.
+    wait_turn_status(&client, &path, action["turn_id"].as_str().unwrap(), "waiting").await;
     let response = client.post(format!("{path}/events")).json(&json!({"events":[{
         "type":"agent.session.input.tool_result", "turn_id":action["turn_id"], "call_id":action["call_id"], "success":true, "output":"Paris is sunny"
     }]})).send().await.unwrap();
@@ -695,6 +710,18 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
         response.text().await.unwrap()
     );
     wait_idle(&client, &path).await;
+    received.push_str(&stream.text().await.unwrap());
+    let events = support::named_sse_events(received.lines());
+    let calls: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "agent.session.turn.item.done" && event["item"]["name"] == "notes.list")
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["turn_id"], calls[1]["turn_id"]);
+    assert_ne!(calls[0]["item"]["id"], calls[1]["item"]["id"]);
+    // Hidden list_agents calls consume no indexes; the completed wait consumes one.
+    assert_eq!(calls[0]["output_index"], 0);
+    assert_eq!(calls[1]["output_index"], 2);
     let pool = create_pool_with_schema(Some(&format!(
         "sqlite://{}",
         directory.path().join("sessions.db").display()
@@ -708,7 +735,7 @@ async fn a_parked_child_resumes_after_the_root_client_result() {
             .await
             .unwrap();
     assert_eq!(statuses, ["completed"]);
-    assert_eq!(children.load(Ordering::SeqCst), 2);
+    assert_eq!(children.load(Ordering::SeqCst), 6);
     exec.agent_sessions.shutdown().await;
     server.abort();
     upstream.abort();

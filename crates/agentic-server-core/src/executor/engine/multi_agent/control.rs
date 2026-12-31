@@ -2,9 +2,9 @@
 
 use std::mem;
 
-use super::{MultiAgentRun, call_error, invalid, registry_error};
+use super::{MultiAgentRun, SessionAgentRun, call_error, registry_error};
 use crate::executor::multi_agent::{
-    AgentPhase, AgentState, RunControlReceiver,
+    AgentPhase, AgentState, CheckpointLimits, RunControlReceiver, ValidatedTreeCheckpoint,
     control::{OutputCommand, OutputDecision},
 };
 use crate::executor::pipeline::AgentPipeline;
@@ -16,7 +16,6 @@ use crate::types::{
     client_calls::{ClientToolOutput, ClientToolOutputBatch},
     io::{InOutItem, InputItem, MultiAgentAction},
 };
-use crate::utils::common::serialized_size_up_to;
 
 pub(super) async fn receive(control: &mut Option<RunControlReceiver>) -> Option<OutputCommand> {
     match control {
@@ -116,6 +115,26 @@ impl MultiAgentRun {
         Ok(())
     }
 
+    /// Finished child history is visible before the root finishes, with matching recovery state.
+    pub(super) async fn publish_finished_session_turns(&mut self, pipeline: &mut AgentPipeline) -> ExecutorResult<()> {
+        if !self.session.as_ref().is_some_and(SessionAgentRun::has_finished) {
+            return Ok(());
+        }
+        let tree = self.recovery_checkpoint()?;
+        self.session
+            .as_mut()
+            .expect("finished session turns have a session owner")
+            .publish_checkpoint(
+                &mut self.completed_items,
+                mem::take(&mut pipeline.request.new_input_items),
+                &pipeline.tool_failures,
+                tree,
+            )
+            .await
+            .map_err(|error| ExecutorError::Session(Box::new(error)))?;
+        Ok(())
+    }
+
     fn recovery_checkpoint(&self) -> ExecutorResult<StoredTreeSnapshot> {
         let mut agents = Vec::with_capacity(self.contexts.len());
         for context in self.contexts.values() {
@@ -130,12 +149,7 @@ impl MultiAgentRun {
             agents,
             client_calls: self.pending.checkpoint(),
         };
-        if serialized_size_up_to(&tree, self.max_retained_bytes)
-            .map_err(ExecutorError::JsonError)?
-            .is_none()
-        {
-            return Err(invalid("checkpoint exceeds retention limits"));
-        }
+        ValidatedTreeCheckpoint::validate_recovery(&tree, &CheckpointLimits::for_response(self.max_retained_bytes))?;
         Ok(tree)
     }
 

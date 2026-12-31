@@ -441,6 +441,16 @@ pub(crate) async fn session_items(pool: &DbPool, session: &str, include_pending:
         .bind(session).bind(i64::from(include_pending)).fetch_all(pool).await
 }
 
+/// Only metadata is needed to restore presentation cursors for the root and its unfinished children.
+pub(crate) async fn session_output_metadata(
+    pool: &DbPool,
+    session: &str,
+    root_turn: &str,
+) -> DbResult<Vec<(String, String)>> {
+    sqlx::query_as("SELECT turn_id, metadata FROM items WHERE session_id = $1 AND session_visibility IN ('pending', 'published') AND (turn_id = $2 OR turn_id IN (SELECT id FROM agent_session_turns WHERE session_id = $1 AND subagent_id IS NOT NULL AND completed_at IS NULL))")
+        .bind(session).bind(root_turn).fetch_all(pool).await
+}
+
 pub(crate) async fn subagent_items(
     pool: &DbPool,
     session: &str,

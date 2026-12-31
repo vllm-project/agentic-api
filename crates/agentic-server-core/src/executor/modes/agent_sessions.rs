@@ -21,14 +21,12 @@ use crate::executor::ExecutorResult;
 use crate::executor::request::RequestContext;
 use crate::executor::{ExecutionContext, ExecutorError};
 use crate::storage::{AgentStore, ResponseCheckpoint, ResponseMetadata, StorageError};
-use crate::types::agent_sessions::SessionSubagent;
-use crate::types::agent_sessions::SessionTurnIdentity;
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::requests::SessionRequestError;
 use crate::types::agent_sessions::tools::AgentTool;
 use crate::types::agent_sessions::{
     AgentsRequestPayload, ReviewMode, SessionEnvironment, SessionEventData, SessionItem, SessionResource,
-    SessionStatus, SessionTurn, SpendControl, UpdateSession,
+    SessionStatus, SessionTurn, SessionTurnIdentity, SpendControl, SubagentTurnOutput, UpdateSession,
 };
 use crate::types::io::{InOutItem, InputItem, McpCall, OutputItem};
 use crate::types::tools::mcp_result_text;
@@ -313,40 +311,6 @@ impl AgentSessionHandler {
             })
     }
 
-    /// Lists the session's subagents and their accumulated usage.
-    /// # Errors
-    /// Returns not-found for a foreign or unknown session.
-    pub async fn subagents(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionSubagent>> {
-        self.retrieve(tenant, id).await?;
-        Ok(self.store.subagents(id).await?)
-    }
-
-    /// Retrieve the items owned by a subagent.
-    /// # Errors
-    /// Returns not-found for a foreign or unknown session, subagent, or turn.
-    pub async fn subagent_items(
-        &self,
-        tenant: &str,
-        id: &str,
-        subagent: &str,
-        turn: Option<&str>,
-    ) -> SessionResult<Vec<SessionItem>> {
-        self.retrieve(tenant, id).await?;
-        if !self.store.has_subagent(id, subagent).await? {
-            return Err(SessionError::SubagentNotFound);
-        }
-        if let Some(turn) = turn
-            && self
-                .store
-                .turn(id, turn)
-                .await?
-                .is_none_or(|turn| turn.subagent_id.as_deref() != Some(subagent))
-        {
-            return Err(SessionError::SubagentTurnNotFound);
-        }
-        Ok(self.store.subagent_items(id, subagent, turn).await?)
-    }
-
     /// # Errors
     /// Returns an error for an unknown session, unavailable history, or a persistence failure.
     pub async fn items(&self, tenant: &str, id: &str) -> SessionResult<Vec<SessionItem>> {
@@ -393,7 +357,7 @@ impl AgentSessionHandler {
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
         let (mut checkpoint, items, status) = self.store.rehydrate(session_id).await?;
         if let Some(tree) = &mut checkpoint.metadata.multi_agent_tree {
-            multi_agent::SessionAgentRun::restore_terminal_turn(tree, status);
+            multi_agent::SessionAgentRun::restore_terminal_turn(tree, status)?;
         }
         let answered = SessionItem::answered_calls(&items);
         if let Some(tree) = &checkpoint.metadata.multi_agent_tree {
@@ -447,10 +411,15 @@ impl AgentSessionHandler {
         items: Vec<InOutItem>,
         metadata: &ResponseMetadata,
         failures: &HashMap<String, String>,
+        subagents: &[SubagentTurnOutput],
     ) -> ExecutorResult<()> {
         let turn = self.execution_turn(identity).await?;
-        let items = Self::session_items(items, &turn.id, failures)?;
-        self.store.persist(identity, &turn, &items, Some(metadata)).await?;
+        let mut items = Self::session_items(items, &turn.id, failures)?;
+        if metadata.multi_agent_tree.is_some() {
+            // The tree checkpoint already holds every agent's inference context.
+            items.retain(Either::is_left);
+        }
+        self.store.persist(identity, &turn, &items, metadata, subagents).await?;
         Ok(())
     }
 
@@ -471,8 +440,7 @@ impl AgentSessionHandler {
                 match SessionItem::from_canonical(item.clone(), turn)? {
                     Some(mut public) => {
                         if let Some(error) = error {
-                            public.failed = true;
-                            public.tool_error = Some(error.clone());
+                            public.fail_with(error);
                         }
                         Ok(Either::Left(public))
                     }

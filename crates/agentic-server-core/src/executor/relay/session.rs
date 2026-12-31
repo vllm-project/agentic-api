@@ -7,7 +7,7 @@ use crate::events::{EventFrame, EventPayload, SSEEventType};
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_events::session::SessionChannel;
 use crate::types::agent::AgentIdentity;
-use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurnIdentity};
+use crate::types::agent_sessions::{SessionEventData, SessionItem, SessionTurn, SessionTurnIdentity};
 use crate::types::event::MessageStatus;
 use crate::types::io::FunctionToolCall;
 use crate::types::io::{InOutItem, InputContent};
@@ -15,20 +15,28 @@ use crate::types::io::{OutputItem, ReasoningSummaryContent};
 use crate::utils::common::deserialize_from_value;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(super) struct SessionPresentation {
     channel: Arc<SessionChannel>,
     pub(super) identity: SessionTurnIdentity,
     addresses: SourceProjection,
+    child_offsets: HashMap<String, usize>,
 }
 
 impl SessionPresentation {
-    pub(super) fn new(identity: SessionTurnIdentity, channel: Arc<SessionChannel>, output_offset: usize) -> Self {
+    pub(super) fn new(
+        identity: SessionTurnIdentity,
+        channel: Arc<SessionChannel>,
+        mut output_offsets: HashMap<String, usize>,
+    ) -> Self {
+        let output_offset = output_offsets.remove(&identity.turn_id).unwrap_or_default();
         Self {
             channel,
             identity,
             addresses: SourceProjection::with_start(output_offset),
+            child_offsets: output_offsets,
         }
     }
 
@@ -133,22 +141,39 @@ fn emit_item(
     if function && let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut item.data {
         call.status = MessageStatus::InProgress;
     }
-    let event = if added {
-        SessionEventData::ItemAdded {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
+    channel.emit(item_event(
+        &identity.session_id,
+        &identity.turn_id,
+        output_index,
+        item,
+        !added,
+    ))
+}
+
+/// One item lifecycle event addressed to a session turn.
+fn item_event(
+    session_id: &str,
+    turn_id: &str,
+    output_index: Option<u32>,
+    item: SessionItem,
+    done: bool,
+) -> SessionEventData {
+    let (session_id, turn_id) = (session_id.to_owned(), turn_id.to_owned());
+    if done {
+        SessionEventData::ItemDone {
+            session_id,
+            turn_id,
             output_index,
             item,
         }
     } else {
-        SessionEventData::ItemDone {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
+        SessionEventData::ItemAdded {
+            session_id,
+            turn_id,
             output_index,
             item,
         }
-    };
-    channel.emit(event)
+    }
 }
 
 fn text_event(frame: &EventFrame, identity: &SessionTurnIdentity, output_index: u32) -> Option<SessionEventData> {
@@ -317,6 +342,56 @@ impl StreamRelay {
         }
     }
 
+    /// Assign indexes only to completed public child items, matching persisted history.
+    /// Hosted function pairs also emit their lifecycle; other child items remain history-only.
+    pub(in crate::executor) fn subagent_item(
+        &mut self,
+        turn: &SessionTurn,
+        output: &OutputItem,
+        result: Option<&InOutItem>,
+        error: Option<&str>,
+    ) -> ExecutorResult<()> {
+        let RelaySink::Session(session) = &mut self.sink else {
+            return Ok(());
+        };
+        if SessionItem::output_id(output)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let offset = session.child_offsets.entry(turn.id.clone()).or_default();
+        let output_index = checked_index(*offset)?;
+        *offset = offset
+            .checked_add(1)
+            .ok_or_else(|| ExecutorError::StreamError("session output index overflow".into()))?;
+        let (OutputItem::FunctionCall(_), Some(result)) = (output, result) else {
+            return Ok(());
+        };
+        let mut call = SessionItem::from_output(output.clone(), &turn.id)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .ok_or_else(missing_item)?;
+        let mut result = SessionItem::from_canonical(result.clone(), &turn.id)
+            .map_err(|error| ExecutorError::StreamError(error.to_string()))?
+            .ok_or_else(missing_item)?;
+        let mut started = call.clone();
+        if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut started.data {
+            call.status = MessageStatus::InProgress;
+        }
+        if let Some(error) = error {
+            call.fail_with(error);
+            result.fail_with(error);
+        }
+        for (output_index, item, done) in [
+            (None, started, false),
+            (Some(output_index), call, true),
+            (None, result, false),
+        ] {
+            session.event(item_event(&turn.session_id, &turn.id, output_index, item, done))?;
+        }
+        Ok(())
+    }
+
     /// Complete a gateway-executed function at its existing output index. Its answer is
     /// an input item, just like an answer submitted by a client.
     pub(in crate::executor) fn complete_function(
@@ -337,14 +412,16 @@ impl StreamRelay {
         let mut call = SessionItem::from_output(OutputItem::FunctionCall(call.clone()), &identity.turn_id)
             .map_err(|error| ExecutorError::StreamError(error.to_string()))?
             .ok_or_else(missing_item)?;
-        call.failed = error.is_some();
-        call.tool_error = error.map(str::to_owned);
-        session.channel.emit(SessionEventData::ItemDone {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
-            output_index: Some(checked_index(index)?),
-            item: call,
-        })?;
-        Ok(())
+        if let Some(error) = error {
+            call.fail_with(error);
+        }
+        let output_index = Some(checked_index(index)?);
+        session.channel.emit(item_event(
+            &identity.session_id,
+            &identity.turn_id,
+            output_index,
+            call,
+            true,
+        ))
     }
 }

@@ -109,7 +109,7 @@ fn recorded(capture: &Value, name: &str) -> Value {
 }
 
 /// The calls of a session with their answers, in order.
-fn calls(items: &Value) -> Vec<(Value, Value, Value, Value, Value)> {
+pub(super) fn calls(items: &Value) -> Vec<(Value, Value, Value, Value, Value)> {
     let items = items["data"].as_array().unwrap();
     let outputs: Vec<_> = items
         .iter()
@@ -231,7 +231,7 @@ async fn replay_memory_calls(scenario: &str, names: &[&str]) -> Vec<Value> {
     requests
 }
 
-async fn seed_notes(capture: &Value, scenario: &str, client: &Client, notes: &str, pool: &DbPool) {
+pub(super) async fn seed_notes(capture: &Value, scenario: &str, client: &Client, notes: &str, pool: &DbPool) {
     for note in capture["turns"].as_array().unwrap().iter().filter(|turn| {
         turn["scenario"] == scenario
             && turn["request"]["method"] == "POST"

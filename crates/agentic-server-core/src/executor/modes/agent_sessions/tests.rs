@@ -2,9 +2,12 @@ mod admission;
 mod history_stores;
 mod memory_stores;
 
+use super::multi_agent::SessionAgentRun;
 use super::*;
 use crate::storage::types::agent_session::Admission;
 use crate::storage::{DbPool, create_pool_with_schema};
+use crate::types::agent::{AgentIdentity, AgentTurnId, AgentTurnKey};
+use crate::types::agent_commands::{AgentCommand, WaitAgent};
 use crate::types::agent_sessions::events::{CreateSessionEvents, SessionInputEvent};
 use crate::types::agent_sessions::{RequiredAction, TurnStatus};
 use serde_json::json;
@@ -221,8 +224,15 @@ async fn a_failed_root_hides_the_output_of_subagents_it_left_running() {
         .await
         .unwrap();
     let message = serde_json::from_value(json!({"role":"user", "content":"Parked"})).unwrap();
-    let parked = Either::Left(SessionItem::from_message(message, &child.id).unwrap());
-    handler.store.persist(&root, &child, &[parked], None).await.unwrap();
+    let items = vec![SessionItem::from_message(message, &child.id).unwrap()];
+    // The root's checkpoint at a client-tool wait parks its still-running child with that child's output.
+    let parked = [SubagentTurnOutput { turn: child, items }];
+    let metadata = ResponseMetadata::default();
+    handler
+        .store
+        .persist(&root, &turn, &[], &metadata, &parked)
+        .await
+        .unwrap();
     let (_, revision) = handler.current("owner", &session.id).await.unwrap();
     session.status = SessionStatus::Failed;
     turn.status = TurnStatus::Failed;
@@ -289,4 +299,57 @@ async fn waiting_session(handler: &AgentSessionHandler, history_store: Option<&s
     let channel = handler.runtime.channel(&session.id, 1024 * 1024);
     handler.append_input("owner", &turn, calls, &channel).await.unwrap();
     (session, turn)
+}
+
+#[tokio::test]
+async fn early_checkpoint_retains_a_child_wait_until_completion() {
+    let handler = AgentSessionHandler::new(AgentStore::new(
+        create_pool_with_schema(Some("sqlite::memory:")).await.unwrap(),
+    ));
+    let (session, turn) = waiting_session(&handler, None).await;
+    let identity = SessionTurnIdentity {
+        tenant_id: "owner".into(),
+        session_id: session.id.clone(),
+        turn_id: turn.id,
+        agent_id: turn.agent_id,
+    };
+    let mut run = SessionAgentRun::new(identity, handler.clone(), [].into_iter())
+        .await
+        .unwrap();
+    let root = AgentIdentity::root();
+    let child = AgentTurnKey {
+        agent: root.child("worker").unwrap(),
+        turn: AgentTurnId::new(),
+    };
+    run.created(&root, &child, "worker".into()).await.unwrap();
+    let call = run
+        .start_call(
+            &child.agent,
+            &AgentCommand::Wait(WaitAgent { timeout_ms: 30_000 }),
+            None,
+            "wait_child",
+            "test-model",
+            None,
+        )
+        .unwrap();
+    run.item(&call, 0, child.clone());
+    let mut items = BTreeMap::from([(0, call)]);
+    let failures = HashMap::new();
+    let checkpoint = run.checkpoint(&mut items, &failures).unwrap();
+    assert!(
+        checkpoint[0].items.is_empty(),
+        "An unfinished wait still belongs to the coordinator"
+    );
+    let completed = run
+        .finish_call("wait_child", false, &mut items)
+        .expect("The wait can still complete");
+    run.item(&completed, 1, child);
+    items.insert(1, completed);
+    let checkpoint = run.checkpoint(&mut items, &failures).unwrap();
+    assert_eq!(checkpoint[0].items.len(), 1);
+    let item = serde_json::to_value(&checkpoint[0].items[0]).unwrap();
+    assert_eq!(item["type"], "wait_for_subagents_call");
+    assert_eq!(item["status"], "completed");
+    assert!(run.checkpoint(&mut items, &failures).unwrap()[0].items.is_empty());
+    discard_session(&handler, &session).await;
 }

@@ -180,7 +180,10 @@ impl<'a> SingleAgentRun<'a> {
                         accumulate_usage(&mut self.usage, Some(usage));
                     }
                 }
-                RoundDecision::Done | RoundDecision::RequiresClientAction | RoundDecision::UpstreamTerminal => {
+                RoundDecision::Done
+                | RoundDecision::RequiresClientAction
+                | RoundDecision::UpstreamFailed
+                | RoundDecision::UpstreamIncomplete => {
                     self.output.append(&mut payload.output);
                 }
             }
@@ -286,6 +289,7 @@ async fn run_blocking(
     let (mut pipeline, mut payload, tool_search_metadata) =
         execute_prepared(ctx, tool_search_state, exec_ctx, auth, relay, cancellation).await?;
     let failures = mem::take(&mut pipeline.tool_failures);
+    let subagents = mem::take(&mut pipeline.subagent_turns);
     let (ctx, _) = pipeline.into_parts();
 
     let output = match target {
@@ -294,7 +298,7 @@ async fn run_blocking(
             TurnOutput::Background(&payload, run)
         }
         TurnTarget::Response => TurnOutput::Response(&payload),
-        TurnTarget::AgentSession(identity, _) => TurnOutput::AgentSession(&payload, identity, &failures),
+        TurnTarget::AgentSession(identity, _) => TurnOutput::AgentSession(&payload, identity, &failures, &subagents),
     };
     Box::pin(persist(ctx, output, tool_search_metadata, exec_ctx)).await?;
 

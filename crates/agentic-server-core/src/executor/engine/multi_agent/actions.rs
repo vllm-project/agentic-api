@@ -36,7 +36,7 @@ impl MultiAgentRun {
                     AgentCommand::Send(task) | AgentCommand::Followup(task) => {
                         self.target(&turn.agent, &task.target).ok()
                     }
-                    AgentCommand::Interrupt(task) => self.target(&turn.agent, &task.target).ok(),
+                    AgentCommand::Interrupt(task) => self.interrupt_target(&turn.agent, &task.target).ok(),
                     _ => None,
                 };
                 let request = &self.contexts[&turn.agent].request;
@@ -272,10 +272,7 @@ impl MultiAgentRun {
         task: AgentTarget,
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<Option<CollaborationResult>> {
-        let target = self.target(&turn.agent, &task.target)?;
-        if target == turn.agent {
-            return Err(invalid("an agent cannot interrupt itself"));
-        }
+        let target = self.interrupt_target(&turn.agent, &task.target)?;
         let agent = self.registry.get(&target).expect("target was resolved");
         let previous_status = listing_status(agent.state, self.contexts[&target].stored.final_answer.as_deref());
         let key = AgentTurnKey {
@@ -284,8 +281,8 @@ impl MultiAgentRun {
         };
         if self.tasks.has_turn(&key) {
             // Sessions interrupts child work immediately; its child transcript has no live client stream.
-            // Responses and the presented Sessions root finish the owned boundary to preserve emitted items.
-            if self.session.is_some() && !target.is_root() {
+            // Responses finishes the owned boundary to preserve emitted items.
+            if self.session.is_some() {
                 self.tasks.interrupt(&key);
             }
             self.interrupted.insert(key);
@@ -316,6 +313,18 @@ impl MultiAgentRun {
                 .map_err(registry_error)?;
         }
         Ok(Some(CollaborationResult::Interrupted { previous_status }))
+    }
+
+    /// Sessions accepts only spawned subagents as interrupt targets, matching the recorded provider contract.
+    fn interrupt_target(&self, caller: &AgentIdentity, target: &str) -> ExecutorResult<AgentIdentity> {
+        let target = self.target(caller, target)?;
+        if target == *caller {
+            return Err(invalid("an agent cannot interrupt itself"));
+        }
+        if self.session.is_some() && target.is_root() {
+            return Err(invalid("root is not a spawned agent"));
+        }
+        Ok(target)
     }
 
     pub(super) fn check_admission(&self) -> ExecutorResult<()> {

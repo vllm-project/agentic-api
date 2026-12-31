@@ -40,7 +40,7 @@ GROUPS = {
     "multi-agent-lifecycle": ("multi-agent-validation", "multi-agent-summary", "multi-agent-subagents", "multi-agent", "multi-agent-stream", "multi-agent-limits", "multi-agent-history", "multi-agent-inputs", "multi-agent-history-store"),
     "multi-agent-client-actions": ("multi-agent-client-concurrent", "multi-agent-client-wait", "multi-agent-client-child-first", "multi-agent-client-child-first-error", "multi-agent-cancel-tool"),
     "multi-agent-tools": ("multi-agent-tools", "multi-agent-tool-error", "multi-agent-deferred-tools"),
-    "multi-agent-coordination": ("multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target"),
+    "multi-agent-coordination": ("multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-nested", "multi-agent-interrupt", "multi-agent-invalid-target", "multi-agent-interrupt-queued", "multi-agent-interrupt-root", "multi-agent-child-publication"),
 }
 SCENARIO_GROUP = {scenario: group for group, scenarios in GROUPS.items() for scenario in scenarios}
 MULTI_AGENT_SCENARIOS = tuple(scenario for scenario, group in SCENARIO_GROUP.items() if group.startswith("multi-agent-"))
@@ -219,6 +219,87 @@ def validate_wait_lifecycle(events, items):
             raise RuntimeError(f"Wait {item_id} changed its public address")
 
 
+def validate_queued_interrupt(items, child_items):
+    """Require the recorded queue-before-interrupt order and an actual child reply afterward."""
+    sends = [(index, item) for index, item in enumerate(items) if item["type"] == "send_subagent_input_call"]
+    interrupts = [(index, item) for index, item in enumerate(items) if item["type"] == "interrupt_subagent_call"]
+    if not sends or not interrupts:
+        raise RuntimeError("Model did not queue a task before interrupting")
+    sent_at, sent = sends[0]
+    interrupted_at, interrupted = interrupts[0]
+    if sent_at >= interrupted_at or sent["recipient_agent_id"] != interrupted["recipient_agent_id"]:
+        raise RuntimeError("The queued task must precede interruption of the same worker")
+    if sent["status"] != "completed" or interrupted["status"] != "completed":
+        raise RuntimeError("Queue and interrupt calls must complete")
+    if not any(item.get("role") == "assistant" and item.get("status") == "completed"
+               and any("QUEUED" in part.get("text", "") for part in item.get("content", []))
+               for item in child_items):
+        raise RuntimeError("The worker did not answer its queued task after interruption")
+
+
+def validate_child_publication(before, items, turn, after):
+    if before["status"] != "in_progress" or after["status"] != "in_progress":
+        raise RuntimeError("The root must still be generating when the child's result becomes visible")
+    if turn["status"] != "completed" or not any(
+            item.get("role") == "assistant" and item.get("status") == "completed"
+            and any("CHILD_DONE" in part.get("text", "") for part in item.get("content", []))
+            for item in items["data"]):
+        raise RuntimeError("The completed child's answer must be visible before the root finishes")
+
+
+def multi_agent_child_publication(client, direct, model):
+    """Observe a completed child while its parent is still producing a long answer."""
+    body = creation(model)
+    body["agent"]["multi_agent"] = {"enabled": True}
+    body["agent"]["instructions"] = "Follow the assigned tasks exactly. Do not abbreviate the root task."
+    body["input"] = "Create one worker with fork_turns none. Its entire task is: reply exactly CHILD_DONE. Immediately after creation returns, you yourself must spell out the integers from 1 through 1000 in English, one per line. Do not call any more tools or wait for the worker. Do not delegate the counting. Complete the counting even if the worker finishes."
+    created = send(client, "publication-create", "POST", json=body)
+    created.raise_for_status()
+    path = f"{PATH}/{created.json()['id']}"
+    with ExitStack() as cleanup:
+        cleanup.callback(lambda: send(client, "publication-delete", "DELETE", path).raise_for_status())
+        deadline = time.monotonic() + 120
+        answer = child = None
+        while time.monotonic() < deadline:
+            parent = direct.get(path)
+            parent.raise_for_status()
+            children = direct.get(path + "/subagents")
+            children.raise_for_status()
+            for candidate in children.json()["data"]:
+                history = direct.get(path + "/subagents/" + candidate["id"] + "/items")
+                history.raise_for_status()
+                answer = next((item for item in history.json()["data"] if item.get("role") == "assistant"
+                               and item.get("status") == "completed"
+                               and any("CHILD_DONE" in part.get("text", "") for part in item.get("content", []))), None)
+                if answer:
+                    child = candidate["id"]
+                    break
+            if answer or parent.json()["status"] != "in_progress":
+                break
+            time.sleep(0.3)
+        before = send(client, "publication-parent-before", "GET", path)
+        before.raise_for_status()
+        send(client, "publication-subagents", "GET", path + "/subagents").raise_for_status()
+        if not answer:
+            raise RuntimeError("No completed child answer became visible while the root was running")
+        child_path = path + "/subagents/" + child + "/items"
+        items = send(client, "publication-child-items", "GET", child_path, params={"order": "asc"})
+        items.raise_for_status()
+        turn = send(client, "publication-child-turn", "GET", path + "/turns/" + answer["turn_id"])
+        turn.raise_for_status()
+        after = send(client, "publication-parent-after", "GET", path)
+        after.raise_for_status()
+        validate_child_publication(before.json(), items.json(), turn.json(), after.json())
+        send(client, "publication-cancel", "POST", path + "/events", json={"events": [{"type": "agent.session.input.cancel"}]}).raise_for_status()
+        wait_idle(direct, created.json()["id"])
+        final = send(client, "publication-child-after-cancel", "GET", child_path, params={"order": "asc"})
+        final.raise_for_status()
+        if final.json() != items.json():
+            raise RuntimeError("Cancelling the root changed the completed child's history")
+        send(client, "publication-root-items", "GET", path + "/items", params={"order": "asc"}).raise_for_status()
+        send(client, "publication-final-parent", "GET", path).raise_for_status()
+
+
 def multi_agent(client, direct, model, scenario):
     """Delegate a bounded task and capture the public coordination and child history."""
     stream = scenario not in ("multi-agent", "multi-agent-subagents")
@@ -246,6 +327,10 @@ def multi_agent(client, direct, model, scenario):
         body["input"] = "Create a worker subagent to spell out the numbers 1 through 1000. Immediately interrupt that worker while it is running. Then send the same worker a follow-up task to reply with STOPPED and wait for it. Do not create a second worker. Report its final reply."
     if scenario == "multi-agent-invalid-target":
         body["input"] = "Test error recovery: first try sending the message hello to the nonexistent subagent subagent_00000000000000000000000000000000; also attempt to interrupt that nonexistent subagent. Actually invoke both tools and report their errors. Then create a real worker to compute 17 * 19, wait for it, and report its result."
+    if scenario == "multi-agent-interrupt-queued":
+        body["input"] = "Create a worker subagent to spell out the numbers 1 through 1000. While it is still running, send it a follow-up task asking it to reply QUEUED, then immediately interrupt it. Do not send anything else. Wait for the worker, then report every reply it gave."
+    if scenario == "multi-agent-interrupt-root":
+        body["input"] = "Create one subagent and instruct it to call its interrupt tool on the root agent /root, then report the exact tool result to you. Wait for that subagent and report what it said."
     if scenario == "multi-agent-deferred-tools":
         body["agent"]["tools"] = [
             {"type": "function", "name": "delayed_weather", "description": "Get deferred weather for a city.", "defer_loading": True, "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}},
@@ -338,11 +423,12 @@ def multi_agent(client, direct, model, scenario):
             for label, params in (("ascending", {"order":"asc"}), ("page", {"limit":1}), ("after", {"after":next(iter(subagents))}), ("unknown", {"unknown":"x"}), ("bad-cursor", {"after":"subagent_missing"}), ("bad-limit", {"limit":"bad"}), ("zero-limit", {"limit":0}), ("bad-order", {"order":"bad"})):
                 send(client, "multi-list-" + label, "GET", path + "/subagents", params=params)
             send(client, "multi-list-missing-session", "GET", PATH + "/sess_missing/subagents")
-        child_types = set()
+        child_types, child_history = set(), []
         for index, subagent in enumerate(sorted(subagents)):
             child_items = send(client, f"multi-created-child-{index}-items", "GET", path + "/subagents/" + subagent + "/items", params={"order": "asc"})
             child_items.raise_for_status()
             child_types.update(item["type"] for item in child_items.json()["data"])
+            child_history.extend(child_items.json()["data"])
             if scenario == "multi-agent-history":
                 child_history_edges(client, direct, model, path, subagent, child_items.json()["data"])
             for child_turn in dict.fromkeys(item["turn_id"] for item in child_items.json()["data"]):
@@ -375,6 +461,11 @@ def multi_agent(client, direct, model, scenario):
             raise RuntimeError(f"Mixed tool scenario was not exercised: root={item_types}, children={child_types}")
         if scenario == "multi-agent-deferred-tools" and not any(item.get("name") == "delayed_weather" for item in items.json()["data"]):
             raise RuntimeError("Root did not load and call the deferred function")
+        if scenario == "multi-agent-interrupt-queued":
+            validate_queued_interrupt(items.json()["data"], child_history)
+        # OpenAI rejects an interrupt that targets the root with this tool result and records no call item.
+        if scenario == "multi-agent-interrupt-root" and ("not a spawned agent" not in json.dumps(child_history) or "interrupt_subagent_call" in child_types):
+            raise RuntimeError(f"Root interrupt was not rejected as OpenAI records it: children={child_types}")
         if scenario == "multi-agent-interrupt" and "interrupt_subagent_call" not in item_types:
             raise RuntimeError("Model did not exercise interruption")
         turns = send(client, "multi-turns", "GET", path + "/turns", params={"order": "asc", "limit": 100})
@@ -2217,6 +2308,8 @@ def main():
                     multi_agent_history_store(client, direct, model)
                 elif name in ["multi-agent-cancel", "multi-agent-cancel-wait", "multi-agent-cancel-tool"]:
                     multi_agent_cancel(client, direct, model, wait=name == "multi-agent-cancel-wait", tool=name == "multi-agent-cancel-tool")
+                elif name == "multi-agent-child-publication":
+                    multi_agent_child_publication(client, direct, model)
                 elif name in MULTI_AGENT_SCENARIOS:
                     multi_agent(client, direct, model, name)
                 elif name == "tools-cancel":

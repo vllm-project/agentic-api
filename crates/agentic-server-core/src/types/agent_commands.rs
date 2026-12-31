@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::io::MultiAgentAction;
-use crate::utils::common::deserialize_from_str;
+use crate::utils::common::{deserialize_from_str, serialize_to_string};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,6 +83,22 @@ pub enum CollaborationResult {
     Listing { agents: Vec<AgentListing> },
     Wait { message: String, timed_out: bool },
     Error { error: String },
+}
+
+impl CollaborationResult {
+    /// The text this result returns to the calling model. A wait that ends with no mail returns nothing.
+    ///
+    /// # Errors
+    /// Returns an error if the result cannot be serialized.
+    pub(crate) fn text(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::Wait {
+                message,
+                timed_out: false,
+            } if message.is_empty() => Ok(String::new()),
+            result => serialize_to_string(result),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

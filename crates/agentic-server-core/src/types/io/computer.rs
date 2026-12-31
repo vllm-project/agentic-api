@@ -30,6 +30,7 @@ impl From<MessageStatus> for ComputerCallStatus {
         match status {
             MessageStatus::InProgress => Self::InProgress,
             MessageStatus::Completed => Self::Completed,
+            MessageStatus::Incomplete => Self::Incomplete,
         }
     }
 }

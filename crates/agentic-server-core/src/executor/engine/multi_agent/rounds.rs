@@ -2,6 +2,7 @@ use super::super::{
     accumulate_usage,
     agent_turn::{AgentTurn, RoundDecision, RoundResult},
 };
+use crate::executor::modes::agent_sessions::multi_agent::SessionAgentRun;
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
     multi_agent::{
@@ -20,12 +21,14 @@ use crate::types::{
     request_response::IncompleteDetails,
     tools::ToolSearchStatus,
 };
-use std::borrow::Cow;
+use futures::future::OptionFuture;
 use std::collections::HashMap;
 use std::mem;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The error `OpenAI` records when a subagent's client tool call cannot be answered.
 const DYNAMIC_TOOL_FAILURE: &str = "Dynamic tool call failed";
+const FAILED_ROUND_CALL: &str = "Model response failed before the call ran";
 
 use super::{
     CompletedRound, CompletedWork, MAX_RUN_ROUNDS, MultiAgentRun, call_error, invalid, mail_input, registry_error,
@@ -83,10 +86,13 @@ impl MultiAgentRun {
                 )?
             {
                 context.compacting = true;
+                // Automatic summaries perform inference and share the same child-only limit as normal rounds.
+                let slot = self.subagent_slot(&turn);
                 let exec = exec.clone();
                 let auth = pipeline.upstream_headers().cloned();
                 self.tasks
                     .spawn_turn(turn.clone(), async move {
+                        let _slot = slot.await?;
                         plan.execute(&exec, auth).await.map(CompletedWork::Compaction)
                     })
                     .map_err(|error| invalid(&error.to_string()))?;
@@ -126,8 +132,10 @@ impl MultiAgentRun {
         };
         let ctx = RequestContext::fresh(request.clone(), request, self.payload.id.clone());
         // Round tasks present through the response owner's relay, never the client queue.
-        let streaming = pipeline.is_streaming();
-        let relay = if streaming {
+        let relay = if self.session.is_some() && !turn.agent.is_root() {
+            // Keep token frames local; the parent relay presents completed hosted-function results.
+            StreamRelay::hidden()
+        } else if pipeline.is_streaming() {
             let sink = AgentFrameSink {
                 agent: turn.agent.clone(),
                 round: self.rounds,
@@ -152,8 +160,10 @@ impl MultiAgentRun {
         };
         let exec = exec.clone();
         let budget = self.budget.clone();
+        let slot = self.subagent_slot(turn);
         self.tasks
             .spawn_turn(turn.clone(), async move {
+                let _slot = slot.await?;
                 if refresh_tools {
                     execution.refresh_tools(&mut agent, &exec, &budget).await?;
                 }
@@ -180,6 +190,20 @@ impl MultiAgentRun {
         self.rounds += 1;
         self.round_counter.begin_round();
         Ok(())
+    }
+
+    /// A session's own permit covers its root; its hidden subagents wait for shared inference slots.
+    fn subagent_slot(
+        &self,
+        turn: &AgentTurnKey,
+    ) -> impl Future<Output = ExecutorResult<Option<OwnedSemaphorePermit>>> + use<> {
+        let slots = self
+            .session
+            .as_ref()
+            .filter(|_| !turn.agent.is_root())
+            .map(SessionAgentRun::subagent_rounds);
+        let acquire = OptionFuture::from(slots.map(Semaphore::acquire_owned));
+        async move { acquire.await.transpose().map_err(|_| invalid("session shutdown")) }
     }
 
     pub(super) async fn complete(
@@ -262,6 +286,10 @@ impl MultiAgentRun {
             request,
             tool_search,
         } = completed;
+        let admitted = !matches!(decision, RoundDecision::UpstreamFailed);
+        if !admitted {
+            reject_failed_round_calls(&mut payload.output, &mut pipeline.tool_failures);
+        }
         if let Some(session) = &mut self.session {
             session.usage(turn, payload.usage);
             if turn.agent.is_root() {
@@ -279,22 +307,15 @@ impl MultiAgentRun {
         self.registry
             .set_phase(turn, AgentPhase::Runnable)
             .map_err(registry_error)?;
-        let context = self
-            .contexts
+        self.contexts
             .get_mut(&turn.agent)
-            .expect("completed work has a canonical context");
-        context.execution = execution;
-        context.stored.history = request.input.input_items().map(Cow::into_owned).collect();
-        context.stored.history.append(&mut context.inputs_during_round);
-        context.generation += 1;
-        context.request = request;
-        context.tool_search = tool_search;
-        context.discovery_dirty = false;
-        if let Some(state) = context.tool_search.clone() {
-            context.stored.loaded_tools = state.into_public_metadata().loaded_tools;
-        }
-        context.stored.rounds += 1;
-        let client_calls = self.register_client_calls(turn, &payload.output, &mut pipeline.tool_failures)?;
+            .expect("completed work has a canonical context")
+            .finish_round(execution, request, tool_search);
+        let client_calls = if admitted {
+            self.register_client_calls(turn, &payload.output, &mut pipeline.tool_failures)?
+        } else {
+            RegisteredClientCalls::default()
+        };
         let has_client_calls = client_calls.synchronous;
         let (collaboration, final_answer) = self
             .publish_round_output(
@@ -312,7 +333,10 @@ impl MultiAgentRun {
         }
         if has_client_calls {
             self.park_client_calls(turn, pipeline).await?;
-        } else if matches!(decision, RoundDecision::UpstreamTerminal | RoundDecision::Incomplete(_)) {
+        } else if matches!(
+            decision,
+            RoundDecision::UpstreamFailed | RoundDecision::UpstreamIncomplete | RoundDecision::Incomplete(_)
+        ) {
             if turn.agent.is_root() {
                 self.payload.status = payload.status;
                 self.payload.error = payload.error;
@@ -446,9 +470,64 @@ impl MultiAgentRun {
     }
 }
 
+/// A failed round ran no tools and admits no calls: collaboration actions, which are never presented,
+/// are dropped, and every other call, raw or native, stays in public output as `incomplete`, so no client runs it.
+fn reject_failed_round_calls(output: &mut Vec<OutputItem>, tool_failures: &mut HashMap<String, String>) {
+    output.retain(|item| {
+        !matches!(item, OutputItem::FunctionCall(call) if MultiAgentAction::from_tool_name(&call.name).is_some())
+    });
+    for item in output.iter_mut() {
+        if let Some(call_id) = item.mark_call_incomplete() {
+            tool_failures.insert(call_id.to_owned(), FAILED_ROUND_CALL.into());
+        }
+    }
+}
+
 /// The kinds of client calls one round registered.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(super) struct RegisteredClientCalls {
     pub(super) synchronous: bool,
     pub(super) asynchronous: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_round_marks_every_client_call_incomplete_and_drops_collaboration() {
+        let mut output: Vec<OutputItem> = serde_json::from_value(serde_json::json!([
+            {"type":"function_call", "id":"fc_spawn", "call_id":"call_spawn", "name":"spawn_agent",
+                "arguments":"{}", "status":"completed"},
+            {"type":"function_call", "id":"fc_1", "call_id":"call_function", "name":"get_weather",
+                "arguments":"{}", "status":"completed"},
+            {"type":"custom_tool_call", "id":"ctc_1", "call_id":"call_custom", "name":"patch",
+                "input":"x", "status":"completed"},
+            {"type":"shell_call", "id":"sh_1", "call_id":"call_shell", "action":{"commands":["ls"]},
+                "status":"completed"},
+            {"type":"computer_call", "id":"cu_1", "call_id":"call_computer", "actions":[],
+                "pending_safety_checks":[], "status":"completed"},
+            {"type":"tool_search_call", "id":"ts_1", "call_id":"call_search", "execution":"client",
+                "arguments":{}, "status":"completed"}
+        ]))
+        .unwrap();
+        let mut failures = HashMap::new();
+        reject_failed_round_calls(&mut output, &mut failures);
+        let output = serde_json::to_value(&output).unwrap();
+        let output = output.as_array().unwrap();
+        assert_eq!(output.len(), 5, "the collaboration action is dropped: {output:?}");
+        assert!(output.iter().all(|item| item["status"] == "incomplete"), "{output:?}");
+        let mut failed: Vec<_> = failures.keys().map(String::as_str).collect();
+        failed.sort_unstable();
+        assert_eq!(
+            failed,
+            [
+                "call_computer",
+                "call_custom",
+                "call_function",
+                "call_search",
+                "call_shell"
+            ]
+        );
+    }
 }
