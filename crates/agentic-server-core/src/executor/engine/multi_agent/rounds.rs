@@ -285,12 +285,12 @@ impl MultiAgentRun {
             request,
             tool_search,
         } = completed;
-        if !turn.agent.is_root() && matches!(payload.status.as_str(), "error" | "failed") {
-            // Failed rounds never admitted calls to model history. Keep their other output on the
-            // normal terminal path so already-streamed text finishes and the root can continue.
-            payload
-                .output
-                .retain(|item| !matches!(item, OutputItem::FunctionCall(_)));
+        if matches!(decision, RoundDecision::UpstreamTerminal) {
+            // Failed inference admits no calls. Already-presented client calls still need their
+            // normal terminal publication; hidden calls must not start new work or public items.
+            payload.output.retain(|item| {
+                !matches!(item, OutputItem::FunctionCall(_)) || pipeline.relay().has_live_agent_item(&turn.agent, item)
+            });
         }
         if let Some(session) = &mut self.session {
             session.usage(turn, payload.usage);
@@ -324,7 +324,7 @@ impl MultiAgentRun {
             context.stored.loaded_tools = state.into_public_metadata().loaded_tools;
         }
         context.stored.rounds += 1;
-        let client_calls = self.register_client_calls(turn, &payload.output, &mut pipeline.tool_failures)?;
+        let client_calls = self.register_client_calls(turn, &decision, &payload.output, &mut pipeline.tool_failures)?;
         let has_client_calls = client_calls.synchronous;
         let (collaboration, final_answer) = self
             .publish_round_output(
@@ -378,15 +378,20 @@ impl MultiAgentRun {
         Ok(())
     }
 
-    /// Registers this round's client calls for output routing. A synchronous call makes the agent
-    /// wait for client outputs; an async call does not. A hidden session subagent has no client to
+    /// Registers admitted client calls for output routing; failed inference admits no new work.
+    /// A synchronous call makes the agent wait for client outputs; an async call does not.
+    /// A hidden session subagent has no client to
     /// answer a function call, so the call fails at once, as `OpenAI` records a failed dynamic tool call.
     pub(super) fn register_client_calls(
         &mut self,
         turn: &AgentTurnKey,
+        decision: &RoundDecision,
         output: &[OutputItem],
         tool_failures: &mut HashMap<String, String>,
     ) -> ExecutorResult<RegisteredClientCalls> {
+        if matches!(decision, RoundDecision::UpstreamTerminal) {
+            return Ok(RegisteredClientCalls::default());
+        }
         let hidden = self.session.is_some() && !turn.agent.is_root();
         let context = &self.contexts[&turn.agent];
         let mut registrations = Vec::new();
@@ -477,7 +482,7 @@ impl MultiAgentRun {
 }
 
 /// The kinds of client calls one round registered.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(super) struct RegisteredClientCalls {
     pub(super) synchronous: bool,
     pub(super) asynchronous: bool,

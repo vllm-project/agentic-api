@@ -55,6 +55,14 @@ impl StreamRelay {
         self.presents_agent(agent.as_str()) && self.projection.has_live_items(agent)
     }
 
+    /// Whether this item has already started its public lifecycle and still needs completion.
+    pub(in crate::executor) fn has_live_agent_item(&self, agent: &AgentIdentity, item: &OutputItem) -> bool {
+        self.presents_agent(agent.as_str())
+            && item
+                .id()
+                .is_some_and(|id| self.projection.contains_item(agent.as_str(), id))
+    }
+
     pub(in crate::executor) async fn accept_agent_frame(
         &mut self,
         source: &AgentRoundId,
