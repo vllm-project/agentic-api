@@ -27,6 +27,42 @@ fn sse(reply: MockResponse) -> Response {
     ([("content-type", "text/event-stream")], body).into_response()
 }
 
+/// Answers a non-streaming request with the scripted stream folded into its terminal response.
+fn reply(request: &Value, reply: MockResponse) -> Response {
+    if request["stream"] != false {
+        return sse(reply);
+    }
+    let MockResponse::Sse(body) = reply else {
+        panic!("scripted SSE response")
+    };
+    let mut items = BTreeMap::<u64, Value>::new();
+    let mut response = Value::Null;
+    for event in body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter(|line| *line != "[DONE]")
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+    {
+        let index = event["output_index"].as_u64().unwrap_or_default();
+        match event["type"].as_str() {
+            Some("response.output_item.added" | "response.output_item.done") => {
+                items.insert(index, event["item"].clone());
+            }
+            Some("response.output_text.delta") => {
+                let item = items.get_mut(&index).unwrap();
+                item["status"] = json!("completed");
+                item["content"] = json!([{"type":"output_text", "text":event["delta"], "annotations":[]}]);
+            }
+            Some("response.completed" | "response.failed" | "response.incomplete") => {
+                response = event["response"].clone();
+            }
+            _ => {}
+        }
+    }
+    response["output"] = items.into_values().collect();
+    Json(response).into_response()
+}
+
 fn root_reply(round: usize, task: &str) -> MockResponse {
     match round {
         0 => collaboration(
@@ -540,6 +576,11 @@ async fn failed_root_retires_a_checkpointed_child_wait_before_continuation() {
 }
 
 fn failed_response(reply: MockResponse) -> MockResponse {
+    terminal_response(reply, "failed")
+}
+
+/// Rewrites a scripted completion as a `failed` or `incomplete` upstream terminal.
+fn terminal_response(reply: MockResponse, status: &str) -> MockResponse {
     let MockResponse::Sse(body) = reply else { unreachable!() };
     let body = body
         .lines()
@@ -548,15 +589,91 @@ fn failed_response(reply: MockResponse) -> MockResponse {
         .fold(String::new(), |mut body, line| {
             let mut event: Value = serde_json::from_str(line).unwrap();
             if event["type"] == "response.completed" {
-                event["type"] = json!("response.failed");
-                event["response"]["status"] = json!("failed");
-                event["response"]["error"] = json!({"code":"server_error", "message":"Injected inference failure"});
+                event["type"] = json!(format!("response.{status}"));
+                event["response"]["status"] = json!(status);
+                if status == "failed" {
+                    event["response"]["error"] = json!({"code":"server_error", "message":"Injected inference failure"});
+                } else {
+                    event["response"]["incomplete_details"] = json!({"reason":"max_output_tokens"});
+                }
                 event["response"]["usage"] = json!({"input_tokens":11, "output_tokens":2, "total_tokens":13});
             }
             writeln!(body, "data: {event}\n").unwrap();
             body
         });
     MockResponse::Sse(body)
+}
+
+/// An incomplete round already ran its tools and recorded its calls, so the calls stay admitted.
+#[tokio::test]
+async fn incomplete_child_round_keeps_its_client_call_pending() {
+    for stream in [true, false] {
+        let roots = Arc::new(AtomicUsize::new(0));
+        let router = Router::new().route(
+            "/v1/responses",
+            post(move |Json(request): Json<Value>| {
+                let roots = Arc::clone(&roots);
+                async move {
+                    let scripted = if request["input"].to_string().contains("You are a subagent") {
+                        terminal_response(function_response(), "incomplete")
+                    } else {
+                        root_reply(roots.fetch_add(1, Ordering::SeqCst), "Do work")
+                    };
+                    reply(&request, scripted)
+                }
+            }),
+        );
+        let (model, upstream) = spawn_model(router).await;
+        let (state, directory) = stored_state(&model).await;
+        let (url, server) = spawn_gateway(state).await;
+        let pool = create_pool_with_schema(Some(&format!(
+            "sqlite://{}",
+            directory.path().join("sessions.db").display()
+        )))
+        .await
+        .unwrap();
+        let body = client()
+            .post(format!("{url}/v1/responses"))
+            .json(&json!({"model":"test-model", "input":"Delegate work", "stream":stream,
+                "tools":[{"type":"function", "name":"get_weather", "parameters":{"type":"object"}}],
+                "multi_agent":{"enabled":true}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let completed = if stream {
+            assert_complete_response_items(&support::named_sse_events(body.lines())).clone()
+        } else {
+            serde_json::from_str(&body).unwrap()
+        };
+        let call = completed["output"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["call_id"] == "call_weather")
+            .unwrap();
+        assert_eq!(call["agent"]["agent_name"], "/root/worker");
+        let id = completed["id"].as_str().unwrap();
+        let tree = ResponseStore::new(pool)
+            .get(id)
+            .await
+            .unwrap()
+            .metadata
+            .multi_agent_tree
+            .unwrap();
+        assert!(
+            tree.client_calls
+                .iter()
+                .any(|call| call.call_id.as_str() == "call_weather"),
+            "{tree:?}"
+        );
+        server.abort();
+        upstream.abort();
+    }
 }
 
 #[tokio::test]
@@ -659,7 +776,7 @@ fn assert_complete_response_items(events: &[Value]) -> &Value {
 
 #[tokio::test]
 async fn responses_failed_child_terminal_finishes_public_items_and_allows_continuation() {
-    for function_call in [false, true] {
+    for (function_call, stream) in [(false, true), (true, true), (true, false)] {
         let roots = Arc::new(AtomicUsize::new(0));
         let children = Arc::new(AtomicUsize::new(0));
         let router = Router::new().route(
@@ -668,7 +785,7 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
                 let roots = Arc::clone(&roots);
                 let children = Arc::clone(&children);
                 async move {
-                    sse(if request["input"].to_string().contains("You are a subagent") {
+                    let scripted = if request["input"].to_string().contains("You are a subagent") {
                         if children.fetch_add(1, Ordering::SeqCst) == 0 {
                             failed_response(if function_call {
                                 function_response()
@@ -681,7 +798,8 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
                         }
                     } else {
                         root_reply(roots.fetch_add(1, Ordering::SeqCst), "Do work")
-                    })
+                    };
+                    reply(&request, scripted)
                 }
             }),
         );
@@ -696,11 +814,11 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
         .unwrap();
         let store = ResponseStore::new(pool);
         let client = client();
-        let mut request = json!({"model":"test-model", "input":"Delegate work", "stream":true,
+        let mut request = json!({"model":"test-model", "input":"Delegate work", "stream":stream,
             "tools":[{"type":"function", "name":"get_weather", "parameters":{"type":"object"}}],
             "multi_agent":{"enabled":true}});
         for (turn, expected) in ["Child text before failure", "Child recovered"].into_iter().enumerate() {
-            let stream = client
+            let body = client
                 .post(format!("{url}/v1/responses"))
                 .json(&request)
                 .send()
@@ -711,8 +829,16 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
                 .text()
                 .await
                 .unwrap();
-            let events = support::named_sse_events(stream.lines());
-            let completed = assert_complete_response_items(&events);
+            let events = if stream {
+                support::named_sse_events(body.lines())
+            } else {
+                Vec::new()
+            };
+            let completed = if stream {
+                assert_complete_response_items(&events).clone()
+            } else {
+                serde_json::from_str(&body).unwrap()
+            };
             let output = completed["output"].as_array().unwrap();
             if turn == 0 {
                 assert_eq!(completed["usage"]["input_tokens"], 11);
@@ -722,10 +848,11 @@ async fn responses_failed_child_terminal_finishes_public_items_and_allows_contin
                 assert_eq!(call["arguments"], r#"{"city":"Paris"}"#);
                 assert_eq!(call["agent"]["agent_name"], "/root/worker");
                 assert!(
-                    events
-                        .iter()
-                        .any(|event| event["type"] == "response.function_call_arguments.delta"
-                            && event["delta"] == r#"{"city":"Paris"}"#)
+                    !stream
+                        || events
+                            .iter()
+                            .any(|event| event["type"] == "response.function_call_arguments.delta"
+                                && event["delta"] == r#"{"city":"Paris"}"#)
                 );
             } else {
                 assert!(output.iter().any(|item| item["content"][0]["text"] == expected));

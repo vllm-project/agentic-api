@@ -30,7 +30,10 @@ impl SourceProjection {
             .indexes
             .get(source)
             .is_some_and(|indexes| indexes.contains_key(&local))
-            || self.contains_item(source.agent.as_str(), id)
+            || self
+                .items
+                .get(source.agent.as_str())
+                .is_some_and(|items| items.contains_key(id))
         {
             return Err(ExecutorError::StreamError(
                 "duplicate source presentation address".into(),
@@ -53,16 +56,12 @@ impl SourceProjection {
             .ok_or_else(|| ExecutorError::StreamError("source event has no public index".into()))
     }
 
-    pub fn contains_item(&self, agent: &str, id: &str) -> bool {
-        self.items.get(agent).is_some_and(|items| items.contains_key(id))
-    }
-
     pub fn take_item(&mut self, agent: &str, id: &str) -> Option<usize> {
         self.items.get_mut(agent)?.remove(id)
     }
 
     pub fn start_item(&mut self, agent: &str, id: &str) -> ExecutorResult<usize> {
-        if self.contains_item(agent, id) {
+        if self.items.get(agent).is_some_and(|items| items.contains_key(id)) {
             return Err(ExecutorError::StreamError(
                 "duplicate source presentation address".into(),
             ));

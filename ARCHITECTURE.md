@@ -722,9 +722,9 @@ At a client-tool continuation, one item-metadata query restores the root and unf
 cursors, including pending output. Rebuilding the relay therefore preserves indexes within the same public turn.
 Child text, MCP and web-search streams remain hidden, and complete transcripts remain available through the child
 history routes. A failed child response retains reported usage and finishes its other public output through the
-normal terminal path. A Responses client call already presented before failure receives its matching completion
-and remains in public output, without becoming pending work or entering model history. Unpresented calls stay
-hidden. An upstream
+normal terminal path. A failed round ran no tools, so it admits no calls: its collaboration actions are dropped,
+and its client calls stay in public output, streamed or not, as failed calls that never become pending work or
+enter model history. An upstream
 disconnect in a hidden child stream fails only that child; Responses still fails the response if a disconnect
 leaves a publicly presented child item unfinished. The tree checkpoint holds
 every agent's inference context, including shared per-agent compaction, so multi-agent sessions store

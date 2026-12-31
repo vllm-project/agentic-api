@@ -47,9 +47,12 @@ pub(super) enum RoundDecision {
     /// The round cap was hit before the model stopped requesting tools. The
     /// response is returned with `status: "incomplete"` rather than as an error.
     Incomplete(String),
-    /// The provider returned a failed or incomplete response. Preserve its
-    /// status and details, and do not start another inference round.
-    UpstreamTerminal,
+    /// The provider returned a failed response before any tool ran. Preserve its
+    /// status and error; the round admits no calls and starts no further round.
+    UpstreamFailed,
+    /// The provider returned an incomplete response after this round's tools ran.
+    /// Preserve its status and details, and do not start another inference round.
+    UpstreamIncomplete,
 }
 
 /// One inference round and its tool work, before public response finalization.
@@ -281,7 +284,7 @@ impl<'a> AgentTurn<'a> {
             relay.release_deferred(Release::All, ctx).await?;
             return Ok(RoundResult {
                 payload,
-                decision: RoundDecision::UpstreamTerminal,
+                decision: RoundDecision::UpstreamFailed,
             });
         }
 
@@ -363,7 +366,7 @@ impl<'a> AgentTurn<'a> {
             payload.incomplete_details = None;
             RoundDecision::RequiresClientAction
         } else if payload.status == "incomplete" {
-            RoundDecision::UpstreamTerminal
+            RoundDecision::UpstreamIncomplete
         } else if self.pipeline.steering_requested()
             && !client_calls.synchronous
             && (!gateway_results.is_empty() || client_calls.asynchronous)

@@ -180,7 +180,10 @@ impl<'a> SingleAgentRun<'a> {
                         accumulate_usage(&mut self.usage, Some(usage));
                     }
                 }
-                RoundDecision::Done | RoundDecision::RequiresClientAction | RoundDecision::UpstreamTerminal => {
+                RoundDecision::Done
+                | RoundDecision::RequiresClientAction
+                | RoundDecision::UpstreamFailed
+                | RoundDecision::UpstreamIncomplete => {
                     self.output.append(&mut payload.output);
                 }
             }
