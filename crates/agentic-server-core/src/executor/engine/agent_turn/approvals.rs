@@ -36,12 +36,12 @@ impl AgentTurn<'_> {
         )
         .with_metrics(&self.exec_ctx.metrics)
         .with_approvals(&approved);
-        let (request, relay) = self.pipeline.parts_mut();
-        if !calls.is_empty() && relay.is_live() {
-            let started = ResponseShell::from(&*request).payload("in_progress");
+        if !calls.is_empty() && self.pipeline.relay_mut().is_live() {
+            let started = ResponseShell::started(self.pipeline);
+            let relay = self.pipeline.relay_mut();
             relay.start_response(&started, &self.registry).await?;
         }
-        let results = emit_calls_in_order(&scheduler, response_budget, relay).await?;
+        let results = emit_calls_in_order(&scheduler, response_budget, self.pipeline.relay_mut()).await?;
         let output = public_output_items(&calls, false, &self.registry, &results)?;
         if self.tool_call_budget.has_refused() {
             self.pipeline.withhold_builtin_tools();

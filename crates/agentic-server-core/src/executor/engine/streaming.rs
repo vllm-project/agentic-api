@@ -23,6 +23,7 @@ use crate::tool::{ToolError, ToolSearchMetadata, ToolSearchState};
 use crate::types::io::OutputItem;
 use crate::types::io::output::McpListTools;
 use crate::types::request_response::ResponsePayload;
+use crate::types::tools::ResponsesTool;
 use crate::utils::common::serialize_to_value;
 use crate::utils::common::utcnow_str;
 use async_stream::stream;
@@ -269,18 +270,31 @@ impl From<&RequestContext> for ResponseShell {
     fn from(ctx: &RequestContext) -> Self {
         let mut payload = ctx.response_shell(ctx.enriched_request.model.clone(), "failed");
         payload.instructions.clone_from(&ctx.original_request.instructions);
-        // The public declarations, stripped of credentials and discovery details, as every lifecycle frame echoes them.
-        payload.tools = ctx.original_request.tools.clone().map(|mut tools| {
-            for tool in &mut tools {
-                tool.sanitize_for_persistence();
-            }
-            tools
-        });
+        payload.tools = public_declarations(ctx.original_request.tools.clone());
         Self(payload)
     }
 }
 
+/// The declarations stripped of credentials and discovery details, as every lifecycle frame echoes them.
+fn public_declarations(tools: Option<Vec<ResponsesTool>>) -> Option<Vec<ResponsesTool>> {
+    tools.map(|mut tools| {
+        for tool in &mut tools {
+            tool.sanitize_for_persistence();
+        }
+        tools
+    })
+}
+
 impl ResponseShell {
+    /// The response as it starts before its first inference round. It echoes what the start events of the round would:
+    /// the resolved tools and the public selector, also when the request inherits them.
+    pub(super) fn started(agent: &AgentPipeline) -> ResponsePayload {
+        let mut payload = Self::from(&agent.request).payload("in_progress");
+        payload.tools = public_declarations(agent.response_tools());
+        payload.tool_choice = agent.request.public_tool_choice().cloned();
+        payload
+    }
+
     pub(super) fn failed_payload(&self, error: &ExecutorError) -> ResponsePayload {
         let mut payload = self.payload("failed");
         payload.error = Some(error.failed_response_error());

@@ -374,6 +374,11 @@ async fn send(
     assert_eq!(last["type"], "response.completed", "{last}");
     let response = last["response"].clone();
     assert_items_streamed(&events, response["output"].as_array().unwrap());
+    for start in &events[..2] {
+        for field in ["tools", "tool_choice"] {
+            assert_eq!(start["response"][field], response[field], "{}: {field}", start["type"]);
+        }
+    }
     Ok((events, response))
 }
 
@@ -1018,7 +1023,8 @@ async fn a_stream_asks_for_approval_in_place_of_the_call() {
 }
 
 /// The stream of an answer starts with the approved call, which names its request in every item event. The model's own
-/// start events, which come after the call has run, are not repeated.
+/// start events, which come after the call has run, are not repeated. The gateway's start events echo the same settings:
+/// here the tools that the answer inherits, and its own selector.
 #[tokio::test]
 async fn a_stream_starts_with_the_approved_call() {
     let model = vec![
@@ -1030,6 +1036,7 @@ async fn a_stream_starts_with_the_approved_call() {
     let request = approval_requests(&first)[0];
     let mut second = chat.request(Some(&first.id), &json!([answer(request, true)]));
     second.stream = true;
+    second.tool_choice = Some(serde_json::from_value(json!("none")).unwrap());
     let (events, response) = send(&chat.fixture, second).await.unwrap();
     assert_eq!(
         told(&events)[..9],
@@ -1049,6 +1056,8 @@ async fn a_stream_starts_with_the_approved_call() {
         assert_eq!(event["item"]["approval_request_id"], json!(request.id));
     }
     assert_eq!(events[0]["response"]["id"], response["id"]);
+    assert_eq!(events[0]["response"]["tools"][0]["server_label"], "records");
+    assert_eq!(events[0]["response"]["tool_choice"], "none");
     assert_eq!(chat.records.calls().await, [ran("update_record", "A")]);
 }
 

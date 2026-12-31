@@ -43,15 +43,9 @@ fn translation_context(registry: &ToolRegistry, agent: &AgentPipeline) -> Transl
     .with_response_metadata(
         registry.namespace_map().cloned(),
         registry.custom_tool_map().cloned(),
-        state
-            .filter(|state| state.is_active())
-            .map(ToolSearchState::public_response_tools)
-            .or_else(|| {
-                // Use the resolved declarations, including inherited tools when the client
-                // omitted `tools`. Lowering creates separate UpstreamRequest schemas;
-                // response metadata sanitization removes private MCP discovery/auth fields.
-                agent.request.enriched_request.tools.clone()
-            }),
+        // Lowering creates separate UpstreamRequest schemas; response metadata sanitization
+        // removes private MCP discovery/auth fields.
+        agent.response_tools(),
         agent.request.public_tool_choice().cloned(),
     )
     .with_request_fields(&agent.request.original_request)
