@@ -12,7 +12,7 @@ use crate::executor::modes::agent_sessions::runtime::SessionChannel;
 use crate::executor::modes::agent_sessions::{AgentSessionHandler, SessionResult};
 use crate::executor::multi_agent::PendingClientCalls;
 use crate::storage::ResponseMetadata;
-use crate::types::agent::AgentTurnKey;
+use crate::types::agent::{AgentIdentity, AgentTurnKey};
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::{
     RequiredAction, SessionEventData, SessionItem, SessionStatus, SessionTurn, SubagentTurnOutput,
@@ -30,13 +30,14 @@ impl SessionAgentRun {
         tree: StoredTreeSnapshot,
     ) -> SessionResult<(SessionTurn, Vec<RequiredAction>)> {
         let turn = self.handler.execution_turn(&self.identity).await?;
+        let root = AgentIdentity::root();
         let indexes: Vec<_> = items
             .iter()
             // Unfinished calls still belong to the coordinator until it publishes their completion.
             .filter(|(_, item)| !call_started(item))
             .filter_map(|(index, item)| {
                 item.agent()
-                    .is_some_and(|agent| agent.agent_name == "/root")
+                    .is_some_and(|agent| agent.agent_name == root.as_str())
                     .then_some(*index)
             })
             .collect();
@@ -107,13 +108,16 @@ impl SessionAgentRun {
         items: &mut BTreeMap<usize, OutputItem>,
         failures: &HashMap<String, String>,
     ) -> ExecutorResult<Vec<SubagentTurnOutput>> {
-        let turns = mem::take(&mut self.turns);
-        for (key, turn) in &turns {
-            // Persistence owns a snapshot; active turns can still receive usage and completion afterward.
-            let output = self.output(key, turn.clone(), items, failures)?;
+        // Persistence owns a snapshot; active turns can still receive usage and completion afterward.
+        let active: Vec<_> = self
+            .turns
+            .iter()
+            .map(|(key, turn)| (key.clone(), turn.clone()))
+            .collect();
+        for (key, turn) in active {
+            let output = self.output(&key, turn, items, failures)?;
             self.finished.push(output);
         }
-        self.turns = turns;
         Ok(mem::take(&mut self.finished))
     }
 

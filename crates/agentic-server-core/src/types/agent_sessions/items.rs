@@ -26,6 +26,12 @@ pub struct SessionItem {
 }
 
 impl SessionItem {
+    /// Records a gateway tool failure on this call or its result.
+    pub(crate) fn fail_with(&mut self, error: &str) {
+        self.failed = true;
+        self.tool_error = Some(error.to_owned());
+    }
+
     /// The `function_call_output` a client tool result adds. A failed result carries its error, or a generic one.
     ///
     /// # Errors

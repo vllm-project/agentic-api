@@ -357,7 +357,7 @@ impl AgentSessionHandler {
             .ok_or_else(|| ExecutorError::InvalidRequest("session_id is required for agent rehydration".into()))?;
         let (mut checkpoint, items, status) = self.store.rehydrate(session_id).await?;
         if let Some(tree) = &mut checkpoint.metadata.multi_agent_tree {
-            multi_agent::SessionAgentRun::restore_terminal_turn(tree, status);
+            multi_agent::SessionAgentRun::restore_terminal_turn(tree, status)?;
         }
         let answered = SessionItem::answered_calls(&items);
         if let Some(tree) = &checkpoint.metadata.multi_agent_tree {
@@ -440,8 +440,7 @@ impl AgentSessionHandler {
                 match SessionItem::from_canonical(item.clone(), turn)? {
                     Some(mut public) => {
                         if let Some(error) = error {
-                            public.failed = true;
-                            public.tool_error = Some(error.clone());
+                            public.fail_with(error);
                         }
                         Ok(Either::Left(public))
                     }

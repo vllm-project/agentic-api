@@ -3,7 +3,10 @@ use crate::executor::modes::agent_sessions::multi_agent::call_started;
 
 use crate::executor::{
     error::{ExecutorError, ExecutorResult},
-    multi_agent::{AgentPhase, AgentState, RegistryError, collaboration::attribution},
+    multi_agent::{
+        AgentPhase, AgentState, RegistryError,
+        collaboration::{attribution, call_output},
+    },
     pipeline::AgentPipeline,
     relay::{AgentFrame, AgentRoundId},
     response_budget::RetainedSize,
@@ -11,14 +14,13 @@ use crate::executor::{
 use crate::types::{
     agent::{AgentCompletion, AgentIdentity, AgentTurnKey},
     agent_commands::CollaborationResult,
-    event::MessageStatus,
     io::output::{MessagePhase, OutputTextContent},
     io::{
-        AgentMessage, AgentMessageContent, FunctionToolResultMessage, InputItem, MultiAgentAction,
-        MultiAgentCallOutput, MultiAgentCallOutputContent, OutputItem, OutputMessageContent, ToolCallOutput,
+        AgentMessage, AgentMessageContent, InputItem, MultiAgentAction, MultiAgentCallOutput,
+        MultiAgentCallOutputContent, OutputItem, OutputMessageContent,
     },
 };
-use crate::utils::common::{serialize_to_string, uuid7_str};
+use crate::utils::common::uuid7_str;
 
 use super::{MultiAgentRun, invalid, now_ms, registry_error};
 
@@ -81,25 +83,18 @@ impl MultiAgentRun {
         pipeline: &mut AgentPipeline,
     ) -> ExecutorResult<()> {
         let failed = matches!(&result, Some(CollaborationResult::Error { .. }));
-        let text = match result {
-            Some(CollaborationResult::Wait {
-                message,
-                timed_out: false,
-            }) if message.is_empty() => String::new(),
-            Some(result) => serialize_to_string(&result).map_err(ExecutorError::JsonError)?,
-            None => String::new(),
-        };
+        let text = result
+            .as_ref()
+            .map(CollaborationResult::text)
+            .transpose()
+            .map_err(ExecutorError::JsonError)?
+            .unwrap_or_default();
         self.contexts
             .get_mut(&turn.agent)
             .expect("caller exists")
             .stored
             .history
-            .push(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                id: Some(uuid7_str("fc_")),
-                status: Some(MessageStatus::Completed),
-                call_id: call_id.clone(),
-                output: ToolCallOutput::Text(text.clone()),
-            }));
+            .push(call_output(call_id.clone(), text.clone()));
         if let Some(session) = &mut self.session {
             if let Some(item) = session.finish_call(&call_id, failed, &mut self.completed_items) {
                 self.publish(item, pipeline).await?;

@@ -10,9 +10,13 @@ use std::sync::OnceLock;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::types::agent::AgentIdentity;
 use crate::types::agent_commands::AgentCommand;
-use crate::types::io::{AgentAttribution, FunctionTool, FunctionToolType, MultiAgentAction};
+use crate::types::event::MessageStatus;
+use crate::types::io::{
+    AgentAttribution, FunctionTool, FunctionToolResultMessage, FunctionToolType, InputItem, MultiAgentAction,
+    ToolCallOutput,
+};
 use crate::types::request_response::UpstreamTool;
-use crate::utils::common::serialize_to_string;
+use crate::utils::common::{serialize_to_string, uuid7_str};
 
 pub(in crate::executor) fn attribution(identity: &AgentIdentity) -> AgentAttribution {
     AgentAttribution {
@@ -243,6 +247,16 @@ impl TranscriptSealer {
 
 fn crypto_error() -> ExecutorError {
     ExecutorError::StreamError("could not seal the multi-agent transcript".into())
+}
+
+/// The model-context output of a collaboration call.
+pub(crate) fn call_output(call_id: String, text: String) -> InputItem {
+    InputItem::FunctionCallOutput(FunctionToolResultMessage {
+        id: Some(uuid7_str("fc_")),
+        status: Some(MessageStatus::Completed),
+        call_id,
+        output: ToolCallOutput::Text(text),
+    })
 }
 
 #[cfg(test)]

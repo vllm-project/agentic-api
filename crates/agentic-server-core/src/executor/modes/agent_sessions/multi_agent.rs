@@ -12,18 +12,18 @@ use super::SessionResult;
 use super::runtime::SessionChannel;
 use super::{AgentSessionHandler, SessionError};
 use crate::executor::multi_agent::PendingClientCalls;
-use crate::executor::multi_agent::collaboration::attribution;
+use crate::executor::multi_agent::collaboration::{attribution, call_output};
 use crate::executor::multi_agent::{AgentRegistry, AgentState};
 use crate::executor::{ExecutorError, ExecutorResult};
 use crate::types::agent::{AgentCompletion, AgentIdentity, AgentTurnKey};
-use crate::types::agent_commands::AgentCommand;
+use crate::types::agent_commands::{AgentCommand, CollaborationResult};
 use crate::types::agent_sessions::items::execution_id;
 use crate::types::agent_sessions::{
     SessionEventData, SessionItem, SessionStatus, SessionSubagent, SessionTurn, SessionTurnIdentity, SubagentStatus,
     SubagentTurnOutput, TurnError, TurnStatus,
 };
 use crate::types::agent_tree::StoredTreeSnapshot;
-use crate::types::io::input::{FunctionToolResultMessage, SearchHistory};
+use crate::types::io::input::SearchHistory;
 use crate::types::io::{
     AgentSessionCall, CreateSubagent, GatewayCallStatus, InOutItem, InputItem, InterruptSubagent, OutputItem,
     ResponseUsage, SendSubagentInput, WaitForSubagents,
@@ -102,27 +102,28 @@ impl SessionAgentRun {
     /// Cancellation or recovery can close a parked turn after its execution checkpoint was saved.
     /// Rehydration takes that terminal decision from the owning session turn, so a child cannot resume
     /// merely because the earlier checkpoint still describes it as waiting.
-    pub(super) fn restore_terminal_turn(tree: &mut StoredTreeSnapshot, status: Option<TurnStatus>) {
+    pub(super) fn restore_terminal_turn(
+        tree: &mut StoredTreeSnapshot,
+        status: Option<TurnStatus>,
+    ) -> ExecutorResult<()> {
         let state = match status {
             Some(TurnStatus::Cancelled) => AgentState::Interrupted,
             Some(TurnStatus::Failed) => AgentState::Failed,
-            _ => return,
+            _ => return Ok(()),
         };
+        let ended = CollaborationResult::Error {
+            error: "Session turn ended before the wait completed.".into(),
+        }
+        .text()?;
         for agent in &mut tree.agents {
             if matches!(agent.state, AgentState::Active(_)) {
                 agent.state = state;
                 if let Some(wait) = agent.wait.take() {
-                    agent
-                        .history
-                        .push(InputItem::FunctionCallOutput(FunctionToolResultMessage {
-                            id: None,
-                            status: None,
-                            call_id: wait.call_id,
-                            output: "Session turn ended before the wait completed.".into(),
-                        }));
+                    agent.history.push(call_output(wait.call_id, ended.clone()));
                 }
             }
         }
+        Ok(())
     }
 
     pub(crate) async fn new(

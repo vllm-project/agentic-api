@@ -141,22 +141,39 @@ fn emit_item(
     if function && let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut item.data {
         call.status = MessageStatus::InProgress;
     }
-    let event = if added {
-        SessionEventData::ItemAdded {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
+    channel.emit(item_event(
+        &identity.session_id,
+        &identity.turn_id,
+        output_index,
+        item,
+        !added,
+    ))
+}
+
+/// One item lifecycle event addressed to a session turn.
+fn item_event(
+    session_id: &str,
+    turn_id: &str,
+    output_index: Option<u32>,
+    item: SessionItem,
+    done: bool,
+) -> SessionEventData {
+    let (session_id, turn_id) = (session_id.to_owned(), turn_id.to_owned());
+    if done {
+        SessionEventData::ItemDone {
+            session_id,
+            turn_id,
             output_index,
             item,
         }
     } else {
-        SessionEventData::ItemDone {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
+        SessionEventData::ItemAdded {
+            session_id,
+            turn_id,
             output_index,
             item,
         }
-    };
-    channel.emit(event)
+    }
 }
 
 fn text_event(frame: &EventFrame, identity: &SessionTurnIdentity, output_index: u32) -> Option<SessionEventData> {
@@ -357,39 +374,20 @@ impl StreamRelay {
         let mut result = SessionItem::from_canonical(result.clone(), &turn.id)
             .map_err(|error| ExecutorError::StreamError(error.to_string()))?
             .ok_or_else(missing_item)?;
-        for item in [&mut call, &mut result] {
-            if let Some(error) = error {
-                item.failed = true;
-                item.tool_error = Some(error.to_owned());
-            }
-        }
         let mut started = call.clone();
-        started.failed = false;
-        started.tool_error = None;
         if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut started.data {
             call.status = MessageStatus::InProgress;
         }
-        for event in [
-            SessionEventData::ItemAdded {
-                session_id: turn.session_id.clone(),
-                turn_id: turn.id.clone(),
-                output_index: None,
-                item: started,
-            },
-            SessionEventData::ItemDone {
-                session_id: turn.session_id.clone(),
-                turn_id: turn.id.clone(),
-                output_index: Some(output_index),
-                item: call,
-            },
-            SessionEventData::ItemAdded {
-                session_id: turn.session_id.clone(),
-                turn_id: turn.id.clone(),
-                output_index: None,
-                item: result,
-            },
+        if let Some(error) = error {
+            call.fail_with(error);
+            result.fail_with(error);
+        }
+        for (output_index, item, done) in [
+            (None, started, false),
+            (Some(output_index), call, true),
+            (None, result, false),
         ] {
-            session.event(event)?;
+            session.event(item_event(&turn.session_id, &turn.id, output_index, item, done))?;
         }
         Ok(())
     }
@@ -414,14 +412,16 @@ impl StreamRelay {
         let mut call = SessionItem::from_output(OutputItem::FunctionCall(call.clone()), &identity.turn_id)
             .map_err(|error| ExecutorError::StreamError(error.to_string()))?
             .ok_or_else(missing_item)?;
-        call.failed = error.is_some();
-        call.tool_error = error.map(str::to_owned);
-        session.channel.emit(SessionEventData::ItemDone {
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
-            output_index: Some(checked_index(index)?),
-            item: call,
-        })?;
-        Ok(())
+        if let Some(error) = error {
+            call.fail_with(error);
+        }
+        let output_index = Some(checked_index(index)?);
+        session.channel.emit(item_event(
+            &identity.session_id,
+            &identity.turn_id,
+            output_index,
+            call,
+            true,
+        ))
     }
 }
