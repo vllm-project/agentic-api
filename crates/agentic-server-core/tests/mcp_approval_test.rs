@@ -8,74 +8,16 @@ use agentic_core::executor::{ExecuteRequest, ExecutorError};
 use agentic_core::types::conversations::ConversationMetadata;
 use agentic_core::types::io::{ItemOrder, ItemPage, McpApprovalRequest, McpCall, McpCallStatus, OutputItem};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
-use axum::Router;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 
 mod support;
 
+use support::mcp::Records;
 use support::replay::{IdPairs, remap_ids};
 
 const READ: &str = "mcp__records__read_record";
 const UPDATE: &str = "mcp__records__update_record";
-
-/// A stateless MCP server that keeps the calls it ran, as `[tool, arguments]`.
-struct Records {
-    url: String,
-    calls: Arc<Mutex<Vec<Value>>>,
-}
-
-impl Records {
-    async fn spawn(tools: &[&str]) -> Self {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let ran = Arc::clone(&calls);
-        let schema = json!({"type": "object", "properties": {}});
-        let tools: Vec<_> = tools
-            .iter()
-            .map(|name| json!({"name": name, "inputSchema": schema}))
-            .collect();
-        let app = Router::new().route(
-            "/mcp",
-            post(move |axum::Json(request): axum::Json<Value>| {
-                let (ran, tools) = (Arc::clone(&ran), tools.clone());
-                async move {
-                    let id = request["id"].clone();
-                    if id.is_null() {
-                        return StatusCode::ACCEPTED.into_response();
-                    }
-                    let result = match request["method"].as_str().unwrap() {
-                        "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "records", "version": "0"}}),
-                        "tools/list" => json!({"tools": tools}),
-                        "tools/call" => {
-                            let params = &request["params"];
-                            ran.lock().await.push(json!([params["name"], params["arguments"]]));
-                            let text = format!("done: {}", params["arguments"]["record"]);
-                            json!({"content": [{"type": "text", "text": text}], "isError": false})
-                        }
-                        other => panic!("unexpected MCP operation {other}"),
-                    };
-                    axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, calls }
-    }
-
-    async fn calls(&self) -> Vec<Value> {
-        self.calls.lock().await.clone()
-    }
-
-    fn tool(&self, require_approval: &Value) -> Value {
-        json!({"type": "mcp", "server_label": "records", "server_url": self.url, "require_approval": require_approval})
-    }
-}
 
 /// How a later request reaches the response it resumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +50,7 @@ impl Chat {
             None
         };
         Self {
-            tools: json!([records.tool(&require_approval)]),
+            tools: json!([records.tool("records", &require_approval)]),
             fixture,
             records,
             conversation,
@@ -830,7 +772,7 @@ async fn an_approved_tool_must_still_be_available() {
     let first = chat.send(None, &json!("Update record A.")).await;
     let input = json!([answer(approval_requests(&first)[0], true)]);
     let mut narrowed = chat.request(Some(&first.id), &input);
-    let mut tool = chat.records.tool(&json!("always"));
+    let mut tool = chat.records.tool("records", &json!("always"));
     tool["allowed_tools"] = json!(["read_record"]);
     narrowed.tools = Some(serde_json::from_value(json!([tool])).unwrap());
     chat.refuses(

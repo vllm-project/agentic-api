@@ -1,0 +1,1269 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      input:
+      - type: message
+        role: user
+        content: 'Call web_search with exactly this query: the lighthouse keeper climbed
+          the spiral stairs every evening at dusk to light the lamp and watched the
+          fishing boats come home past the long grey rocks while the wind carried
+          the smell of salt and rain over the harbour /no_think'
+      stream: true
+      tools:
+      - type: function
+        name: web_search
+        description: Search the public web for current information and return structured
+          web and news results.
+        parameters:
+          type: object
+          properties:
+            query:
+              type: string
+              description: The natural language web search query.
+            queries:
+              type: array
+              items:
+                type: string
+              minItems: 1
+              maxItems: 5
+              description: Multiple independent search queries to run in parallel,
+                instead of a single query.
+            count:
+              type: integer
+              description: Maximum results per section, from 1 to 100.
+            freshness:
+              type: string
+              description: 'Optional recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD.'
+            country:
+              type: string
+              description: Optional ISO 3166-1 alpha-2 country code.
+            language:
+              type: string
+              description: Optional BCP 47 language code.
+            include_domains:
+              type: array
+              items:
+                type: string
+              description: Optional strict allowlist of domains.
+            exclude_domains:
+              type: array
+              items:
+                type: string
+              description: Optional domain blocklist.
+          anyOf:
+          - required:
+            - query
+          - required:
+            - queries
+        strict: false
+      tool_choice: required
+      max_output_tokens: 40
+      parallel_tool_calls: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: web_search/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"response":{"id":"resp_96d8b824161cb637","created_at":1798740376,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":0,"type":"response.created"}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"response":{"id":"resp_96d8b824161cb637","created_at":1798740376,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":1,"type":"response.in_progress"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"rs_91b3696293436475","summary":[],"type":"reasoning","content":null,"encrypted_content":null,"status":"in_progress"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_91b3696293436475","output_index":0,"part":{"text":"","type":"reasoning_text"},"sequence_number":3,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"rs_91b3696293436475","output_index":0,"sequence_number":4,"type":"response.reasoning_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_91b3696293436475","output_index":0,"sequence_number":5,"text":"\n\n","type":"response.reasoning_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_91b3696293436475","output_index":0,"part":{"text":"\n\n","type":"reasoning_text"},"sequence_number":6,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"rs_91b3696293436475","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"arguments":"","call_id":"chatcmpl-tool-8698034e925a94b5","name":"web_search","type":"function_call","id":"fc_917646b3a30950cc","namespace":null,"status":"in_progress"},"output_index":1,"sequence_number":8,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"{\"","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":9,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"query","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":10,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"\":","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":11,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" \"","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":12,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"the","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":13,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" l","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":14,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"ighthouse","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":15,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" keeper","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":16,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" climbed","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":17,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" the","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":18,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" spiral","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":19,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" stairs","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":20,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" every","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":21,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" evening","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":22,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" at","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":23,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" dusk","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":24,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" to","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":25,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" light","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":26,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" the","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":27,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" lamp","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":28,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" and","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":29,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" watched","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":30,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" the","item_id":"fc_917646b3a30950cc","output_index":1,"sequence_number":31,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.done
+
+      '
+    - 'data: {"arguments":"{\"query\": \"the lighthouse keeper climbed the spiral
+      stairs every evening at dusk to light the lamp and watched the","item_id":"fc_917646b3a30950cc","name":"web_search","output_index":1,"sequence_number":32,"type":"response.function_call_arguments.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"arguments":"{\"query\": \"the lighthouse keeper climbed the
+      spiral stairs every evening at dusk to light the lamp and watched the","call_id":"chatcmpl-tool-8698034e925a94b5","name":"web_search","type":"function_call","id":"fc_917646b3a30950cc","namespace":null,"status":"incomplete"},"output_index":1,"sequence_number":33,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"response":{"id":"resp_96d8b824161cb637","created_at":1798740376,"incomplete_details":{"reason":"max_output_tokens"},"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[{"id":"rs_91b3696293436475","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},{"arguments":"{\"query\":
+      \"the lighthouse keeper climbed the spiral stairs every evening at dusk to light
+      the lamp and watched the","call_id":"chatcmpl-tool-8698034e925a94b5","name":"web_search","type":"function_call","id":"fc_917646b3a30950cc","namespace":null,"status":"incomplete"}],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"incomplete","text":null,"top_logprobs":null,"truncation":"disabled","usage":{"input_tokens":464,"input_tokens_details":{"cached_tokens":384,"cache_write_tokens":64,"input_tokens_per_turn":[],"cached_tokens_per_turn":[]},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":1,"tool_output_tokens":0,"output_tokens_per_turn":[],"tool_output_tokens_per_turn":[]},"total_tokens":504},"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":34,"type":"response.incomplete"}
+
+      '
+    - '
+
+      '
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      input:
+      - type: message
+        role: user
+        content: 'Call web_search with exactly this query: the lighthouse keeper climbed
+          the spiral stairs every evening at dusk to light the lamp and watched the
+          fishing boats come home past the long grey rocks while the wind carried
+          the smell of salt and rain over the harbour /no_think'
+      - type: reasoning
+        id: rs_91b3696293436475
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+        status: completed
+      - type: function_call
+        call_id: ws_917646b3a30950cc
+        name: web_search
+        arguments: '{"queries":[""]}'
+        status: completed
+      - type: function_call_output
+        status: completed
+        call_id: ws_917646b3a30950cc
+        output: '{"query":"","queries":[""],"results":{"web":[],"news":[]}}'
+      - type: message
+        role: user
+        content: Never mind. Reply with only OK. /no_think
+      stream: true
+      tools:
+      - type: function
+        name: web_search
+        description: Search the public web for current information and return structured
+          web and news results.
+        parameters:
+          type: object
+          properties:
+            query:
+              type: string
+              description: The natural language web search query.
+            queries:
+              type: array
+              items:
+                type: string
+              minItems: 1
+              maxItems: 5
+              description: Multiple independent search queries to run in parallel,
+                instead of a single query.
+            count:
+              type: integer
+              description: Maximum results per section, from 1 to 100.
+            freshness:
+              type: string
+              description: 'Optional recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD.'
+            country:
+              type: string
+              description: Optional ISO 3166-1 alpha-2 country code.
+            language:
+              type: string
+              description: Optional BCP 47 language code.
+            include_domains:
+              type: array
+              items:
+                type: string
+              description: Optional strict allowlist of domains.
+            exclude_domains:
+              type: array
+              items:
+                type: string
+              description: Optional domain blocklist.
+          anyOf:
+          - required:
+            - query
+          - required:
+            - queries
+        strict: false
+      parallel_tool_calls: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: web_search/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"response":{"id":"resp_801dead006bf03e7","created_at":1798740376,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":15856,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":0,"type":"response.created"}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"response":{"id":"resp_801dead006bf03e7","created_at":1798740376,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":15856,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":1,"type":"response.in_progress"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"rs_a29618802689447f","summary":[],"type":"reasoning","content":null,"encrypted_content":null,"status":"in_progress"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_a29618802689447f","output_index":0,"part":{"text":"","type":"reasoning_text"},"sequence_number":3,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"rs_a29618802689447f","output_index":0,"sequence_number":4,"type":"response.reasoning_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_a29618802689447f","output_index":0,"sequence_number":5,"text":"\n\n","type":"response.reasoning_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_a29618802689447f","output_index":0,"part":{"text":"\n\n","type":"reasoning_text"},"sequence_number":6,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"rs_a29618802689447f","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"msg_aa27347a9d9748bb","content":[],"role":"assistant","status":"in_progress","type":"message","phase":null},"output_index":1,"sequence_number":8,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_aa27347a9d9748bb","output_index":1,"part":{"annotations":[],"text":"","type":"output_text","logprobs":[]},"sequence_number":9,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"msg_aa27347a9d9748bb","logprobs":[],"output_index":1,"sequence_number":10,"type":"response.output_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"OK","item_id":"msg_aa27347a9d9748bb","logprobs":[],"output_index":1,"sequence_number":11,"type":"response.output_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_aa27347a9d9748bb","logprobs":[],"output_index":1,"sequence_number":12,"text":"\n\nOK","type":"response.output_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_aa27347a9d9748bb","output_index":1,"part":{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null},"sequence_number":13,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"msg_aa27347a9d9748bb","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null}],"role":"assistant","status":"completed","type":"message","phase":null},"output_index":1,"sequence_number":14,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"response":{"id":"resp_801dead006bf03e7","created_at":1798740376,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[{"id":"rs_a29618802689447f","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},{"id":"msg_aa27347a9d9748bb","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null}],"role":"assistant","status":"completed","type":"message","phase":null}],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"web_search","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The
+      natural language web search query."},"queries":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5,"description":"Multiple
+      independent search queries to run in parallel, instead of a single query."},"count":{"type":"integer","description":"Maximum
+      results per section, from 1 to 100."},"freshness":{"type":"string","description":"Optional
+      recency filter: day, week, month, year, or YYYY-MM-DDtoYYYY-MM-DD."},"country":{"type":"string","description":"Optional
+      ISO 3166-1 alpha-2 country code."},"language":{"type":"string","description":"Optional
+      BCP 47 language code."},"include_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      strict allowlist of domains."},"exclude_domains":{"type":"array","items":{"type":"string"},"description":"Optional
+      domain blocklist."}},"anyOf":[{"required":["query"]},{"required":["queries"]}]},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      the public web for current information and return structured web and news results."}],"top_p":0.95,"background":false,"max_output_tokens":15856,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"completed","text":null,"top_logprobs":null,"truncation":"disabled","usage":{"input_tokens":528,"input_tokens_details":{"cached_tokens":448,"cache_write_tokens":64,"input_tokens_per_turn":[],"cached_tokens_per_turn":[]},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":1,"tool_output_tokens":0,"output_tokens_per_turn":[],"tool_output_tokens_per_turn":[]},"total_tokens":534},"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":15,"type":"response.completed"}
+
+      '
+    - '
+
+      '
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      input:
+      - type: message
+        role: user
+        content: 'Call microsoft_docs_search with exactly this query: the lighthouse
+          keeper climbed the spiral stairs every evening at dusk to light the lamp
+          and watched the fishing boats come home past the long grey rocks while the
+          wind carried the smell of salt and rain over the harbour /no_think'
+      stream: true
+      tools:
+      - type: function
+        name: mcp__microsoft_learn__microsoft_docs_search
+        description: 'Search official Microsoft/Azure documentation to find the most
+          relevant and trustworthy content for a user''s query. This tool returns
+          up to 10 high-quality content chunks (each max 500 tokens), extracted from
+          Microsoft Learn and other official sources. Each result includes the article
+          title, URL, and a self-contained content excerpt optimized for fast retrieval
+          and reasoning. Always use this tool to quickly ground your answers in accurate,
+          first-party Microsoft/Azure knowledge.
+
+
+          ## Follow-up Pattern
+
+          To ensure completeness, use microsoft_docs_fetch when high-value pages are
+          identified by search. The fetch tool complements search by providing the
+          full detail. This is a required step for comprehensive results.'
+        parameters:
+          type: object
+          properties:
+            query:
+              description: a query or topic about Microsoft/Azure products, services,
+                platforms, developer tools, frameworks, or APIs
+              type: string
+              default: null
+        strict: false
+      tool_choice: required
+      max_output_tokens: 40
+      parallel_tool_calls: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: mcp/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"response":{"id":"resp_9a20a8588f801652","created_at":1798740378,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":0,"type":"response.created"}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"response":{"id":"resp_9a20a8588f801652","created_at":1798740378,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":1,"type":"response.in_progress"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"rs_8f7a8ac924539c95","summary":[],"type":"reasoning","content":null,"encrypted_content":null,"status":"in_progress"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_8f7a8ac924539c95","output_index":0,"part":{"text":"","type":"reasoning_text"},"sequence_number":3,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"rs_8f7a8ac924539c95","output_index":0,"sequence_number":4,"type":"response.reasoning_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_8f7a8ac924539c95","output_index":0,"sequence_number":5,"text":"\n\n","type":"response.reasoning_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_8f7a8ac924539c95","output_index":0,"part":{"text":"\n\n","type":"reasoning_text"},"sequence_number":6,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"rs_8f7a8ac924539c95","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"arguments":"","call_id":"chatcmpl-tool-a8b195090a3f65a4","name":"mcp__microsoft_learn__microsoft_docs_search","type":"function_call","id":"fc_a4f294e8db659382","namespace":null,"status":"in_progress"},"output_index":1,"sequence_number":8,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"{\"","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":9,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"query","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":10,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"\":","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":11,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" \"","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":12,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"the","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":13,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" l","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":14,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":"ighthouse","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":15,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" keeper","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":16,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" climbed","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":17,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" the","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":18,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" spiral","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":19,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" stairs","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":20,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" every","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":21,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.delta
+
+      '
+    - 'data: {"delta":" evening","item_id":"fc_a4f294e8db659382","output_index":1,"sequence_number":22,"type":"response.function_call_arguments.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.function_call_arguments.done
+
+      '
+    - 'data: {"arguments":"{\"query\": \"the lighthouse keeper climbed the spiral
+      stairs every evening","item_id":"fc_a4f294e8db659382","name":"mcp__microsoft_learn__microsoft_docs_search","output_index":1,"sequence_number":23,"type":"response.function_call_arguments.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"arguments":"{\"query\": \"the lighthouse keeper climbed the
+      spiral stairs every evening","call_id":"chatcmpl-tool-a8b195090a3f65a4","name":"mcp__microsoft_learn__microsoft_docs_search","type":"function_call","id":"fc_a4f294e8db659382","namespace":null,"status":"incomplete"},"output_index":1,"sequence_number":24,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.incomplete
+
+      '
+    - 'data: {"response":{"id":"resp_9a20a8588f801652","created_at":1798740378,"incomplete_details":{"reason":"max_output_tokens"},"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[{"id":"rs_8f7a8ac924539c95","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},{"arguments":"{\"query\":
+      \"the lighthouse keeper climbed the spiral stairs every evening","call_id":"chatcmpl-tool-a8b195090a3f65a4","name":"mcp__microsoft_learn__microsoft_docs_search","type":"function_call","id":"fc_a4f294e8db659382","namespace":null,"status":"incomplete"}],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"required","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":40,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"incomplete","text":null,"top_logprobs":null,"truncation":"disabled","usage":{"input_tokens":367,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":320,"input_tokens_per_turn":[],"cached_tokens_per_turn":[]},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":1,"tool_output_tokens":0,"output_tokens_per_turn":[],"tool_output_tokens_per_turn":[]},"total_tokens":407},"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":25,"type":"response.incomplete"}
+
+      '
+    - '
+
+      '
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      input:
+      - type: message
+        role: user
+        content: 'Call microsoft_docs_search with exactly this query: the lighthouse
+          keeper climbed the spiral stairs every evening at dusk to light the lamp
+          and watched the fishing boats come home past the long grey rocks while the
+          wind carried the smell of salt and rain over the harbour /no_think'
+      - type: reasoning
+        id: rs_8f7a8ac924539c95
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+        status: completed
+      - type: function_call
+        call_id: mcp_a4f294e8db659382
+        name: mcp__microsoft_learn__microsoft_docs_search
+        arguments: '{"query": "the lighthouse keeper climbed the spiral stairs every
+          evening'
+        status: completed
+      - type: function_call_output
+        status: completed
+        call_id: mcp_a4f294e8db659382
+        output: '{"error":{"type":"mcp_tool_execution_error","content":[{"type":"text","text":"the
+          call was cut off before its arguments were complete","annotations":null,"meta":null}]}}'
+      - type: message
+        role: user
+        content: Never mind. Reply with only OK. /no_think
+      stream: true
+      tools:
+      - type: function
+        name: mcp__microsoft_learn__microsoft_docs_search
+        description: 'Search official Microsoft/Azure documentation to find the most
+          relevant and trustworthy content for a user''s query. This tool returns
+          up to 10 high-quality content chunks (each max 500 tokens), extracted from
+          Microsoft Learn and other official sources. Each result includes the article
+          title, URL, and a self-contained content excerpt optimized for fast retrieval
+          and reasoning. Always use this tool to quickly ground your answers in accurate,
+          first-party Microsoft/Azure knowledge.
+
+
+          ## Follow-up Pattern
+
+          To ensure completeness, use microsoft_docs_fetch when high-value pages are
+          identified by search. The fetch tool complements search by providing the
+          full detail. This is a required step for comprehensive results.'
+        parameters:
+          type: object
+          properties:
+            query:
+              description: a query or topic about Microsoft/Azure products, services,
+                platforms, developer tools, frameworks, or APIs
+              type: string
+              default: null
+        strict: false
+      parallel_tool_calls: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: mcp/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: text/event-stream; charset=utf-8
+    sse:
+    - 'event: response.created
+
+      '
+    - 'data: {"response":{"id":"resp_ba5e74c8999d24d9","created_at":1798740378,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":15924,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":0,"type":"response.created"}
+
+      '
+    - '
+
+      '
+    - 'event: response.in_progress
+
+      '
+    - 'data: {"response":{"id":"resp_ba5e74c8999d24d9","created_at":1798740378,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":15924,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"in_progress","text":null,"top_logprobs":null,"truncation":"disabled","usage":null,"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":1,"type":"response.in_progress"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"rs_95464ff435ba4c8b","summary":[],"type":"reasoning","content":null,"encrypted_content":null,"status":"in_progress"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_95464ff435ba4c8b","output_index":0,"part":{"text":"","type":"reasoning_text"},"sequence_number":3,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"rs_95464ff435ba4c8b","output_index":0,"sequence_number":4,"type":"response.reasoning_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.reasoning_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_95464ff435ba4c8b","output_index":0,"sequence_number":5,"text":"\n\n","type":"response.reasoning_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"rs_95464ff435ba4c8b","output_index":0,"part":{"text":"\n\n","type":"reasoning_text"},"sequence_number":6,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"rs_95464ff435ba4c8b","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.added
+
+      '
+    - 'data: {"item":{"id":"msg_b6dc1e300000ce27","content":[],"role":"assistant","status":"in_progress","type":"message","phase":null},"output_index":1,"sequence_number":8,"type":"response.output_item.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.added
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_b6dc1e300000ce27","output_index":1,"part":{"annotations":[],"text":"","type":"output_text","logprobs":[]},"sequence_number":9,"type":"response.content_part.added"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"\n\n","item_id":"msg_b6dc1e300000ce27","logprobs":[],"output_index":1,"sequence_number":10,"type":"response.output_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.delta
+
+      '
+    - 'data: {"content_index":0,"delta":"OK","item_id":"msg_b6dc1e300000ce27","logprobs":[],"output_index":1,"sequence_number":11,"type":"response.output_text.delta"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_text.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_b6dc1e300000ce27","logprobs":[],"output_index":1,"sequence_number":12,"text":"\n\nOK","type":"response.output_text.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.content_part.done
+
+      '
+    - 'data: {"content_index":0,"item_id":"msg_b6dc1e300000ce27","output_index":1,"part":{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null},"sequence_number":13,"type":"response.content_part.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.output_item.done
+
+      '
+    - 'data: {"item":{"id":"msg_b6dc1e300000ce27","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null}],"role":"assistant","status":"completed","type":"message","phase":null},"output_index":1,"sequence_number":14,"type":"response.output_item.done"}
+
+      '
+    - '
+
+      '
+    - 'event: response.completed
+
+      '
+    - 'data: {"response":{"id":"resp_ba5e74c8999d24d9","created_at":1798740378,"incomplete_details":null,"instructions":null,"metadata":null,"model":"Qwen/Qwen3-30B-A3B-GPTQ-Int4","object":"response","output":[{"id":"rs_95464ff435ba4c8b","summary":[],"type":"reasoning","content":[{"text":"\n\n","type":"reasoning_text"}],"encrypted_content":null,"status":"completed"},{"id":"msg_b6dc1e300000ce27","content":[{"annotations":[],"text":"\n\nOK","type":"output_text","logprobs":null}],"role":"assistant","status":"completed","type":"message","phase":null}],"parallel_tool_calls":false,"temperature":0.6,"tool_choice":"auto","tools":[{"name":"mcp__microsoft_learn__microsoft_docs_search","parameters":{"type":"object","properties":{"query":{"description":"a
+      query or topic about Microsoft/Azure products, services, platforms, developer
+      tools, frameworks, or APIs","type":"string","default":null}}},"strict":false,"type":"function","defer_loading":null,"description":"Search
+      official Microsoft/Azure documentation to find the most relevant and trustworthy
+      content for a user''s query. This tool returns up to 10 high-quality content
+      chunks (each max 500 tokens), extracted from Microsoft Learn and other official
+      sources. Each result includes the article title, URL, and a self-contained content
+      excerpt optimized for fast retrieval and reasoning. Always use this tool to
+      quickly ground your answers in accurate, first-party Microsoft/Azure knowledge.\n\n##
+      Follow-up Pattern\nTo ensure completeness, use microsoft_docs_fetch when high-value
+      pages are identified by search. The fetch tool complements search by providing
+      the full detail. This is a required step for comprehensive results."}],"top_p":0.95,"background":false,"max_output_tokens":15924,"max_tool_calls":null,"previous_response_id":null,"prompt":null,"prompt_cache_options":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":null,"safety_identifier":null,"service_tier":"auto","status":"completed","text":null,"top_logprobs":null,"truncation":"disabled","usage":{"input_tokens":460,"input_tokens_details":{"cached_tokens":320,"cache_write_tokens":128,"input_tokens_per_turn":[],"cached_tokens_per_turn":[]},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":1,"tool_output_tokens":0,"output_tokens_per_turn":[],"tool_output_tokens_per_turn":[]},"total_tokens":466},"user":null,"presence_penalty":0.0,"frequency_penalty":0.0,"kv_transfer_params":null,"ec_transfer_params":null,"input_messages":null,"output_messages":null},"sequence_number":15,"type":"response.completed"}
+
+      '
+    - '
+
+      '

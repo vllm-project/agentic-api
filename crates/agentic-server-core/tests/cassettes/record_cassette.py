@@ -1783,8 +1783,11 @@ CUT_OFF_CASES = {
 }
 
 
-def _record_cut_off(client: httpx.Client, proxy_url: str, model: str, stream: bool) -> None:
-    """Cut a function, custom and shell call and a message off with `max_output_tokens`, continuing each from
+def _record_cut_off(
+    client: httpx.Client, proxy_url: str, model: str, stream: bool, *,
+    cases: dict[str, tuple[dict | None, str]] = CUT_OFF_CASES, max_output_tokens: int = 120,
+) -> None:
+    """Cut the call or message of each case off with `max_output_tokens`, continuing each from
     `previous_response_id` with text only. Every request is labelled in `x-run-id`; a continuation's status is
     recorded, not asserted.
     """
@@ -1797,10 +1800,10 @@ def _record_cut_off(client: httpx.Client, proxy_url: str, model: str, stream: bo
         _, events = _stream_events(client, proxy_url, case, "POST", "/v1/responses", body=body)
         return events[-1].get("response", events[-1]) if events else {}
 
-    for case, (tool, prompt) in CUT_OFF_CASES.items():
+    for case, (tool, prompt) in cases.items():
         tools = {"tools": [tool]} if tool else {}
         forced = {"tool_choice": "required"} if tool else {}
-        response = respond(f"{case}/cut-off", prompt, max_output_tokens=120, **tools, **forced)
+        response = respond(f"{case}/cut-off", prompt, max_output_tokens=max_output_tokens, **tools, **forced)
         if response.get("status") != "incomplete":
             raise RuntimeError(f"{case}: expected an incomplete response, got {response}")
         respond(f"{case}/continue", "Never mind. Reply with only OK. /no_think",

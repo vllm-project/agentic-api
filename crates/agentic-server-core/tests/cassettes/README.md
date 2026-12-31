@@ -89,6 +89,23 @@ Files are named `responses/response-<scenario>-<provider>.yaml`, with `-stream`
 appended to the scenario for streaming runs. Incomplete recordings remain `.yaml.tmp`
 and do not replace a previously validated capture.
 
+`responses/response-cut-off-gateway-tools-stream-vllm.yaml` completes the `cut-off` suite for tools the gateway runs.
+It holds what vLLM streamed to the gateway, so `cut_off_recordings_test` can replay it through current code and check
+that neither tool runs. `record_cut_off_gateway_tools.py` puts the recorder proxy between the gateway and vLLM 0.36.0.
+Start vLLM and the gateway in separate terminals first:
+
+```bash
+vllm serve Qwen/Qwen3-30B-A3B-GPTQ-Int4 --max-model-len 16384 \
+  --tool-call-parser hermes --enable-auto-tool-choice --reasoning-parser qwen3
+
+cargo build -p agentic-server --bin agentic-server
+YOU_API_KEY=unused AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com \
+  ./target/debug/agentic-server --llm-api-base http://127.0.0.1:7070 --skip-llm-ready-check
+
+python crates/agentic-server-core/tests/cassettes/record_cut_off_gateway_tools.py \
+  --vllm http://127.0.0.1:8000 --model Qwen/Qwen3-30B-A3B-GPTQ-Int4
+```
+
 The `tool-items` suite uses `replay_old_cassettes.py` through the shared recorder.
 It replays the original tool-enabled requests from the non-streaming OpenAI
 `parallel_tool_calls/` builtin-only, client-only and mixed suites, plus `shell/`
@@ -687,6 +704,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
 | `record_code_interpreter_cassettes.sh` | One code-interpreter calculation; OpenAI blocking/SSE and gateway blocking/SSE/WebSocket | gateway and OpenAI reference |
+| `record_cut_off_gateway_tools.py` | A web search and an MCP call that `max_output_tokens` cuts off, each followed by a text-only turn (SSE) | gateway's upstream traffic to vLLM |
 | `record_messages_tool_choice.py` | Forced `any` and named Messages searches followed by an automatic answer (JSON + SSE) | gateway's upstream traffic to vLLM |
 | `record_image_input_cassettes.sh` | Matching two-turn image-input conversations (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_text_file_input_cassettes.sh` | Inline text-file turns, `previous_response_id` continuation, and compaction (streaming + non-streaming) | gateway (compaction calls: direct vLLM) and OpenAI reference |

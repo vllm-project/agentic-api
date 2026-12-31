@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+pub mod mcp;
 pub mod replay;
 
 use std::fmt::Write as _;
