@@ -9,7 +9,7 @@ use agentic_core::tool::validate_searxng_base_url;
 use crate::startup::config_file::WebSearchFileConfig;
 
 /// Environment override for the `web_search` backend (`you`, `brave`, `tavily`, `searxng`, `serply`,
-/// `keenable`, `sofya`, or `searchapi`).
+/// `keenable`, `sofya`, `searchapi`, or `serpapi`).
 const WEB_SEARCH_PROVIDER_ENV: &str = "AGENTIC_WEB_SEARCH_PROVIDER";
 /// Provider-neutral environment override for the `web_search` endpoint.
 const WEB_SEARCH_BASE_URL_ENV: &str = "AGENTIC_WEB_SEARCH_BASE_URL";
@@ -282,6 +282,24 @@ mod tests {
     }
 
     #[test]
+    fn web_search_config_selects_serpapi_from_environment() {
+        let config = resolve_web_search_config(
+            &WebSearchFileConfig::default(),
+            env_from(&[
+                ("AGENTIC_WEB_SEARCH_PROVIDER", "serpapi"),
+                ("SERPAPI_API_KEY", "configured-key"),
+                ("YOU_API_KEY", "legacy-key"),
+                ("YOU_API_BASE_URL", "https://you.example"),
+            ]),
+        )
+        .expect("resolve serpapi");
+        assert_eq!(config.provider, WebSearchProviderKind::SerpApi);
+        assert_eq!(config.api_key.as_deref(), Some("configured-key"));
+        assert_eq!(config.base_url.as_deref(), Some("https://serpapi.com"));
+        assert_eq!(config.max_concurrent_queries, None);
+    }
+
+    #[test]
     fn web_search_config_selects_searchapi_from_environment() {
         let config = resolve_web_search_config(
             &WebSearchFileConfig::default(),
@@ -413,7 +431,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "AGENTIC_WEB_SEARCH_PROVIDER: unknown web_search provider \"bing\"; \
-             expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi"
+             expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi, serpapi"
         );
 
         let error = resolve_web_search_config(

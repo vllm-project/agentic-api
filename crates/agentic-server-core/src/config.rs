@@ -346,6 +346,8 @@ pub enum WebSearchProviderKind {
     Sofya,
     #[serde(rename = "searchapi")]
     SearchApi,
+    #[serde(rename = "serpapi")]
+    SerpApi,
 }
 
 impl WebSearchProviderKind {
@@ -359,6 +361,7 @@ impl WebSearchProviderKind {
         Self::Keenable,
         Self::Sofya,
         Self::SearchApi,
+        Self::SerpApi,
     ];
 
     /// Environment variable that conventionally carries this provider's API key.
@@ -373,6 +376,7 @@ impl WebSearchProviderKind {
             Self::Keenable => "KEENABLE_API_KEY",
             Self::Sofya => "SOFYA_API_KEY",
             Self::SearchApi => "SEARCHAPI_API_KEY",
+            Self::SerpApi => "SERPAPI_API_KEY",
         }
     }
 
@@ -390,6 +394,7 @@ impl WebSearchProviderKind {
             Self::Keenable => Some("https://api.keenable.ai"),
             Self::Sofya => Some("https://sofya.co"),
             Self::SearchApi => Some("https://www.searchapi.io"),
+            Self::SerpApi => Some("https://serpapi.com"),
         }
     }
 
@@ -407,7 +412,8 @@ impl WebSearchProviderKind {
             | Self::Serply
             | Self::Keenable
             | Self::Sofya
-            | Self::SearchApi => None,
+            | Self::SearchApi
+            | Self::SerpApi => None,
             Self::Brave => Some(DEFAULT_BRAVE_MAX_CONCURRENT_QUERIES),
         }
     }
@@ -424,6 +430,7 @@ impl WebSearchProviderKind {
             Self::Keenable => "Keenable",
             Self::Sofya => "Sofya",
             Self::SearchApi => "SearchApi",
+            Self::SerpApi => "SerpApi",
         }
     }
 
@@ -440,6 +447,7 @@ impl WebSearchProviderKind {
             Self::Keenable => "keenable",
             Self::Sofya => "sofya",
             Self::SearchApi => "searchapi",
+            Self::SerpApi => "serpapi",
         }
     }
 
@@ -842,7 +850,7 @@ mod tests {
         let error = "bing".parse::<WebSearchProviderKind>().unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi"
+            "unknown web_search provider \"bing\"; expected one of: you, brave, tavily, searxng, serply, keenable, sofya, searchapi, serpapi"
         );
 
         assert_eq!(

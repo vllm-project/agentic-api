@@ -131,6 +131,14 @@ pub(super) async fn failure_from_status(
     }
 }
 
+/// Builds a dedicated client for providers whose requests must not follow redirects.
+pub(super) fn redirect_free_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("reqwest TLS backend initialization is an environment invariant")
+}
+
 /// A search backend behind `web_search`.
 ///
 /// Implementations shape one provider request per query and normalize the

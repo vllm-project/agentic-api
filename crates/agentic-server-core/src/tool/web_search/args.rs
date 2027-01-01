@@ -7,6 +7,7 @@
 //! retention under the shared [`DomainFilter`] for providers without
 //! server-side domain filtering.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -269,6 +270,27 @@ impl SearchScope {
             include_domains,
             exclude_domains,
         })
+    }
+
+    /// Adds Google's domain operators so results are drawn from a filtered set,
+    /// not just filtered after the search. Leave entries containing whitespace
+    /// to the client-side filter so they cannot inject other operators.
+    pub(crate) fn google_query<'a>(&self, mut query: Cow<'a, str>) -> Cow<'a, str> {
+        let (domains, first, rest) = if let Some(include) = &self.include_domains {
+            (include, " site:", " OR site:")
+        } else if let Some(exclude) = &self.exclude_domains {
+            (exclude, " -site:", " -site:")
+        } else {
+            return query;
+        };
+        let mut prefix = first;
+        for domain in domains.iter().filter(|domain| !domain.contains(char::is_whitespace)) {
+            let query = query.to_mut();
+            query.push_str(prefix);
+            query.push_str(domain);
+            prefix = rest;
+        }
+        query
     }
 
     /// The client-side filter for these domain lists.

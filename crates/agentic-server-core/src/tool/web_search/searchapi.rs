@@ -186,12 +186,7 @@ impl SearchApiSearchRequest {
             .or_else(|| args.country.clone())
             .map(|value| value.to_ascii_lowercase());
 
-        let mut q = query.trim().to_owned();
-        push_site_operators(
-            &mut q,
-            scope.include_domains.as_deref(),
-            scope.exclude_domains.as_deref(),
-        );
+        let q = scope.google_query(query.trim().into()).into_owned();
         let time_period_range = match args.freshness {
             Some(Freshness::Range { from, to }) => {
                 Some((from.format(DATE_FORMAT).to_string(), to.format(DATE_FORMAT).to_string()))
@@ -214,28 +209,6 @@ impl SearchApiSearchRequest {
             domain_filter: scope.domain_filter(),
             count: scope.count,
         })
-    }
-}
-
-/// Appends `site:a OR site:b` for an allowlist or `-site:a -site:b` for a
-/// blocklist. A domain containing whitespace could inject other operators, so
-/// it is left to the client-side [`DomainFilter`] alone.
-fn push_site_operators(q: &mut String, include: Option<&[String]>, exclude: Option<&[String]>) {
-    let operand = |domain: &&String| !domain.contains(char::is_whitespace);
-    if let Some(include) = include {
-        let sites: Vec<String> = include
-            .iter()
-            .filter(operand)
-            .map(|domain| format!("site:{domain}"))
-            .collect();
-        if !sites.is_empty() {
-            q.push(' ');
-            q.push_str(&sites.join(" OR "));
-        }
-    }
-    for domain in exclude.unwrap_or_default().iter().filter(operand) {
-        q.push_str(" -site:");
-        q.push_str(domain);
     }
 }
 
