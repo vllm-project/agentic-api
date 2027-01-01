@@ -78,9 +78,9 @@ All notable changes to Agentic API are documented here.
   API default for such a value, so remove that field.
 - `presence_penalty` and `frequency_penalty` are typed fields of `RequestPayload` and `UpstreamRequest`, no longer
   entries in `extra` (#434). The gateway now rejects a value that is not a number or `null` with a `400`.
-- `agentic_core`: `McpClientPool` is removed (#712); the gateway's reconnecting server connection replaces it. Use
-  `McpClient::connect` or `McpClient::connect_stdio`, with `with_trace_context_propagation` for a trusted server.
-  `connect` accepts any host, so check a URL taken from a request first.
+- `agentic_core`: `McpClientPool` is removed (#712). Use `McpClient::connect` or `McpClient::connect_stdio`, with
+  `with_trace_context_propagation` for a trusted server. `connect` accepts any host, so check a URL taken from a request
+  first.
 
 ### Fixed
 

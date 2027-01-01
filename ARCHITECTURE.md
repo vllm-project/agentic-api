@@ -2687,11 +2687,10 @@ the operator enables it, and Eryx runtime readiness succeeds.
   a tool is invoked, so a passive continuation neither reconnects nor lists tools.
   `McpHandler` distinguishes spec-only, connected, and lazy connection states;
   a server's tools share its `McpServerConnection` (`mcp/server_connection.rs`), which
-  replaces a client whose stdio process exited or whose pinned addresses accept no
-  connection. It repeats a request only when no connection could be opened, never one
-  that may have run. Lazy connection and fresh discovery select the same
-  trace-propagation policy: operator-configured servers receive trace context and
-  baggage; request-declared servers do not.
+  replaces a lost client and never repeats a request that may have run. Lazy
+  connection and fresh discovery select the same trace-propagation policy:
+  operator-configured servers receive trace context and baggage; request-declared
+  servers do not.
   Fresh discovery remains eager. Client-returned schemas stay request-scoped; only actual remote
   discovery populates the configured-server discovery cache. The shared
   `WebSearchHandler` and the opt-in `CodeInterpreterExecutor` are built once at

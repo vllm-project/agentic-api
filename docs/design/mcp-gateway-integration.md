@@ -168,9 +168,6 @@ the next call.
 
 A server that moved while something else still answers at its old address is not detected.
 
-Reconnecting does not list the tools again: a configured server's discovered tools stay cached until the gateway
-restarts.
-
 During execution, the registry entry supplies `McpDiscoveredToolParam`, which contains:
 
 - public `server_label`

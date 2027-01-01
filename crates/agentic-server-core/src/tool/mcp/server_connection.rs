@@ -20,10 +20,8 @@ impl McpServerConnection {
     /// A server the operator configured, trusted with the caller's trace context and baggage.
     pub(crate) fn configured(server_label: String, entry: McpServerEntry) -> Self {
         Self {
-            server_label,
-            entry,
             propagate_trace_context: true,
-            latest_attempt: Mutex::default(),
+            ..Self::declared(server_label, entry)
         }
     }
 

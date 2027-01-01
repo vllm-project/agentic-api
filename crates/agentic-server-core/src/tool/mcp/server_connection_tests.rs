@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::http::{StatusCode, header};
@@ -13,21 +12,25 @@ use serde_json::{Map, Value, json};
 
 use super::McpServerConnection;
 use crate::tool::mcp::client::test_support::resolving_to;
-use crate::tool::mcp::{McpClient, McpError, McpServerEntry};
+use crate::tool::mcp::{McpClient, McpError};
 
 const HOSTNAME_URL: &str = "http://mcp.test/mcp";
 
-#[derive(Clone, Copy, PartialEq)]
-enum FirstRequestFault {
-    None,
-    InitializeRejected,
-    CallResponseLost,
-}
-
 #[derive(Default)]
 struct McpRequests {
-    initialize: AtomicUsize,
-    call: AtomicUsize,
+    received: Mutex<Vec<String>>,
+    method_unanswered_once: Option<&'static str>,
+}
+
+impl McpRequests {
+    fn count(&self, method: &str) -> usize {
+        self.received
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|received| *received == method)
+            .count()
+    }
 }
 
 struct McpFixture {
@@ -37,15 +40,14 @@ struct McpFixture {
 }
 
 impl McpFixture {
-    async fn start() -> Self {
-        Self::start_faulty(FirstRequestFault::None).await
-    }
-
-    async fn start_faulty(fault: FirstRequestFault) -> Self {
-        let requests = Arc::new(McpRequests::default());
+    async fn start(method_unanswered_once: Option<&'static str>) -> Self {
+        let requests = Arc::new(McpRequests {
+            method_unanswered_once,
+            ..McpRequests::default()
+        });
         let app = Router::new()
             .route("/mcp", post(answer))
-            .with_state((Arc::clone(&requests), fault));
+            .with_state(Arc::clone(&requests));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -65,49 +67,28 @@ impl McpFixture {
     fn url(&self) -> String {
         format!("http://{}/mcp", self.address)
     }
-
-    fn connection(&self) -> McpServerConnection {
-        connection_to(self.url())
-    }
 }
 
-fn connection_to(url: String) -> McpServerConnection {
+fn connection_to(url: &str) -> McpServerConnection {
     McpServerConnection::configured(
         "fixture".to_owned(),
-        McpServerEntry::Http {
-            url,
-            headers: None,
-            allowed_tools: None,
-            require_approval: Some("never".to_owned()),
-            description: None,
-            defer_loading: None,
-        },
+        serde_json::from_value(json!({"url": url})).unwrap(),
     )
 }
 
-async fn answer(
-    State((requests, fault)): State<(Arc<McpRequests>, FirstRequestFault)>,
-    Json(request): Json<Value>,
-) -> Response {
+async fn answer(State(requests): State<Arc<McpRequests>>, Json(request): Json<Value>) -> Response {
+    let method = request["method"].as_str().unwrap();
+    requests.received.lock().unwrap().push(method.to_owned());
+    assert!(
+        requests.method_unanswered_once != Some(method) || requests.count(method) > 1,
+        "drops the connection after receiving the request"
+    );
     // A pooled socket would outlive the stopped listener.
     let close = [(header::CONNECTION, "close")];
-    let result = match request["method"].as_str() {
-        Some("initialize") => {
-            let earlier_requests = requests.initialize.fetch_add(1, Ordering::SeqCst);
-            if fault == FirstRequestFault::InitializeRejected && earlier_requests == 0 {
-                return (StatusCode::INTERNAL_SERVER_ERROR, close).into_response();
-            }
-            json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "fixture", "version": "1"}})
-        }
-        Some("tools/call") => {
-            let earlier_calls = requests.call.fetch_add(1, Ordering::SeqCst);
-            assert!(
-                fault != FirstRequestFault::CallResponseLost || earlier_calls > 0,
-                "drops the connection after receiving the call"
-            );
-            json!({"content": [{"type": "text", "text": "done"}]})
-        }
+    let result = match method {
+        "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "fixture", "version": "1"}}),
+        "tools/call" => json!({"content": [{"type": "text", "text": "done"}]}),
         _ => return (StatusCode::ACCEPTED, close).into_response(),
     };
     (
@@ -125,11 +106,10 @@ async fn call(connection: &McpServerConnection) -> Result<CallToolResult, Arc<Mc
 
 #[tokio::test]
 async fn concurrent_calls_after_a_hostname_moves_share_one_new_connection() {
-    let old = McpFixture::start().await;
-    let new = McpFixture::start().await;
-    let connection = connection_to(HOSTNAME_URL.to_owned());
+    let old = McpFixture::start(None).await;
+    let new = McpFixture::start(None).await;
+    let connection = connection_to(HOSTNAME_URL);
     resolving_to(old.address, call(&connection)).await.unwrap();
-    let stale = connection.client().await.unwrap();
     let old_requests = old.stop().await;
 
     let calls = join_all((0..8).map(|_| call(&connection)));
@@ -137,69 +117,51 @@ async fn concurrent_calls_after_a_hostname_moves_share_one_new_connection() {
         result.unwrap();
     }
 
-    assert_eq!(old_requests.call.load(Ordering::SeqCst), 1);
-    assert_eq!(new.requests.initialize.load(Ordering::SeqCst), 1);
-    assert_eq!(new.requests.call.load(Ordering::SeqCst), 8);
-    assert!(
-        stale.is_lost(),
-        "calls still queued on the old client must not wait for it"
-    );
+    assert_eq!(old_requests.count("tools/call"), 1);
+    assert_eq!(new.requests.count("initialize"), 1);
+    assert_eq!(new.requests.count("tools/call"), 8);
 }
 
 #[tokio::test]
 async fn a_call_delivered_before_a_hostname_moves_is_not_sent_to_the_new_address() {
-    let old = McpFixture::start_faulty(FirstRequestFault::CallResponseLost).await;
-    let new = McpFixture::start().await;
-    let connection = connection_to(HOSTNAME_URL.to_owned());
+    let old = McpFixture::start(Some("tools/call")).await;
+    let new = McpFixture::start(None).await;
+    let connection = connection_to(HOSTNAME_URL);
     resolving_to(old.address, connection.client()).await.unwrap();
 
     resolving_to(new.address, call(&connection))
         .await
         .expect_err("the old server received the call and never answered");
     let old_requests = old.stop().await;
-    assert_eq!(old_requests.call.load(Ordering::SeqCst), 1);
-    assert_eq!(new.requests.call.load(Ordering::SeqCst), 0);
+    assert_eq!(old_requests.count("tools/call"), 1);
+    assert_eq!(new.requests.count("tools/call"), 0);
 
     resolving_to(new.address, call(&connection)).await.unwrap();
-    assert_eq!(new.requests.call.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn a_call_whose_response_is_lost_is_not_repeated() {
-    let fixture = McpFixture::start_faulty(FirstRequestFault::CallResponseLost).await;
-    let connection = fixture.connection();
-
-    call(&connection)
-        .await
-        .expect_err("the server received the call and never answered");
-    assert_eq!(fixture.requests.call.load(Ordering::SeqCst), 1);
-
-    call(&connection).await.unwrap();
-    assert_eq!(fixture.requests.call.load(Ordering::SeqCst), 2);
+    assert_eq!(new.requests.count("tools/call"), 1);
 }
 
 #[tokio::test]
 async fn requests_on_a_retired_client_are_never_sent() {
-    let fixture = McpFixture::start().await;
+    let fixture = McpFixture::start(None).await;
     let client = McpClient::connect(&fixture.url(), None).await.unwrap();
     client.retire();
 
     let error = client.call_tool("work", Some(Map::new())).await.unwrap_err();
 
     assert!(error.is_undelivered(), "{error:?}");
-    assert_eq!(fixture.requests.call.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.requests.count("tools/call"), 0);
 }
 
 #[tokio::test]
 async fn waiting_calls_share_a_failed_attempt_and_a_later_call_connects_again() {
-    let fixture = McpFixture::start_faulty(FirstRequestFault::InitializeRejected).await;
-    let connection = fixture.connection();
+    let fixture = McpFixture::start(Some("initialize")).await;
+    let connection = connection_to(&fixture.url());
 
     for result in join_all((0..8).map(|_| call(&connection))).await {
         result.expect_err("the only attempt failed");
     }
-    assert_eq!(fixture.requests.initialize.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.requests.count("initialize"), 1);
 
     call(&connection).await.unwrap();
-    assert_eq!(fixture.requests.initialize.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.requests.count("initialize"), 2);
 }

@@ -106,23 +106,14 @@ for line in sys.stdin:
 async fn configured_stdio_server_restarts_after_its_process_exits_without_repeating_the_call() {
     let directory = tempfile::tempdir().unwrap();
     let calls = directory.path().join("calls");
+    let server = serde_json::json!({
+        "command": if cfg!(windows) { "python" } else { "python3" },
+        "args": ["-c", CALL_COUNTING_MCP],
+        "env": {"CALLS": &calls},
+        "require_approval": "never",
+    });
     let config = ToolRuntimeConfig {
-        mcp_servers: HashMap::from([(
-            "counter".to_owned(),
-            McpServerEntry::Stdio {
-                command: if cfg!(windows) { "python" } else { "python3" }.to_owned(),
-                args: vec!["-c".to_owned(), CALL_COUNTING_MCP.to_owned()],
-                env: Some(HashMap::from([(
-                    "CALLS".to_owned(),
-                    calls.to_str().unwrap().to_owned(),
-                )])),
-                cwd: None,
-                allowed_tools: None,
-                require_approval: Some("never".to_owned()),
-                description: None,
-                defer_loading: None,
-            },
-        )]),
+        mcp_servers: HashMap::from([("counter".to_owned(), serde_json::from_value(server).unwrap())]),
         ..ToolRuntimeConfig::default()
     };
     let mut executors = GatewayExecutors::from_config(Arc::new(reqwest::Client::new()), &config).unwrap();

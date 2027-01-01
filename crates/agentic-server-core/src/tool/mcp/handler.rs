@@ -619,8 +619,8 @@ mod tests {
 
     #[test]
     fn tools_list_failure_preserves_upstream_cause_as_execution_error() {
-        let upstream_error = McpError::Timeout {
-            operation: McpOperation::ListTools,
+        let upstream_error = super::super::McpError::Timeout {
+            operation: super::super::McpOperation::ListTools,
         };
 
         let error = operation_error("counter", McpOperation::ListTools, &upstream_error);

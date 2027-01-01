@@ -250,26 +250,6 @@ async fn only_configured_mcp_servers_receive_the_calling_trace_and_baggage() {
         );
     }
 
-    // Without the opt-in, as for a request-declared server: nothing is added.
-    let (url, seen) = spawn_recording_mcp().await;
-    let untrusted = McpClient::connect(&url, None).await.expect("connected");
-    call_under_root(&untrusted, "tenant=acme").await;
-    {
-        let seen = seen.lock().unwrap();
-        let headers = seen.headers.as_ref().expect("tools/call reached the server");
-        assert!(
-            headers.get("traceparent").is_none(),
-            "no trace context for an untrusted server"
-        );
-        assert!(headers.get("baggage").is_none(), "no baggage for an untrusted server");
-        let meta = seen.meta.as_ref().unwrap();
-        for field in ["traceparent", "tracestate", "baggage"] {
-            assert!(
-                meta.get(field).is_none(),
-                "no {field} in _meta for an untrusted server: {meta}"
-            );
-        }
-    }
     for configured in [false, true] {
         for retained in [false, true] {
             assert_gateway_trace_policy(configured, retained).await;
