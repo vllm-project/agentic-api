@@ -328,10 +328,10 @@ impl ExecutionSpan {
         }
     }
 
-    /// Terminal outcome from a Messages `stop_reason`: `max_tokens` is the
-    /// Messages form of an incomplete turn.
+    /// Terminal outcome from a Messages `stop_reason`: `max_tokens` and
+    /// `pause_turn` are the Messages forms of an incomplete turn.
     pub fn completed_with_stop_reason(&mut self, stop_reason: Option<&str>) {
-        if stop_reason == Some("max_tokens") {
+        if matches!(stop_reason, Some("max_tokens" | "pause_turn")) {
             self.incomplete();
         } else {
             self.completed();

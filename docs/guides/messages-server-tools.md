@@ -110,6 +110,9 @@ Results stay readable across restarts and on every replica that shares `AGENTIC_
 least 32 random bytes; without it, each process generates its own key, and results sealed by another process reach
 the model as a note that they are no longer available.
 
+A request whose tenth round still calls a gateway tool returns `stop_reason: "pause_turn"` with the results so far.
+Send the content back to continue; see [the API reference](../api/index.md#messages).
+
 Older clients that declare a function tool named `WebSearch` can still opt in with
 `MESSAGES_GATEWAY_TOOL_ALIASES="WebSearch=web_search"`. This variable maps a client tool name to a gateway executor
 (`name=executor`, comma-separated) and remains empty by default. The gateway adapts the older `WebSearch` function's

@@ -1024,6 +1024,29 @@ async fn thread_continuation_replays_pending_mcp_from_its_checkpoint() {
 }
 
 #[tokio::test]
+async fn a_turn_of_mcp_calls_out_of_rounds_pauses() {
+    let mcp = fixture::HttpsMcp::start().await;
+    let (url, _requests, task) = fixture::inference().await;
+    let router = build_router_with_auth(
+        common::test_state(&common::test_config(&url)).await,
+        &ServerConfig::from_env(),
+        None,
+    );
+    for stream in [false, true] {
+        let before_calls = call_count(&mcp).await;
+        let body = request(&mcp.url, stream, "endless_calls");
+        let (status, response) = trusted_post(&router, "/v1/messages", &body, &mcp.certificate).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(response.contains("pause_turn"), "{response}");
+        assert_eq!(response.matches("\"mcp_tool_result\"").count(), 10, "{response}");
+        assert_eq!(call_count(&mcp).await, before_calls + 10);
+    }
+    task.abort();
+    let _ = task.await;
+    mcp.stop().await;
+}
+
+#[tokio::test]
 async fn mixed_calls_wait_for_client_output_before_executing_mcp() {
     let mcp = fixture::HttpsMcp::start().await;
     let (url, requests, task) = fixture::inference().await;

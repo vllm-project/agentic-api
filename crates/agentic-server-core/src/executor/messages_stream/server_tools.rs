@@ -101,9 +101,9 @@ impl MessagesStreamAccumulator {
         Ok(frames)
     }
 
-    /// The frames that end a round whose calls did not run: the held blocks,
-    /// with the native calls hidden like any unexecuted gateway call, then the
-    /// message's terminal.
+    /// The frames that end the turn: any blocks still held, with the native
+    /// calls hidden like any unexecuted gateway call, then the message's
+    /// terminal.
     pub(super) fn terminal_frames(&mut self, decision: MessagesRoundDecision) -> ExecutorResult<Vec<Frame>> {
         let show_mcp = self.has_completed_round() && decision.shows_terminal_mcp();
         let mut frames = self.release_held(false, show_mcp)?;

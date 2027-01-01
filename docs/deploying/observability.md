@@ -126,8 +126,8 @@ Execution and delivery are recorded separately because they answer different
 questions:
 
 - **`execution.outcome`** is what the executor concluded. `completed` and
-  `incomplete` (a Responses `incomplete` status or a Messages `max_tokens`
-  stop) are terminal results; `failed` marks the span with error status; and
+  `incomplete` (a Responses `incomplete` status or a Messages `max_tokens` or
+  `pause_turn` stop) are terminal results; `failed` marks the span with error status; and
   `cancelled` means the executor was stopped before a terminal state — the
   stream was dropped or the task was aborted at shutdown — and is not an
   error.

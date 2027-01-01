@@ -16,6 +16,8 @@ pub(super) enum MessagesRoundDecision {
     ReturnClient,
     ReturnClientWithPendingMcp,
     Finish,
+    /// The round budget ran out after this round's calls ran; the client sends the turn back to continue.
+    Pause,
 }
 
 impl MessagesRoundDecision {
@@ -27,8 +29,9 @@ impl MessagesRoundDecision {
         matches!(self, Self::ReturnClientWithPendingMcp | Self::Finish)
     }
 
-    /// Preserve unknown or truncated stops. Only vLLM's `end_turn` on a client
-    /// call needs repairing to tell the client to supply a `tool_result`.
+    /// Preserve unknown or truncated stops. Two are rewritten: vLLM's `end_turn`
+    /// on a client call becomes `tool_use`, so the client supplies a
+    /// `tool_result`, and a paused turn's last tool stop becomes `pause_turn`.
     pub(super) fn apply_stop_reason(self, field: Option<&mut Value>) {
         if let Some(field) = field {
             let original = field.as_str();
@@ -46,6 +49,7 @@ impl MessagesRoundDecision {
     fn visible_stop_reason(self, original: Option<&str>) -> Option<&str> {
         match self {
             Self::ReturnClient | Self::ReturnClientWithPendingMcp if original == Some("end_turn") => Some("tool_use"),
+            Self::Pause => Some("pause_turn"),
             Self::ContinueGateway | Self::ReturnClient | Self::ReturnClientWithPendingMcp | Self::Finish => original,
         }
     }

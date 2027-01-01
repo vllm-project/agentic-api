@@ -149,6 +149,7 @@ pub struct MessagesRequestContext {
     /// The native server tools the client declared, whose calls it is shown.
     native: NativeServerTools,
     pending_mcp: Vec<MessagesToolCall>,
+    shown_gateway_call: bool,
 }
 
 /// Only wire fields that change during inference are owned here; all other upstream
@@ -286,6 +287,7 @@ impl MessagesRequestContext {
             upstream_changed,
             budgets,
             pending_mcp: Vec::new(),
+            shown_gateway_call: false,
         })
     }
 
@@ -384,6 +386,17 @@ impl MessagesRequestContext {
     /// against the request-wide `web_fetch` `max_uses` budget.
     pub(super) fn admit_fetches(&mut self, fetches: usize) -> bool {
         self.budgets.fetches.admit(fetches)
+    }
+
+    pub(super) fn record_shown_gateway_call(&mut self) {
+        self.shown_gateway_call = true;
+    }
+
+    /// Whether a turn out of rounds can pause: the client was shown a call it
+    /// can send back, or a thread keeps the rounds, which a fallback model
+    /// prevents. Otherwise continuing would repeat the same hidden calls.
+    pub(super) fn is_resumable(&self, fallback: bool) -> bool {
+        self.shown_gateway_call || (self.thread.is_some() && !fallback)
     }
 
     /// Whether `url` appeared earlier in the conversation where a web fetch

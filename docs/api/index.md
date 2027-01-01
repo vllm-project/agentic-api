@@ -1090,8 +1090,21 @@ remote tools and returns `mcp_tool_use` / `mcp_tool_result` blocks over JSON and
 See the [MCP connector example](../guides/messages-server-tools.md#mcp-connectors)
 for transport, credentials, and continuation requirements.
 
-If a JSON gateway tool loop ends with an upstream error or exhausts its round
-budget, the error body's `usage` contains the token counters observed so far,
+One request runs at most 10 rounds. If the tenth still calls a gateway tool, the
+response has the content so far and `stop_reason: "pause_turn"`. To continue,
+append that content unchanged as an `assistant` message and send the same
+request again, with no new user message. A [message thread](#message-threads)
+continues with `messages: []`. A continued turn can pause again. A forced
+`tool_choice` applies again and `max_uses` starts over; Anthropic counts
+`max_uses` across the whole turn.
+
+The model may repeat calls that were hidden from a stateless client. If every
+gateway call was hidden, a stateless turn ends with an `api_error` instead.
+Treat a thread turn that used a fallback model as stateless: it has no
+checkpoint to continue from.
+
+If a JSON gateway tool loop ends with an upstream error or that round-limit
+error, the error body's `usage` contains the token counters observed so far,
 including available usage from the failing round. Treat them as partial totals;
 counters absent from every round remain absent. A streamed round ending without
 `message_stop` returns an error and is recorded as failed in execution telemetry.
@@ -1152,6 +1165,7 @@ forwarded verbatim.
 | Gateway `web_search`/`web_fetch` declarations | Forwarded when the upstream owns the declared version | Declaration lowered to a function tool; the gateway executes the call and appends the result | Same as the gateway loop |
 | `mcp_toolset` declarations | Gateway discovers and executes enabled tools; the client sees `mcp_tool_use`/`mcp_tool_result` | Same | Same, with the declaration persisted |
 | `tool_choice` | Forwarded | Forwarded; a fulfilled forced choice becomes `auto` in later rounds | Persisted and checked for change |
+| Round limit | The upstream's | `stop_reason: "pause_turn"` after 10 rounds; the client sends the content back | Same, continued with `messages: []` |
 | `stream` | Forwarded | Pinned to the selected loop's mode (streaming or non-streaming) | Pinned to the selected loop's mode |
 | `temperature`, `top_p`, `top_k`, `metadata`, `stop_sequences`, other unmodeled fields | Forwarded, including `extra` | Forwarded, including `extra` | Persisted where the fingerprint covers the field; otherwise forwarded |
 | `thinking`, `output_config` | Forwarded | Forwarded | Persisted and checked for change |

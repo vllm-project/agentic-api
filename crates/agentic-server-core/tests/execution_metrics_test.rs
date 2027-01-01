@@ -690,19 +690,33 @@ async fn messages_stream_clean_eof_fails_both_execution_and_inference_stage() {
 /// The finalized points of one Messages request through the two-round
 /// search exchange.
 async fn messages_gateway_tool_points(stream: bool, offer: Offer, search: Search) -> Vec<harness::Point> {
+    let (points, body) = messages_gateway_tool_turn(stream, offer, search, 1).await;
+    assert!(body.contains("end_turn"), "{body}");
+    assert_eq!(body.contains("event: message_stop"), stream, "{body}");
+    points
+}
+
+/// The finalized points and client body of one Messages request whose model
+/// answers after `tool_rounds` rounds of searches.
+async fn messages_gateway_tool_turn(
+    stream: bool,
+    offer: Offer,
+    search: Search,
+    tool_rounds: usize,
+) -> (Vec<harness::Point>, String) {
     let metrics = Metrics::new();
     let (search_url, search_task) = search_server(search).await;
     let fixture = messages_fixture(
         &metrics,
-        vec![
-            gateway_tools::tool_round(stream, offer),
-            gateway_tools::final_round(stream),
-        ],
+        std::iter::repeat_with(|| gateway_tools::tool_round(stream, offer))
+            .take(tool_rounds)
+            .chain([gateway_tools::final_round(stream)])
+            .collect(),
     )
     .await;
     let (exec_ctx, registry) =
         gateway_tools::with_web_search(ExecutionContext::clone(&fixture.exec_ctx), &search_url, offer).await;
-    if stream {
+    let body = if stream {
         let response = run_messages_stream(
             gateway_tools::request(true, offer),
             registry,
@@ -711,11 +725,7 @@ async fn messages_gateway_tool_points(stream: bool, offer: Offer, search: Search
         )
         .await
         .unwrap();
-        let frames: Vec<String> = response.body.collect().await;
-        assert!(
-            frames.iter().any(|frame| frame.starts_with("event: message_stop")),
-            "{frames:?}"
-        );
+        response.body.collect::<String>().await
     } else {
         run_messages_loop(
             gateway_tools::request(false, offer),
@@ -724,10 +734,12 @@ async fn messages_gateway_tool_points(stream: bool, offer: Offer, search: Search
             &fixture.upstream,
         )
         .await
-        .unwrap();
-    }
+        .unwrap()
+        .body
+        .to_string()
+    };
     search_task.abort();
-    metrics.wait_for("finalized execution", finalized).await
+    (metrics.wait_for("finalized execution", finalized).await, body)
 }
 
 const TOOL_STAGE: (&str, &str) = ("agentic.stage", "tool");
@@ -758,6 +770,20 @@ async fn messages_gateway_tool_times_only_the_admitted_call() {
             total(&points, "agentic.stage.duration", &[("agentic.stage", "inference")]),
             2
         );
+    }
+}
+
+#[tokio::test]
+async fn messages_turn_out_of_rounds_is_incomplete_when_paused_and_failed_otherwise() {
+    for stream in [false, true] {
+        for (offer, ending, outcome) in [
+            (Offer::Native, "pause_turn", "incomplete"),
+            (Offer::Alias, "exceeded 10 rounds", "failed"),
+        ] {
+            let (points, body) = messages_gateway_tool_turn(stream, offer, Search::Answers, 10).await;
+            assert!(body.contains(ending), "{body}");
+            assert_messages_finalized_once(&points, &stream.to_string(), outcome, "delivered");
+        }
     }
 }
 

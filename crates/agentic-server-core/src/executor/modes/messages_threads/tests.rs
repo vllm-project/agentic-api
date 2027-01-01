@@ -205,11 +205,19 @@ async fn inherited_breakpoints_count_but_earlier_message_breakpoints_do_not() {
 #[tokio::test]
 async fn paused_threads_require_empty_messages_and_refusals_and_truncated_tools_are_not_retained() {
     let (store, _pool) = new_store().await;
-    let id = finish(&store, &request(&json!({"type":"create"})), "pause_turn", &json!([])).await;
+    let id = finish(
+        &store,
+        &request(&json!({"type":"create"})),
+        "pause_turn",
+        &json!([{"type":"text","text":"kept"}]),
+    )
+    .await;
     assert!(prepare(&store, &continuation(&id)).await.is_err());
     let mut next = continuation(&id);
     next["messages"] = json!([]);
-    assert!(prepare(&store, &next).await.is_ok());
+    let resumed = prepare(&store, &next).await.unwrap();
+    let upstream = resumed.into_context(&UpstreamServerTools::default()).unwrap();
+    assert!(upstream.upstream_body().unwrap().contains("kept"));
     for (stop, content) in [
         ("refusal", json!([])),
         (
