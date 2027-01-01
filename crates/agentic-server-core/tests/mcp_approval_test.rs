@@ -837,7 +837,10 @@ async fn the_answer_is_stored_as_input() {
     let request = approval_requests(&first)[0];
     let second = chat.send(Some(&first.id), &json!([answer(request, true)])).await;
     let handler = &chat.fixture.exec_ctx.resp_handler;
-    let listed = handler.list_input_items(&second.id, ItemPage::default()).await.unwrap();
+    let listed = handler
+        .list_input_items("default_tenant", &second.id, ItemPage::default())
+        .await
+        .unwrap();
     let listed = serde_json::to_value(listed).unwrap();
     let kinds: Vec<_> = listed["data"]
         .as_array()
