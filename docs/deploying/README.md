@@ -469,6 +469,9 @@ key, and the default endpoint `https://sofya.co`.
 SearchApi works the same way with `value: searchapi`, a `SEARCHAPI_API_KEY` variable read from a `searchapi-api-key`
 secret key, and the default endpoint `https://www.searchapi.io`.
 
+SerpApi works the same way with `value: serpapi`, a `SERPAPI_API_KEY` variable read from a `serpapi-api-key`
+secret key, and the default endpoint `https://serpapi.com`.
+
 To avoid a search vendor account altogether, point the gateway at a self-hosted
 [SearXNG](https://docs.searxng.org/) Service instead. The gateway only talks to that
 instance; SearXNG forwards queries to the engines enabled in its `settings.yml`, so an

@@ -190,11 +190,7 @@ impl SerplySearchRequest {
             Some(freshness) => serply_tbs(freshness),
             None => None,
         };
-        push_site_operators(
-            &mut q,
-            scope.include_domains.as_deref(),
-            scope.exclude_domains.as_deref(),
-        );
+        let q = scope.google_query(q.into()).into_owned();
 
         Ok(Self {
             q,
@@ -210,28 +206,6 @@ impl SerplySearchRequest {
                 .map(|_| "active"),
             domain_filter: scope.domain_filter(),
         })
-    }
-}
-
-/// Appends `site:a OR site:b` for an allowlist or `-site:a -site:b` for a
-/// blocklist. A domain containing whitespace could inject other operators, so
-/// it is left to the client-side [`DomainFilter`] alone.
-fn push_site_operators(q: &mut String, include: Option<&[String]>, exclude: Option<&[String]>) {
-    let operand = |domain: &&String| !domain.contains(char::is_whitespace);
-    if let Some(include) = include {
-        let sites: Vec<String> = include
-            .iter()
-            .filter(operand)
-            .map(|domain| format!("site:{domain}"))
-            .collect();
-        if !sites.is_empty() {
-            q.push(' ');
-            q.push_str(&sites.join(" OR "));
-        }
-    }
-    for domain in exclude.unwrap_or_default().iter().filter(operand) {
-        q.push_str(" -site:");
-        q.push_str(domain);
     }
 }
 

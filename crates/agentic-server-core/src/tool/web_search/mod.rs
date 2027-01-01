@@ -4,7 +4,7 @@
 //! mapping to public `web_search_call` output items. [`provider`] defines the
 //! private provider contract, normalized result types, and the response helpers every provider shares. [`args`]
 //! parses the model's arguments; provider modules ([`you`], [`brave`], [`tavily`], [`searxng`],
-//! [`serply`], [`keenable`], [`sofya`], [`searchapi`]) shape requests and map responses.
+//! [`serply`], [`keenable`], [`sofya`], [`searchapi`], [`serpapi`]) shape requests and map responses.
 
 pub(crate) mod args;
 pub(crate) mod brave;
@@ -13,6 +13,7 @@ pub(crate) mod provider;
 mod query_timeout;
 pub(crate) mod searchapi;
 pub(crate) mod searxng;
+mod serpapi;
 pub(crate) mod serply;
 pub(crate) mod sofya;
 pub(crate) mod tavily;
@@ -41,6 +42,7 @@ use self::provider::{
 use self::query_timeout::WEB_SEARCH_QUERY_TIMEOUT;
 use self::searchapi::SearchApiSearchProvider;
 use self::searxng::SearxngSearchProvider;
+use self::serpapi::SerpApiSearchProvider;
 use self::serply::SerplySearchProvider;
 use self::sofya::SofyaSearchProvider;
 use self::tavily::TavilySearchProvider;
@@ -278,6 +280,10 @@ impl WebSearchHandler {
                 config.api_key.clone(),
                 config.base_url.clone(),
                 provider_ceiling,
+            )),
+            WebSearchProviderKind::SerpApi => Arc::new(SerpApiSearchProvider::from_values(
+                config.api_key.clone(),
+                config.base_url.clone(),
             )),
         };
         let effective = effective_query_concurrency(provider.as_ref(), requested);

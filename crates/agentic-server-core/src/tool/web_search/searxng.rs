@@ -37,7 +37,7 @@ use super::args::{
     Freshness, SearchArgument, SearchScope, WebSearchArguments, clean_string, log_ignored_arguments,
     retain_allowed_results,
 };
-use super::provider::ProviderSettings;
+use super::provider::{ProviderSettings, redirect_free_client};
 use super::{
     ApiKey, WebSearchProvider, WebSearchProviderMetadata, WebSearchProviderResponse, WebSearchResult, null_as_default,
     read_response_limited,
@@ -49,8 +49,8 @@ use crate::types::tools::WebSearchToolParam;
 
 mod transport;
 
+use self::transport::search_endpoint;
 pub use self::transport::{SEARXNG_BASE_URL_HINT, validate_searxng_base_url};
-use self::transport::{redirect_free_client, search_endpoint};
 
 pub(crate) const SEARXNG_API_KEY: &str = WebSearchProviderKind::Searxng.default_api_key_env();
 const CATEGORIES: &str = "general,news";
@@ -58,8 +58,7 @@ const NEWS_CATEGORY: &str = "news";
 
 #[derive(Debug, Clone)]
 pub(crate) struct SearxngSearchProvider {
-    /// Dedicated to this provider, with redirects disabled; see
-    /// [`redirect_free_client`] for why this is not the gateway's shared client.
+    /// Redirects are disabled: SearXNG bang queries can redirect to a different engine.
     client: Arc<reqwest::Client>,
     api_key: Option<ApiKey>,
     base_url: Option<String>,

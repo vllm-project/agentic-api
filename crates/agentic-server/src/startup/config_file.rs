@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct WebSearchFileConfig {
-    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, or `searchapi`); unset selects
-    /// You.com.
+    /// Search backend (`you`, `brave`, `tavily`, `searxng`, `serply`, `keenable`, `sofya`, `searchapi`, or `serpapi`);
+    /// unset selects You.com.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<WebSearchProviderKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,8 +27,8 @@ pub(crate) struct WebSearchFileConfig {
     /// Environment variable holding the provider's API key; unset uses the
     /// provider's conventional variable (`YOU_API_KEY`, `BRAVE_API_KEY`,
     /// `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `SERPLY_API_KEY`, `KEENABLE_API_KEY`,
-    /// `SOFYA_API_KEY`, `SEARCHAPI_API_KEY`); SearXNG needs no key unless a proxy demands one, and Keenable falls back
-    /// to its key-free public endpoint without one.
+    /// `SOFYA_API_KEY`, `SEARCHAPI_API_KEY`, `SERPAPI_API_KEY`); SearXNG needs no key unless a proxy demands one, and
+    /// Keenable falls back to its key-free public endpoint without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
     /// Ceiling on concurrent provider requests within one batched search.
@@ -562,21 +562,27 @@ mod tests {
     }
 
     #[test]
-    fn loads_the_documented_searchapi_provider_name() {
+    fn loads_documented_web_search_provider_names() {
         let home = tempdir().expect("temp home");
-        fs::write(
-            home.path().join("config.toml"),
-            "[web_search]\nprovider = \"searchapi\"\napi_key_env = \"SEARCHAPI_API_KEY\"\n",
-        )
-        .unwrap();
-        let config = FileConfig::load(home.path())
-            .expect("documented provider name")
+        for (name, key_env, kind) in [
+            ("searchapi", "SEARCHAPI_API_KEY", WebSearchProviderKind::SearchApi),
+            ("serpapi", "SERPAPI_API_KEY", WebSearchProviderKind::SerpApi),
+        ] {
+            fs::write(
+                home.path().join("config.toml"),
+                format!("[web_search]\nprovider = {name:?}\napi_key_env = {key_env:?}\n"),
+            )
             .unwrap();
-        assert_eq!(config.web_search.provider, Some(WebSearchProviderKind::SearchApi));
-        assert_eq!(
-            toml::Value::try_from(&config.web_search).unwrap()["provider"].as_str(),
-            Some("searchapi")
-        );
+            let config = FileConfig::load(home.path())
+                .expect("documented provider name")
+                .unwrap();
+            assert_eq!(config.web_search.provider, Some(kind));
+            assert_eq!(config.web_search.api_key_env.as_deref(), Some(key_env));
+            assert_eq!(
+                toml::Value::try_from(&config.web_search).unwrap()["provider"].as_str(),
+                Some(name)
+            );
+        }
     }
 
     #[test]

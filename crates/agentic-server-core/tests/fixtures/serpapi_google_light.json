@@ -1,0 +1,79 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/search.json",
+    "query": {
+      "engine": "google_light",
+      "q": "The Rust Programming Language site:doc.rust-lang.org",
+      "gl": "us",
+      "hl": "en"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "organic_results": [
+        {
+          "position": 1,
+          "title": "The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/",
+          "snippet": "The Rust Programming Language. by Steve Klabnik, Carol Nichols, and Chris Krycho, with contributions from the Rust Community."
+        },
+        {
+          "position": 2,
+          "title": "Foreword - The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/foreword.html",
+          "snippet": "The Rust language you see today combines years of research in systems programming with the practical wisdom of a vibrant and passionate community."
+        },
+        {
+          "position": 3,
+          "title": "Introduction - The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/ch00-00-introduction.html",
+          "snippet": "The Rust programming language helps you write faster, more reliable software. High-level ergonomics and low-level control are often at odds in programming ..."
+        },
+        {
+          "position": 4,
+          "title": "Introduction - Rust By Example - Rust Documentation",
+          "link": "https://doc.rust-lang.org/rust-by-example/",
+          "snippet": "Rust is a modern systems programming language focusing on safety, speed, and concurrency. It accomplishes these goals by being memory safe without using garbage ..."
+        },
+        {
+          "position": 5,
+          "title": "Rust Documentation",
+          "link": "https://doc.rust-lang.org/",
+          "snippet": "The Rust Programming Language will give you an overview of the language from first principles. You'll build a few projects along the way, It also includes ..."
+        },
+        {
+          "position": 6,
+          "title": "Meet Safe and Unsafe - The Rustonomicon",
+          "link": "https://doc.rust-lang.org/nomicon/meet-safe-and-unsafe.html",
+          "snippet": "Safe Rust is the true Rust programming language. If all you do is write Safe Rust, you will never have to worry about type-safety or memory-safety. You will ..."
+        },
+        {
+          "position": 7,
+          "title": "Hello, World! - The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/ch01-02-hello-world.html",
+          "snippet": "Rust is an ahead-of-time compiled language, meaning you can compile a program and give the executable to someone else, and they can run it even without having ..."
+        },
+        {
+          "position": 8,
+          "title": "Common Programming Concepts - The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/ch03-00-common-programming-concepts.html",
+          "snippet": "This chapter covers concepts that appear in almost every programming language and how they work in Rust. you'll learn about variables, basic types, functions, ..."
+        },
+        {
+          "position": 9,
+          "title": "Installation - The Rust Programming Language - Rust Documentation",
+          "link": "https://doc.rust-lang.org/book/ch01-01-installation.html",
+          "snippet": "The first step is to install Rust. We'll download Rust through rustup , a command line tool for managing Rust versions and associated tools. You'll need an ..."
+        },
+        {
+          "position": 10,
+          "title": "Hello, Cargo! - The Rust Programming Language",
+          "link": "https://doc.rust-lang.org/book/ch01-03-hello-cargo.html",
+          "snippet": "Cargo is Rust's build system and package manager. Most Rustaceans use this tool to manage their Rust projects because Cargo handles a lot of tasks for you, such ..."
+        }
+      ]
+    }
+  }
+}

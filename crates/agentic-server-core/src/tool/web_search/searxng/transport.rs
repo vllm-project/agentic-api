@@ -1,5 +1,4 @@
-//! SearXNG endpoint validation and the redirect-free client every request
-//! goes through.
+//! SearXNG endpoint validation.
 //!
 //! Split out of the parent module to keep it under the production-line limit
 //! (#319); nothing here is specific to query shaping or response parsing.
@@ -59,34 +58,6 @@ pub(super) fn search_endpoint(base_url: &str) -> Result<url::Url, ToolError> {
     let path = format!("{}/{SEARCH_PATH}", url.path().trim_end_matches('/'));
     url.set_path(&path);
     Ok(url)
-}
-
-/// Builds the HTTP client used for every SearXNG request, with redirects
-/// disabled.
-///
-/// SearXNG answers an external "bang" query (`!!g rust`, `!ddg rust`, any of
-/// its 13,000+ pinned bangs) with a redirect to the named external engine
-/// *before* it looks at `format=json`. The gateway's shared client follows
-/// redirects by default, so without this override the gateway itself would
-/// send the model's query — written by the model, requested by the user, or
-/// injected through content the model read — to whichever external engine
-/// the bang names, straight past the configured, trusted SearXNG instance.
-/// Restricting that instance to internal engines does not help: bangs never
-/// consult the enabled-engines list. A redirect is therefore always rejected
-/// by the parent module's status handling rather than followed.
-///
-/// This provider does not share the gateway's client, so it also does not
-/// share that client's connection pool; that is immaterial for the small,
-/// steady request volume a single self-hosted instance sees. Building a
-/// dedicated client here can only fail the way `reqwest::Client::new()` can
-/// (TLS backend / resolver initialization), an environment invariant every
-/// other unconditional `reqwest::Client::new()` call in this gateway already
-/// relies on.
-pub(super) fn redirect_free_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("reqwest TLS backend initialization is an environment invariant, not a SearXNG-specific condition")
 }
 
 #[cfg(test)]

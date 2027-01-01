@@ -12,9 +12,9 @@ upstream model must support function tool selection. See
 | Setting | Environment variable | `config.toml` key | Default |
 | :--- | :--- | :--- | :--- |
 | Provider | `AGENTIC_WEB_SEARCH_PROVIDER` | `[web_search] provider` | `you` |
-| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARCHAPI_API_KEY` / `SEARXNG_API_KEY` (optional) |
-| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; `https://www.searchapi.io` for SearchApi; **required** for SearXNG |
-| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya, SearchApi and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
+| API key | variable named by `api_key_env` | `[web_search] api_key_env` | `YOU_API_KEY` / `BRAVE_API_KEY` / `TAVILY_API_KEY` / `SERPLY_API_KEY` / `KEENABLE_API_KEY` (optional) / `SOFYA_API_KEY` / `SEARCHAPI_API_KEY` / `SERPAPI_API_KEY` / `SEARXNG_API_KEY` (optional) |
+| Endpoint | `AGENTIC_WEB_SEARCH_BASE_URL` (or `YOU_API_BASE_URL` for You.com) | `[web_search] base_url` | none for You.com; `https://api.search.brave.com` for Brave; `https://api.tavily.com` for Tavily; `https://api.serply.io` for Serply; `https://api.keenable.ai` for Keenable; `https://sofya.co` for Sofya; `https://www.searchapi.io` for SearchApi; `https://serpapi.com` for SerpApi; **required** for SearXNG |
+| Concurrent queries | `AGENTIC_WEB_SEARCH_MAX_CONCURRENT_QUERIES` | `[web_search] max_concurrent_queries` | You.com, Tavily, Serply, Keenable, Sofya, SearchApi, SerpApi and SearXNG inherit `max_concurrent_gateway_calls`; Brave `1` |
 
 **You.com** (`provider = "you"`) is the default and behaves exactly as before: domain filters are applied by the
 provider, `count` accepts 1–100, and the You.com-specific `livecrawl`, `livecrawl_formats`, `crawl_timeout`, and
@@ -146,7 +146,19 @@ adapts the shared tool contract to SearchApi:
   `web_search_call` without an automatic retry and reports the upstream `Retry-After` value. HTTP 401 names
   `SEARCHAPI_API_KEY` without echoing the upstream body.
 
-If you switch an existing deployment to Brave, Tavily, Serply, Sofya, or SearchApi, update `api_key_env` if an older `config.toml` pins
+**SerpApi** (`provider = "serpapi"`) uses the [Google Light API](https://serpapi.com/google-light-api).
+Set `AGENTIC_WEB_SEARCH_PROVIDER=serpapi` and `SERPAPI_API_KEY` (get your key at
+[serpapi.com/manage-api-key](https://serpapi.com/manage-api-key)).
+
+- Domain filters are sent as Google `site:` / `-site:` operators and re-checked on the returned links.
+  `count` caps the filtered results from one search page; a search can return fewer hits.
+- `country` (or `user_location.country`) and `language` set Google's `gl` and `hl`; `safesearch: "strict"`
+  enables SafeSearch. Freshness and You.com-specific arguments are not used.
+- Organic results go in `results.web`; `results.news` is empty. A missing snippet or date is omitted.
+- Use an HTTPS endpoint: the key is sent in the request query. The gateway does not follow redirects or retry
+  authentication and rate-limit failures.
+
+If you switch an existing deployment to Brave, Tavily, Serply, Sofya, SearchApi, or SerpApi, update `api_key_env` if an older `config.toml` pins
 it (or remove it) and drop a You.com `base_url`; a mismatched key variable is reported in the failed `web_search_call`
 message. Example:
 
