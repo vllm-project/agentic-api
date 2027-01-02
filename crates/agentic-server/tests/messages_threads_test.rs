@@ -31,6 +31,19 @@ impl Drop for Server {
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
+/// The next of `metadata.searches` sequential calls, until all are answered.
+fn scripted_search(request: &Value) -> Option<Value> {
+    let searches = request["metadata"]["searches"].as_u64()?;
+    let answered = request["messages"]
+        .as_array()?
+        .iter()
+        .filter(|message| message["content"][0]["type"] == "tool_result")
+        .count();
+    (u64::try_from(answered).ok()? < searches).then(
+        || json!({"type":"tool_use","id":format!("call-{answered}"),"name":"web_search","input":{"query":"next"}}),
+    )
+}
+
 async fn infer(State(requests): State<Requests>, headers: HeaderMap, Json(request): Json<Value>) -> Response {
     assert!(request.get("thread").is_none());
     assert!(
@@ -43,7 +56,9 @@ async fn infer(State(requests): State<Requests>, headers: HeaderMap, Json(reques
         std::future::pending::<()>().await;
     }
     let last_content = &request["messages"].as_array().unwrap().last().unwrap()["content"];
-    let content = if request["metadata"]["gateway_tool"] == true && last_content[0]["type"] != "tool_result" {
+    let content = if let Some(search) = scripted_search(&request) {
+        json!([search])
+    } else if request["metadata"]["gateway_tool"] == true && last_content[0]["type"] != "tool_result" {
         json!([{"type":"tool_use","id":"gateway-call","name":"web_search","input":{"query":"local proof"}}])
     } else if request["metadata"]["client_tool"] == true {
         json!([{"type":"tool_use","id":"client-call","name":"echo","input":{"text":"value"}}])
@@ -204,10 +219,14 @@ fn stream_id(body: &str) -> String {
 
 async fn response_id(response: reqwest::Response, stream: bool) -> String {
     assert_eq!(response.status(), StatusCode::OK);
+    body_id(&response.text().await.unwrap(), stream)
+}
+
+fn body_id(body: &str, stream: bool) -> String {
     if stream {
-        return stream_id(&response.text().await.unwrap());
+        return stream_id(body);
     }
-    let message = response.json::<Value>().await.unwrap();
+    let message: Value = serde_json::from_str(body).unwrap();
     message["id"].as_str().unwrap().to_owned()
 }
 
@@ -499,6 +518,56 @@ async fn fallback_responses_are_delivered_but_not_retained() {
     }
 }
 
+const SHOWN: &str = r#"[{"type":"web_search_20250305","name":"web_search"}]"#;
+const HIDDEN: &str = r#"[{"name":"web_search","input_schema":{"type":"object"}}]"#;
+
+#[tokio::test]
+async fn a_thread_out_of_rounds_pauses_and_continues_from_its_checkpoint() {
+    for (tool, stream) in [(SHOWN, false), (SHOWN, true), (HIDDEN, false), (HIDDEN, true)] {
+        let (url, requests, _upstream, _gateway) = setup().await;
+        let mut first = create(stream);
+        first["tools"] = serde_json::from_str(tool).unwrap();
+        first["metadata"] = json!({"searches":11});
+        let response = send(&url, &first).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.text().await.unwrap();
+        assert!(body.contains("pause_turn"), "{body}");
+        let id = body_id(&body, stream);
+
+        let mut next = continuation(&id, stream);
+        next["metadata"] = first["metadata"].clone();
+        assert_eq!(send(&url, &next).await.status(), StatusCode::BAD_REQUEST);
+        next["messages"] = json!([]);
+        let response = send(&url, &next).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.text().await.unwrap().contains("remembered 雪"));
+
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), 12, "ten rounds, then one more search and the answer");
+        let restored = requests[10]["messages"].as_array().unwrap();
+        assert_eq!(restored.len(), 21, "the question and ten call/result pairs");
+        assert_eq!(restored[..19], requests[9]["messages"].as_array().unwrap()[..]);
+        assert_eq!(restored[20]["content"][0]["tool_use_id"], "call-9");
+    }
+}
+
+#[tokio::test]
+async fn a_thread_that_used_a_fallback_model_pauses_only_on_shown_calls() {
+    for (tool, stream) in [(SHOWN, false), (SHOWN, true), (HIDDEN, false), (HIDDEN, true)] {
+        let (url, _requests, _upstream, _gateway) = setup().await;
+        let mut first = create(stream);
+        first["tools"] = serde_json::from_str(tool).unwrap();
+        first["metadata"] = json!({"searches":11,"earlier_fallback":true});
+        let body = send(&url, &first).await.text().await.unwrap();
+        let ending = if tool == SHOWN {
+            "pause_turn"
+        } else {
+            "exceeded 10 rounds"
+        };
+        assert!(body.contains(ending), "{body}");
+    }
+}
+
 #[tokio::test]
 async fn fallback_in_an_earlier_gateway_round_prevents_continuation() {
     for stream in [false, true] {
@@ -660,7 +729,9 @@ async fn continuation_survives_gateway_and_execution_context_restart() {
 
 #[tokio::test]
 async fn failed_delivery_never_emits_or_records_successful_completion() {
-    for (stream, missing_content) in [(false, false), (false, true), (true, false)] {
+    for (stream, missing_content, searches) in
+        [(false, false, 0), (false, true, 0), (true, false, 0), (true, false, 11)]
+    {
         let metrics = Metrics::new();
         let (database_url, directory) = messages_database::database().await;
         let pool = agentic_core::storage::create_pool_with_schema(Some(&database_url))
@@ -675,7 +746,7 @@ async fn failed_delivery_never_emits_or_records_successful_completion() {
                 let requests = Arc::clone(&requests);
                 async move {
                     // The request was admitted, but its database becomes unavailable during inference.
-                    sqlx::query("DROP TABLE message_threads")
+                    sqlx::query("DROP TABLE IF EXISTS message_threads")
                         .execute(pool.as_ref())
                         .await
                         .unwrap();
@@ -696,7 +767,8 @@ async fn failed_delivery_never_emits_or_records_successful_completion() {
         let (url, handle) = common::spawn_gateway(state).await;
         let _gateway = Server(handle, directory);
         let mut request = create(stream);
-        request["metadata"] = json!({"missing_content":missing_content});
+        request["tools"] = serde_json::from_str(SHOWN).unwrap();
+        request["metadata"] = json!({"missing_content":missing_content,"searches":searches});
         let response = send(&url, &request).await;
         if stream {
             assert_eq!(response.status(), StatusCode::OK);

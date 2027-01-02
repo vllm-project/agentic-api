@@ -247,10 +247,10 @@ fn messages_stream_body(
             }
         }
 
-        // Round budget exhausted.
-        execution.failed_with(FailureCategory::RoundBudget);
-        execution.delivered();
-        yield error_sse(&round_budget_message());
+        for (out, text) in end_out_of_rounds(&mut ctx, &mut acc, &mut execution).await {
+            clock.client_event(text);
+            yield out;
+        }
     })
 }
 
@@ -276,6 +276,32 @@ async fn complete_round(
         ctx.complete_thread(&content, retention).await?;
     }
     Ok((decision, acc.terminal_frames(decision)?))
+}
+
+/// End a turn whose last round still ran gateway calls: pause it if it can
+/// continue, otherwise fail it. Returns the client's final frames.
+async fn end_out_of_rounds(
+    ctx: &mut MessagesRequestContext,
+    acc: &mut MessagesStreamAccumulator,
+    execution: &mut ExecutionSpan,
+) -> Vec<Frame> {
+    let frames = if ctx.is_resumable(acc.fallback) {
+        match complete_round(ctx, acc, Ok(MessagesRoundDecision::Pause)).await {
+            Ok((_, frames)) => {
+                execution.completed_with_stop_reason(Some("pause_turn"));
+                frames
+            }
+            Err(error) => {
+                execution.failed(&error);
+                vec![(executor_error_sse(&error), false)]
+            }
+        }
+    } else {
+        execution.failed_with(FailureCategory::RoundBudget);
+        vec![(error_sse(&round_budget_message()), false)]
+    };
+    execution.delivered();
+    frames
 }
 
 /// Execute a completed round's gateway calls and append the round for the next
@@ -366,6 +392,10 @@ impl MessagesStreamAccumulator {
     }
 
     fn begin_round(&mut self) {
+        // The previous round continued; `finish` counts the final round itself.
+        if self.round_started {
+            self.usage.commit();
+        }
         self.delivery.begin_round();
         self.tool_ids.clear();
         self.blocks.clear();
@@ -396,8 +426,6 @@ impl MessagesStreamAccumulator {
     /// `thinking`/`text`/`signature` and the gateway `tool_use` blocks (F3); the
     /// calls are the gateway `tool_use` blocks reconstructed for dispatch.
     fn take_round(&mut self) -> (Vec<Value>, Vec<MessagesToolCall>) {
-        // This round's terminal is suppressed; its usage joins the final one's.
-        self.usage.commit();
         let blocks = std::mem::take(&mut self.blocks);
         let mut assistant_content = Vec::with_capacity(blocks.len());
         let mut calls = Vec::new();

@@ -1,0 +1,442 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/messages
+    query_params: {}
+    body:
+      model: claude-haiku-5-5
+      max_tokens: 2048
+      stream: false
+      thinking:
+        type: disabled
+      messages:
+      - role: user
+        content: 'Run these web searches one at a time and in this order. Wait for
+          each result before the next search, and never run two searches together.
+          Empty results are expected. After the last one, reply with only DONE.
+
+          river stone
+
+          amber lantern
+
+          copper anchor
+
+          silver compass
+
+          paper falcon
+
+          velvet harbor
+
+          crystal ladder
+
+          golden thimble
+
+          marble otter
+
+          cedar violin
+
+          iron orchid
+
+          quiet meteor'
+      tools:
+      - type: web_search_20250305
+        name: web_search
+        max_uses: 12
+        allowed_domains:
+        - example.com
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      model: claude-haiku-5-5
+      id: msg_011CiWvbr7VfduvUSED9bpm8
+      type: message
+      role: assistant
+      content:
+      - type: text
+        text: I'll run these searches one at a time, in order.
+      - type: server_tool_use
+        id: srvtoolu_0133obN3UysttdouhwAfBqbr
+        name: web_search
+        input:
+          query: river stone
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_0133obN3UysttdouhwAfBqbr
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_011EJdARwdxFNf5AiTQd4uN9
+        name: web_search
+        input:
+          query: amber lantern
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_011EJdARwdxFNf5AiTQd4uN9
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_011HmsU4tYi7hW36NGeSDRqY
+        name: web_search
+        input:
+          query: copper anchor
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_011HmsU4tYi7hW36NGeSDRqY
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01XQAErxQHzAdbAgmintnxfo
+        name: web_search
+        input:
+          query: silver compass
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01XQAErxQHzAdbAgmintnxfo
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01LKJmM5HSMz1LvpAH8FGz3b
+        name: web_search
+        input:
+          query: paper falcon
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01LKJmM5HSMz1LvpAH8FGz3b
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01Aen2pQipsrhkiAMyQyRV3k
+        name: web_search
+        input:
+          query: velvet harbor
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01Aen2pQipsrhkiAMyQyRV3k
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01Cm41BAAT9NTktQ2geBDcWb
+        name: web_search
+        input:
+          query: crystal ladder
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01Cm41BAAT9NTktQ2geBDcWb
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01V1ENwiLwMXS3CSzveiynsC
+        name: web_search
+        input:
+          query: golden thimble
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01V1ENwiLwMXS3CSzveiynsC
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01YReRoLCKnDKRxUYjYTXACS
+        name: web_search
+        input:
+          query: marble otter
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01YReRoLCKnDKRxUYjYTXACS
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01NJSoBymPBv6zA1PnBg18aV
+        name: web_search
+        input:
+          query: cedar violin
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01NJSoBymPBv6zA1PnBg18aV
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01CbJc5giQxzYQz251Pue6An
+        name: web_search
+        input:
+          query: iron orchid
+        caller:
+          type: direct
+      container: null
+      stop_reason: pause_turn
+      stop_sequence: null
+      stop_details: null
+      usage:
+        input_tokens: 37144
+        cache_creation_input_tokens: 0
+        cache_read_input_tokens: 0
+        cache_creation:
+          ephemeral_5m_input_tokens: 0
+          ephemeral_1h_input_tokens: 0
+        output_tokens: 575
+        output_tokens_details:
+          thinking_tokens: 0
+        service_tier: standard
+        inference_geo: global
+        speed: standard
+        server_tool_use:
+          web_search_requests: 10
+          web_fetch_requests: 0
+      diagnostics: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/messages
+    query_params: {}
+    body:
+      model: claude-haiku-5-5
+      max_tokens: 2048
+      stream: false
+      thinking:
+        type: disabled
+      messages:
+      - role: user
+        content: 'Run these web searches one at a time and in this order. Wait for
+          each result before the next search, and never run two searches together.
+          Empty results are expected. After the last one, reply with only DONE.
+
+          river stone
+
+          amber lantern
+
+          copper anchor
+
+          silver compass
+
+          paper falcon
+
+          velvet harbor
+
+          crystal ladder
+
+          golden thimble
+
+          marble otter
+
+          cedar violin
+
+          iron orchid
+
+          quiet meteor'
+      - role: assistant
+        content:
+        - type: text
+          text: I'll run these searches one at a time, in order.
+        - type: server_tool_use
+          id: srvtoolu_0133obN3UysttdouhwAfBqbr
+          name: web_search
+          input:
+            query: river stone
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_0133obN3UysttdouhwAfBqbr
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_011EJdARwdxFNf5AiTQd4uN9
+          name: web_search
+          input:
+            query: amber lantern
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_011EJdARwdxFNf5AiTQd4uN9
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_011HmsU4tYi7hW36NGeSDRqY
+          name: web_search
+          input:
+            query: copper anchor
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_011HmsU4tYi7hW36NGeSDRqY
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01XQAErxQHzAdbAgmintnxfo
+          name: web_search
+          input:
+            query: silver compass
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01XQAErxQHzAdbAgmintnxfo
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01LKJmM5HSMz1LvpAH8FGz3b
+          name: web_search
+          input:
+            query: paper falcon
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01LKJmM5HSMz1LvpAH8FGz3b
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01Aen2pQipsrhkiAMyQyRV3k
+          name: web_search
+          input:
+            query: velvet harbor
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01Aen2pQipsrhkiAMyQyRV3k
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01Cm41BAAT9NTktQ2geBDcWb
+          name: web_search
+          input:
+            query: crystal ladder
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01Cm41BAAT9NTktQ2geBDcWb
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01V1ENwiLwMXS3CSzveiynsC
+          name: web_search
+          input:
+            query: golden thimble
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01V1ENwiLwMXS3CSzveiynsC
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01YReRoLCKnDKRxUYjYTXACS
+          name: web_search
+          input:
+            query: marble otter
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01YReRoLCKnDKRxUYjYTXACS
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01NJSoBymPBv6zA1PnBg18aV
+          name: web_search
+          input:
+            query: cedar violin
+          caller:
+            type: direct
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_01NJSoBymPBv6zA1PnBg18aV
+          content: []
+          caller:
+            type: direct
+        - type: server_tool_use
+          id: srvtoolu_01CbJc5giQxzYQz251Pue6An
+          name: web_search
+          input:
+            query: iron orchid
+          caller:
+            type: direct
+      tools:
+      - type: web_search_20250305
+        name: web_search
+        max_uses: 12
+        allowed_domains:
+        - example.com
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      model: claude-haiku-5-5
+      id: msg_011CiWvcKfSnFqebPVFAC8By
+      type: message
+      role: assistant
+      content:
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01CbJc5giQxzYQz251Pue6An
+        content: []
+        caller:
+          type: direct
+      - type: server_tool_use
+        id: srvtoolu_01JXE9RnDpoQC1okpV3zAXJp
+        name: web_search
+        input:
+          query: quiet meteor
+        caller:
+          type: direct
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_01JXE9RnDpoQC1okpV3zAXJp
+        content: []
+        caller:
+          type: direct
+      - type: text
+        text: DONE
+      container: null
+      stop_reason: end_turn
+      stop_sequence: null
+      stop_details: null
+      usage:
+        input_tokens: 7834
+        cache_creation_input_tokens: 0
+        cache_read_input_tokens: 0
+        cache_creation:
+          ephemeral_5m_input_tokens: 0
+          ephemeral_1h_input_tokens: 0
+        output_tokens: 57
+        output_tokens_details:
+          thinking_tokens: 0
+        service_tier: standard
+        inference_geo: global
+        speed: standard
+        server_tool_use:
+          web_search_requests: 2
+          web_fetch_requests: 0
+      diagnostics: null

@@ -5,8 +5,8 @@
 //! untouched on the first round, the assistant turn is
 //! inspected, any gateway-owned `tool_use` is executed server-side,
 //! the loop appends the `tool_result`, relaxes a fulfilled forced tool choice,
-//! and re-POSTs until the model stops asking
-//! for a gateway tool. The client receives one assistant message with the
+//! and re-POSTs until the model stops asking for a gateway tool or the round
+//! budget pauses the turn. The client receives one assistant message with the
 //! content of every round and the `usage` of every round: a call to a native
 //! server tool appears as its `server_tool_use` and result blocks, and any
 //! other gateway call stays hidden.
@@ -188,7 +188,8 @@ async fn run_messages_loop_traced(
             MessagesRoundDecision::ContinueGateway => {}
             MessagesRoundDecision::ReturnClient
             | MessagesRoundDecision::ReturnClientWithPendingMcp
-            | MessagesRoundDecision::Finish => {
+            | MessagesRoundDecision::Finish
+            | MessagesRoundDecision::Pause => {
                 return deliver(
                     message,
                     turn,
@@ -205,7 +206,6 @@ async fn run_messages_loop_traced(
         // assistant turn (thinking/text/tool_use, order preserved — F3) plus the
         // tool_results back for the next round. The client is shown the round
         // with its native calls and their results.
-        turn.usage.commit();
         let executed = execute_gateway_calls(
             gateway_calls,
             &mut ctx,
@@ -218,11 +218,25 @@ async fn run_messages_loop_traced(
         .await;
         let tool_results = turn.record_round(view.native, content, registry, &gateway_map, executed)?;
         ctx.append_round(content, tool_results);
+        if round + 1 == MAX_GATEWAY_TOOL_ROUNDS.get() && ctx.is_resumable(turn.fallback) {
+            // The round is already in the shown turn and the conversation.
+            message["content"] = json!([]);
+            return deliver(
+                message,
+                turn,
+                registry,
+                &gateway_map,
+                MessagesRoundDecision::Pause,
+                response_headers,
+                &mut ctx,
+            )
+            .await;
+        }
+        // Only after the pause: `deliver` counts the final round itself.
+        turn.usage.commit();
     }
 
-    // Round budget exhausted — re-run once more is not attempted; return the
-    // last message. (Open Q1: a dedicated pause_turn signal could go here.)
-    // Reaching here means every round emitted a gateway tool_use; surface a
+    // Neither the client nor a thread has anything to continue from; surface a
     // minimal terminal so the client isn't left hanging.
     execution.failed_with(FailureCategory::RoundBudget);
     Ok(round_budget_error(turn.usage))

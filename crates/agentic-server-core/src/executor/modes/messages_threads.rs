@@ -358,12 +358,13 @@ impl MessagesThreadTurn {
                     return Err(ExecutorError::UpstreamProtocol(error));
                 }
                 self.checkpoint.messages = history;
-                self.checkpoint.messages.push(MessageParam::new(
-                    "assistant",
-                    serde_json::from_value::<MessageContent>(content.clone())
-                        .map_err(ExecutorError::UpstreamProtocol)?,
-                ));
                 self.checkpoint.paused = retention == ThreadRetention::Paused;
+                let content = serde_json::from_value::<MessageContent>(content.clone())
+                    .map_err(ExecutorError::UpstreamProtocol)?;
+                // A paused turn continues from its history, not from an empty reply.
+                if !(self.checkpoint.paused && content == MessageContent::Blocks(Vec::new())) {
+                    self.checkpoint.messages.push(MessageParam::new("assistant", content));
+                }
                 Some(&self.checkpoint)
             }
         };

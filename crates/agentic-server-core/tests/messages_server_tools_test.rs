@@ -233,16 +233,21 @@ async fn registry(harness: &Harness, ctx: &MessagesRequestContext) -> ToolRegist
 /// Run one request; returns the content blocks the client assembles and the
 /// final usage, or the error the gateway refused it with.
 async fn run(harness: &Harness, request: Value) -> Result<(Value, Value), Box<ExecutorError>> {
+    let message = run_message(harness, request).await?;
+    Ok((message["content"].clone(), message["usage"].clone()))
+}
+
+/// Run one request; returns the message the client assembles.
+async fn run_message(harness: &Harness, request: Value) -> Result<Value, Box<ExecutorError>> {
     let stream = request["stream"] == true;
     let ctx = agentic_core::test_support::messages_context(request).map_err(Box::new)?;
     let registry = registry(harness, &ctx).await;
     let upstream = MessagesUpstream::new(&harness.url, None, reqwest::header::HeaderMap::new());
     if !stream {
-        let message = run_messages_loop(ctx, &registry, &harness.exec_ctx, &upstream)
+        return Ok(run_messages_loop(ctx, &registry, &harness.exec_ctx, &upstream)
             .await
             .map_err(Box::new)?
-            .body;
-        return Ok((message["content"].clone(), message["usage"].clone()));
+            .body);
     }
     let response = run_messages_stream(ctx, Arc::new(registry), Arc::new(harness.exec_ctx.clone()), upstream)
         .await
@@ -255,12 +260,12 @@ async fn run(harness: &Harness, request: Value) -> Result<(Value, Value), Box<Ex
         .map(|data| serde_json::from_str(data).unwrap())
         .collect();
     assert!(!events.iter().any(|event| event["type"] == "error"), "{events:?}");
-    let usage = events
-        .iter()
-        .find(|event| event["type"] == "message_delta")
-        .map(|event| event["usage"].clone())
-        .unwrap();
-    Ok((assembled(&events), usage))
+    let terminal = events.iter().find(|event| event["type"] == "message_delta").unwrap();
+    Ok(json!({
+        "content": assembled(&events),
+        "stop_reason": terminal["delta"]["stop_reason"],
+        "usage": terminal["usage"]
+    }))
 }
 
 /// The content a client assembles from the stream's events.
@@ -790,6 +795,95 @@ async fn alias_and_plain_function_calls_stay_hidden() {
             assert!(usage.get("server_tool_use").is_none(), "{usage}");
             assert_eq!(harness.searches(), ["rust"], "the gateway still ran it");
         }
+    }
+}
+
+const ROUND_LIMIT: usize = 10;
+
+fn search_rounds(ids: std::ops::Range<usize>) -> Vec<Value> {
+    ids.map(|id| {
+        let call = search_call(&format!("t{id}"), &format!("q{id}"));
+        assistant(&[text(&format!("Step {id}.")), call], "tool_use")
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_turn_out_of_rounds_pauses_and_continues_where_it_stopped() {
+    for stream in [false, true] {
+        let harness = harness().await;
+        let tools = json!([native_search()]);
+        let question = json!({"role": "user", "content": "Follow the clues."});
+        harness.script(search_rounds(0..ROUND_LIMIT));
+
+        let paused = run_message(&harness, request(&json!([question]), &tools, stream))
+            .await
+            .unwrap();
+
+        assert_eq!(paused["stop_reason"], "pause_turn", "stream={stream}: {paused}");
+        let expected: Vec<String> = (0..ROUND_LIMIT)
+            .flat_map(|id| {
+                [
+                    format!("text Step {id}."),
+                    format!("server_tool_use srvtoolu_gw_t{id}"),
+                    format!("web_search_tool_result srvtoolu_gw_t{id} 3 results"),
+                ]
+            })
+            .collect();
+        assert_eq!(shape(&paused["content"]), expected);
+        assert_eq!(
+            paused["usage"],
+            json!({"input_tokens": 70, "output_tokens": 30, "server_tool_use": {"web_search_requests": 10}})
+        );
+
+        let requests = harness.upstream_requests();
+        assert_eq!(requests.len(), ROUND_LIMIT);
+        let live = requests[ROUND_LIMIT - 1]["messages"].as_array().unwrap();
+        harness.script(vec![assistant(&[text("Found it.")], "end_turn")]);
+        let messages = json!([question, {"role": "assistant", "content": paused["content"]}]);
+        let finished = run_message(&harness, request(&messages, &tools, stream)).await.unwrap();
+
+        assert_eq!(finished["stop_reason"], "end_turn");
+        assert_eq!(shape(&finished["content"]), ["text Found it."]);
+        let continued = harness.upstream_requests()[0]["messages"].clone();
+        let continued = continued.as_array().unwrap();
+        assert_eq!(continued[..live.len()], live[..]);
+        assert_eq!(continued.len(), live.len() + 2, "the tenth round follows");
+        assert_eq!(continued.last().unwrap()["content"][0]["tool_use_id"], "t9");
+        assert_eq!(harness.searches().len(), ROUND_LIMIT, "no search runs twice");
+    }
+}
+
+#[tokio::test]
+async fn one_shown_call_is_enough_to_pause_a_turn_of_hidden_calls() {
+    for stream in [false, true] {
+        let mut harness = harness().await;
+        let fetch = WebFetchHandler::from_config(
+            &WebFetchConfig::default().with_allow_private_networks(true),
+            DEFAULT_MAX_CONCURRENT_GATEWAY_CALLS,
+        );
+        let registration = GatewayExecutorRegistration::WebFetch(Arc::new(fetch));
+        harness.exec_ctx.gateway_executors.insert(registration);
+        let page = format!("{}/page", harness.url);
+        let call = json!({"type": "tool_use", "id": "t0", "name": "web_fetch", "input": {"url": page}});
+        let mut rounds = vec![assistant(&[call], "tool_use")];
+        rounds.extend(search_rounds(1..ROUND_LIMIT));
+        harness.script(rounds);
+        let messages = json!([{"role": "user", "content": format!("Read {page}, then search.")}]);
+        let tools = json!([
+            {"type": "web_fetch_20250910", "name": "web_fetch"},
+            {"name": "web_search", "input_schema": {"type": "object"}}
+        ]);
+
+        let paused = run_message(&harness, request(&messages, &tools, stream)).await.unwrap();
+
+        assert_eq!(paused["stop_reason"], "pause_turn", "stream={stream}: {paused}");
+        let shown = shape(&paused["content"]);
+        assert_eq!(
+            shown[..2],
+            ["server_tool_use srvtoolu_gw_t0", "web_fetch_tool_result srvtoolu_gw_t0"]
+        );
+        assert!(shown[2..].iter().all(|block| block.starts_with("text ")), "{shown:?}");
     }
 }
 

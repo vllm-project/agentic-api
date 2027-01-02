@@ -98,7 +98,8 @@ enum Dispatched {
 /// Execute one round's gateway calls under the shared scheduling policy. The
 /// per-call timeout starts after permit acquisition. A failure or timeout
 /// becomes an error `tool_result` (E5). Each call that runs is traced and
-/// timed as a `tool` stage; a refused call is not.
+/// timed as a `tool` stage; a refused call is not. Records on `ctx` that the
+/// client was shown a call.
 ///
 /// Returns one executed call per call, in model order: its `tool_result` is
 /// fed back next round, and a native call's result block follows the round in
@@ -126,7 +127,7 @@ pub(super) async fn execute_gateway_calls(
         .collect();
     let execution_slots = policy.new_round_execution_slots();
     let execution_slots = &execution_slots;
-    join_all(admissions.into_iter().map(|(admission, mcp)| async move {
+    let executed = join_all(admissions.into_iter().map(|(admission, mcp)| async move {
         let mut executed = run(admission, registry, view.key, policy, execution_slots, metrics).await;
         if mcp.is_some() {
             executed.server_result = Some(ClientToolResult::Mcp(KnownContentBlock::mcp_tool_result(
@@ -135,7 +136,11 @@ pub(super) async fn execute_gateway_calls(
         }
         executed
     }))
-    .await
+    .await;
+    if executed.iter().any(|call| call.server_result.is_some()) {
+        ctx.record_shown_gateway_call();
+    }
+    executed
 }
 
 /// Decide whether one call may run. `max_uses` limits uses, not calls: a

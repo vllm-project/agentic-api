@@ -1,0 +1,425 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/messages
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      max_tokens: 2048
+      stream: false
+      messages:
+      - role: user
+        content: 'Run these web searches one at a time and in this order. Wait for
+          each result before the next search, and never run two searches together.
+          Empty results are expected. After the last one, reply with only DONE.
+
+          river stone
+
+          amber lantern
+
+          copper anchor
+
+          silver compass
+
+          paper falcon
+
+          velvet harbor
+
+          crystal ladder
+
+          golden thimble
+
+          marble otter
+
+          cedar violin
+
+          iron orchid
+
+          quiet meteor'
+      tools:
+      - type: web_search_20250305
+        name: web_search
+      temperature: 0
+      chat_template_kwargs:
+        enable_thinking: false
+      tool_choice:
+        type: auto
+        disable_parallel_tool_use: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: chatcmpl-a0b77d3c6d88453d
+      type: message
+      role: assistant
+      content:
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-b4048223557d24f2
+        name: web_search
+        input:
+          query: river stone
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-b4048223557d24f2
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrchJx-sFXW0bDfEudK1SF386-oS0xYo8DQAxFEEyGemTeM8E0XnwqZQduUmtSJxE6ClziYepVEVELbkY8Fsdvel2M0crlwpoSPS9RCYB22tm0VO6v61f25pBVHy4CvWtG5Vb38T1QToaNTukqZXFa9m5jLjO07rt3I6VkbucdKwiWk4y954iqcb9tMnZn3IYzJyZx_2hGVg
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-a299c05651d2744d
+        name: web_search
+        input:
+          query: amber lantern
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-a299c05651d2744d
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrG8f_Mnv5etd-SdIMneMfbdtRjHx01YiZW1FUPPHuPweg1jtcUaOLPqylg2xU18pouyvHdr2GaesOPLqYr5H2d5VlXq2zpLfwFw9s1zymgnZAaFeWWL-NA8uyxXODnKw5MXMcLTPhHhK8iKbsfvhUouy3guzMbPHmJebd8I-WYnsqGRwImG8vrF8P3UeLV5tfmkl95OnlKw
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-99c9c1f84e5730fb
+        name: web_search
+        input:
+          query: copper anchor
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-99c9c1f84e5730fb
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSr47YBfeteobhAyLTThzajgXcgSRQ3IeZZAl0Ay6MAOoA3LNlgNCxU4Ctag74dR5c06_6Uqp50JLB0OhRDFUbs2N1YZZd2Cg5O20oUyyLhASNR072nmeuz8qTjpOG_Hg353EWyRsKIsaAfijUlJcJS6ZQefQ3VVSDeGWSnf6QjKEzPdhQM-8F3x6mPrE7sf9GGJcnk7q6E0p8
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-a10d663de44671cd
+        name: web_search
+        input:
+          query: silver compass
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-a10d663de44671cd
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSr_RtonkIn48fdys5Fbk9OnQaQnuhZTtV9DqhKyr21acxQwhZWsFm8ZPo4t65yFlFyB_urPe_Q_9P9ndOkfiEUjaeDfsGDGdWr0AtBVpZ2JvOwmtOZEeUcxypkY8oQdP-lZDt7BNXWmgIN1ZoqJWdrWIhaJ0F992tR6qti0RYTmId_cbsmCN73KdcyoMzZZD8baJwh-qDM
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-8325ac1562b09c40
+        name: web_search
+        input:
+          query: paper falcon
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-8325ac1562b09c40
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrSwbocMERYL2t1rlW2-TLivIg90wdjck2DvLKoiVTGjJujfe2AzzVuW_JS-J-vVCmrI9wpwYY58q9Cru-Lq0n7K85pIvPJe9oY8Dy-UHOMmObGzlc9vp9s8q58PL2Wrzf8x5UfX_rn23rF0T2lk_qlAET32CU9JFBUHWcxjhhBRbtzHBZWGkfhhGFGLhxnA9KcKCL7ZQ5ow
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-917518684f3cc82c
+        name: web_search
+        input:
+          query: velvet harbor
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-917518684f3cc82c
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrgeRM7p7h09XuSa0JBcXmO3DxM_XKADPHq1uGY7UOn7n-5SKowWeBj_esDlO4ED9UBeY_TbFw19FEVe-h6_nPw2h25UywSvnkJO2lSJjMLUpIoiYtStfZRMpEsfq-_5cO4do36doNmWVv0C0t63jsh_nMKmCP2G9R3qwR1zRh_ifstK8o_QHoPX8Ek0ET4f2E01au8_R0AoU
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-b0ed7d490c7e7aa5
+        name: web_search
+        input:
+          query: crystal ladder
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-b0ed7d490c7e7aa5
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSr69FTIOXoguaBpLv-SUxG4nTPMXLDv39_Gw8B2n47wgKR0kyByV4Lag2rckUJ70_rDd1arFsbIJuXf4zCZ1kahZ0aoVQ95aR3x2uVyMbqW8DwH0c5H5x_yC37nkdDxCcLFYD13dJeXICLR9SVxDjVyMOdUpmrugup_XDlySzhiUXMNoC33-P3wlP9zAgArUWASd_EgPX9zVI
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-96e0853beb4d702a
+        name: web_search
+        input:
+          query: golden thimble
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-96e0853beb4d702a
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrswi6OP8CezGskavuJLkIK4QqvFs1sxhHlYToFaV_y_DzmtJxKO0TgmA0d9MkoFbRJrlfrVMIS4fMZatQ7YsOwa8YwJj72WpCa5tDy2dPOQLg7QXqwtHNydk9AB6OqvHD75V8q41yfSRJAI-0C5t07a-Dg6zIfDI_3ODLMWKX2yMO9l_jJWdB6OeZjYi3gqU9xgX24Vgo
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-b57e61474a0c5715
+        name: web_search
+        input:
+          query: marble otter
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-b57e61474a0c5715
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrfS4a4kcUQbNlzupYg6h9rGWeojm5n83VsGHoZjqIy9mw92NGJl-VoIz3s5XNvPgV9fbIcnG5pBLLktdAI8BsMlrBoTpQLk4zMwyBWSa9LDO8YsKbu4dDtycSXTcn0JhgPdh7Nwmc8r1I6ww_OlQcwZHtyD7Wc3Jk4_9vHrugnDWWBWxyhGQCy9n5rWSHP-zVAmPaFc2v
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-bde56b34b3a4b6ab
+        name: web_search
+        input:
+          query: cedar violin
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-bde56b34b3a4b6ab
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrg8UX4wmM2rm8PQKGKutJWg60n2ZkmZaPfjZv-RwIHSzV1rmqRMVQVqKUecBwki8PCSCT7JBKFTAON5H6vnFf7JNSNnsMium5uD-n1E8EFErNbo-jYtJWa49sYLCAG0agAMuvZZ_0I5dOe7ZCVe22P3G4b6ur65NNVd2s4QGtVfuabGzDWJ_LvCvKDkcLCSXWkOEREdw
+          page_age: null
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      stop_reason: pause_turn
+      usage:
+        input_tokens: 8464
+        output_tokens: 219
+        server_tool_use:
+          web_search_requests: 10
+- filename: t2
+  request:
+    method: POST
+    path: /v1/messages
+    query_params: {}
+    body:
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      max_tokens: 2048
+      stream: false
+      messages:
+      - role: user
+        content: 'Run these web searches one at a time and in this order. Wait for
+          each result before the next search, and never run two searches together.
+          Empty results are expected. After the last one, reply with only DONE.
+
+          river stone
+
+          amber lantern
+
+          copper anchor
+
+          silver compass
+
+          paper falcon
+
+          velvet harbor
+
+          crystal ladder
+
+          golden thimble
+
+          marble otter
+
+          cedar violin
+
+          iron orchid
+
+          quiet meteor'
+      - role: assistant
+        content:
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-b4048223557d24f2
+          name: web_search
+          input:
+            query: river stone
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-b4048223557d24f2
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrchJx-sFXW0bDfEudK1SF386-oS0xYo8DQAxFEEyGemTeM8E0XnwqZQduUmtSJxE6ClziYepVEVELbkY8Fsdvel2M0crlwpoSPS9RCYB22tm0VO6v61f25pBVHy4CvWtG5Vb38T1QToaNTukqZXFa9m5jLjO07rt3I6VkbucdKwiWk4y954iqcb9tMnZn3IYzJyZx_2hGVg
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-a299c05651d2744d
+          name: web_search
+          input:
+            query: amber lantern
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-a299c05651d2744d
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrG8f_Mnv5etd-SdIMneMfbdtRjHx01YiZW1FUPPHuPweg1jtcUaOLPqylg2xU18pouyvHdr2GaesOPLqYr5H2d5VlXq2zpLfwFw9s1zymgnZAaFeWWL-NA8uyxXODnKw5MXMcLTPhHhK8iKbsfvhUouy3guzMbPHmJebd8I-WYnsqGRwImG8vrF8P3UeLV5tfmkl95OnlKw
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-99c9c1f84e5730fb
+          name: web_search
+          input:
+            query: copper anchor
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-99c9c1f84e5730fb
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSr47YBfeteobhAyLTThzajgXcgSRQ3IeZZAl0Ay6MAOoA3LNlgNCxU4Ctag74dR5c06_6Uqp50JLB0OhRDFUbs2N1YZZd2Cg5O20oUyyLhASNR072nmeuz8qTjpOG_Hg353EWyRsKIsaAfijUlJcJS6ZQefQ3VVSDeGWSnf6QjKEzPdhQM-8F3x6mPrE7sf9GGJcnk7q6E0p8
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-a10d663de44671cd
+          name: web_search
+          input:
+            query: silver compass
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-a10d663de44671cd
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSr_RtonkIn48fdys5Fbk9OnQaQnuhZTtV9DqhKyr21acxQwhZWsFm8ZPo4t65yFlFyB_urPe_Q_9P9ndOkfiEUjaeDfsGDGdWr0AtBVpZ2JvOwmtOZEeUcxypkY8oQdP-lZDt7BNXWmgIN1ZoqJWdrWIhaJ0F992tR6qti0RYTmId_cbsmCN73KdcyoMzZZD8baJwh-qDM
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-8325ac1562b09c40
+          name: web_search
+          input:
+            query: paper falcon
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-8325ac1562b09c40
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrSwbocMERYL2t1rlW2-TLivIg90wdjck2DvLKoiVTGjJujfe2AzzVuW_JS-J-vVCmrI9wpwYY58q9Cru-Lq0n7K85pIvPJe9oY8Dy-UHOMmObGzlc9vp9s8q58PL2Wrzf8x5UfX_rn23rF0T2lk_qlAET32CU9JFBUHWcxjhhBRbtzHBZWGkfhhGFGLhxnA9KcKCL7ZQ5ow
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-917518684f3cc82c
+          name: web_search
+          input:
+            query: velvet harbor
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-917518684f3cc82c
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrgeRM7p7h09XuSa0JBcXmO3DxM_XKADPHq1uGY7UOn7n-5SKowWeBj_esDlO4ED9UBeY_TbFw19FEVe-h6_nPw2h25UywSvnkJO2lSJjMLUpIoiYtStfZRMpEsfq-_5cO4do36doNmWVv0C0t63jsh_nMKmCP2G9R3qwR1zRh_ifstK8o_QHoPX8Ek0ET4f2E01au8_R0AoU
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-b0ed7d490c7e7aa5
+          name: web_search
+          input:
+            query: crystal ladder
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-b0ed7d490c7e7aa5
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSr69FTIOXoguaBpLv-SUxG4nTPMXLDv39_Gw8B2n47wgKR0kyByV4Lag2rckUJ70_rDd1arFsbIJuXf4zCZ1kahZ0aoVQ95aR3x2uVyMbqW8DwH0c5H5x_yC37nkdDxCcLFYD13dJeXICLR9SVxDjVyMOdUpmrugup_XDlySzhiUXMNoC33-P3wlP9zAgArUWASd_EgPX9zVI
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-96e0853beb4d702a
+          name: web_search
+          input:
+            query: golden thimble
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-96e0853beb4d702a
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrswi6OP8CezGskavuJLkIK4QqvFs1sxhHlYToFaV_y_DzmtJxKO0TgmA0d9MkoFbRJrlfrVMIS4fMZatQ7YsOwa8YwJj72WpCa5tDy2dPOQLg7QXqwtHNydk9AB6OqvHD75V8q41yfSRJAI-0C5t07a-Dg6zIfDI_3ODLMWKX2yMO9l_jJWdB6OeZjYi3gqU9xgX24Vgo
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-b57e61474a0c5715
+          name: web_search
+          input:
+            query: marble otter
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-b57e61474a0c5715
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrfS4a4kcUQbNlzupYg6h9rGWeojm5n83VsGHoZjqIy9mw92NGJl-VoIz3s5XNvPgV9fbIcnG5pBLLktdAI8BsMlrBoTpQLk4zMwyBWSa9LDO8YsKbu4dDtycSXTcn0JhgPdh7Nwmc8r1I6ww_OlQcwZHtyD7Wc3Jk4_9vHrugnDWWBWxyhGQCy9n5rWSHP-zVAmPaFc2v
+            page_age: null
+        - type: server_tool_use
+          id: srvtoolu_gw_chatcmpl-tool-bde56b34b3a4b6ab
+          name: web_search
+          input:
+            query: cedar violin
+        - type: web_search_tool_result
+          tool_use_id: srvtoolu_gw_chatcmpl-tool-bde56b34b3a4b6ab
+          content:
+          - type: web_search_result
+            url: https://example.com/clue
+            title: clue
+            encrypted_content: AQl23ZtGmbSrg8UX4wmM2rm8PQKGKutJWg60n2ZkmZaPfjZv-RwIHSzV1rmqRMVQVqKUecBwki8PCSCT7JBKFTAON5H6vnFf7JNSNnsMium5uD-n1E8EFErNbo-jYtJWa49sYLCAG0agAMuvZZ_0I5dOe7ZCVe22P3G4b6ur65NNVd2s4QGtVfuabGzDWJ_LvCvKDkcLCSXWkOEREdw
+            page_age: null
+      tools:
+      - type: web_search_20250305
+        name: web_search
+      temperature: 0
+      chat_template_kwargs:
+        enable_thinking: false
+      tool_choice:
+        type: auto
+        disable_parallel_tool_use: true
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: chatcmpl-b7f168a532ff4baa
+      type: message
+      role: assistant
+      content:
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-8d9d59b3d79c6900
+        name: web_search
+        input:
+          query: iron orchid
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-8d9d59b3d79c6900
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrq7cYLJELzD0G0IG8Xc9K39wWig-aPdU1zW87jqmV3NtUKYdXFYIlQ4WcXiLwhhe9CTxjrk39LrVGj1qdSepHiBYNxH7D516u7_UOJcfHCPPpsCQsg40mKz7bjTCsgbbNUf45G2EsLsWyIY9SLDIhqN_gPYqPioi4Awy8shXqAhekmRr4CmWGpyIr2xvcyqfD9Qb3cRiu
+          page_age: null
+      - type: server_tool_use
+        id: srvtoolu_gw_chatcmpl-tool-9f8fe0e296c9c335
+        name: web_search
+        input:
+          query: quiet meteor
+      - type: web_search_tool_result
+        tool_use_id: srvtoolu_gw_chatcmpl-tool-9f8fe0e296c9c335
+        content:
+        - type: web_search_result
+          url: https://example.com/clue
+          title: clue
+          encrypted_content: AQl23ZtGmbSrdm_2OwCuhNubCorn5EkfShp_tDIYDcE4bgYeEG9gzi1_qimPtX556DikOnvZlnLUGMiut0z3lpx4l46qOcNuD61lq0Kwtcyr6xUjMJhi2SMlHLo3Y5F1-LfJFa61v_1X9MZxi8cNVDlRHnvcNzjLm45z4y43c0qJLNF271kaorMOcc5IBNwE4MkOuWEa9g
+          page_age: null
+      - type: text
+        text: DONE
+      model: Qwen/Qwen3-30B-A3B-GPTQ-Int4
+      stop_reason: end_turn
+      usage:
+        input_tokens: 4076
+        output_tokens: 45
+        server_tool_use:
+          web_search_requests: 2

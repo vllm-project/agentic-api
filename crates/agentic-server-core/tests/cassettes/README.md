@@ -691,6 +691,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_text_file_input_cassettes.sh` | Inline text-file turns, `previous_response_id` continuation, and compaction (streaming + non-streaming) | gateway (compaction calls: direct vLLM) and OpenAI reference |
 | `record_dynamo_cassettes.sh` | Stateful two-turn and client-executed function tool call cassettes (streaming + non-streaming) | NVIDIA Dynamo frontend |
 | `record_dynamo_messages_cassettes.sh` | Two-round Messages web-search cassettes (streaming + non-streaming), validated before replacement | Existing NVIDIA Dynamo frontend |
+| `record_messages_pause_turn.py` | Messages search turn paused after 10 rounds and its continuation (JSON) | gateway and Anthropic reference |
 | `record_sglang_cassettes.sh` | Same shared executor scenarios as Dynamo, staged validation and sanitized provenance | SGLang |
 | `record_tool_search_cassettes.sh` | Four-turn mixed function/namespace client tool-search characterization; gateway blocking, HTTP/SSE, and WebSocket acceptance | gateway and OpenAI reference |
 | `record_hosted_tool_search_cassettes.sh` | Hosted (`execution: "server"`) tool search over deferred functions, namespaces, and MCP servers: validation, output items and streaming events, `query` filtering, `max_tool_calls`, continuation, `store: false` replay (OpenAI reference only), and WebSocket | gateway and OpenAI reference |
@@ -798,6 +799,25 @@ message IDs. It repeats the database restart with SQLite or an isolated database
 checks owner isolation and rejection of an already-consumed parent without extra inference, and verifies that
 Messages does not write Responses, items, or conversations. No provider is contacted during replay.
 Pass `--database-url` with an isolated PostgreSQL database to exercise the live recording flow on PostgreSQL too.
+
+### Messages paused turn (gateway and Anthropic)
+
+`record_messages_pause_turn.py` asks for 12 searches, one at a time. Both sides pause after 10, and the recorder sends
+the content back to continue. Each YAML holds those two exchanges as the client sees them. Anthropic's paused content
+ends with the next call, which the continuation runs first; the gateway's ends with the last result.
+
+The gateway runs one search per round against a local stub that names the next query; `allowed_domains` keeps
+Anthropic's live results empty. Recorded with `claude-haiku-5-5`, and with `Qwen/Qwen3-30B-A3B-GPTQ-Int4` on vLLM `0.36.0` and an NVIDIA A40:
+
+```bash
+vllm serve Qwen/Qwen3-30B-A3B-GPTQ-Int4 --port 8000 --tool-call-parser hermes --enable-auto-tool-choice \
+  --reasoning-parser qwen3 --generation-config vllm --max-model-len 32768
+cargo build -p agentic-server --bin agentic-server
+python crates/agentic-server-core/tests/cassettes/record_messages_pause_turn.py --vllm http://127.0.0.1:8000
+# 12 paid searches; needs ANTHROPIC_API_KEY.
+python crates/agentic-server-core/tests/cassettes/record_messages_pause_turn.py --anthropic
+cargo test -p agentic-server --test messages_pause_turn_cassette_test
+```
 
 ### Text-only (OpenAI)
 

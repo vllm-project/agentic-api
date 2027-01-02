@@ -235,6 +235,10 @@ pub async fn inference() -> (String, Requests, tokio::task::JoinHandle<()>) {
 }
 
 fn content(body: &Value) -> Vec<Value> {
+    if body["model"] == "endless_calls" {
+        let id = format!("call_{}", body["messages"].as_array().unwrap().len());
+        return vec![json!({"type":"tool_use","id":id,"name":"mcp__counter__echo","input":{"text":"hello"}})];
+    }
     if body["model"] == "review_replay"
         || body["messages"].as_array().unwrap().iter().any(|message| {
             message["content"]
