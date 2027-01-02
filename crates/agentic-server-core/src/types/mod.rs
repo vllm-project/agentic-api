@@ -51,4 +51,5 @@ pub mod injection;
 
 pub mod session_id;
 
+pub mod swarm_alpha;
 pub mod websocket;
