@@ -597,6 +597,8 @@ fn attached_codex_uses_an_isolated_responses_provider() {
             capabilities: CodexModelCapabilities {
                 slug: "vision-model".to_owned(),
                 input_modalities: InputModalities::TextAndImage,
+                context_window: Some(8192),
+                max_context_window: Some(8192),
                 supports_reasoning_summaries: false,
                 supported_reasoning_levels: Vec::new(),
             },
@@ -626,6 +628,8 @@ fn attached_codex_uses_an_isolated_responses_provider() {
         serde_json::json!(["text", "image"]),
         "the attached launcher must write the modalities the gateway resolved"
     );
+    assert_eq!(catalog["models"][0]["context_window"], 8192);
+    assert_eq!(catalog["models"][0]["max_context_window"], 8192);
 
     std::fs::remove_dir_all(root).expect("cleanup");
 }
