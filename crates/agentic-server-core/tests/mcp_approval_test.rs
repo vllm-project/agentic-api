@@ -6,76 +6,18 @@ use std::sync::Arc;
 
 use agentic_core::executor::{ExecuteRequest, ExecutorError};
 use agentic_core::types::conversations::ConversationMetadata;
-use agentic_core::types::io::{ItemOrder, ItemPage, McpApprovalRequest, McpCall, OutputItem};
+use agentic_core::types::io::{ItemOrder, ItemPage, McpApprovalRequest, McpCall, McpCallStatus, OutputItem};
 use agentic_core::types::request_response::{RequestPayload, ResponsePayload};
-use axum::Router;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 
 mod support;
 
+use support::mcp::Records;
 use support::replay::{IdPairs, remap_ids};
 
 const READ: &str = "mcp__records__read_record";
 const UPDATE: &str = "mcp__records__update_record";
-
-/// A stateless MCP server that keeps the calls it ran, as `[tool, arguments]`.
-struct Records {
-    url: String,
-    calls: Arc<Mutex<Vec<Value>>>,
-}
-
-impl Records {
-    async fn spawn(tools: &[&str]) -> Self {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let ran = Arc::clone(&calls);
-        let schema = json!({"type": "object", "properties": {}});
-        let tools: Vec<_> = tools
-            .iter()
-            .map(|name| json!({"name": name, "inputSchema": schema}))
-            .collect();
-        let app = Router::new().route(
-            "/mcp",
-            post(move |axum::Json(request): axum::Json<Value>| {
-                let (ran, tools) = (Arc::clone(&ran), tools.clone());
-                async move {
-                    let id = request["id"].clone();
-                    if id.is_null() {
-                        return StatusCode::ACCEPTED.into_response();
-                    }
-                    let result = match request["method"].as_str().unwrap() {
-                        "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                            "serverInfo": {"name": "records", "version": "0"}}),
-                        "tools/list" => json!({"tools": tools}),
-                        "tools/call" => {
-                            let params = &request["params"];
-                            ran.lock().await.push(json!([params["name"], params["arguments"]]));
-                            let text = format!("done: {}", params["arguments"]["record"]);
-                            json!({"content": [{"type": "text", "text": text}], "isError": false})
-                        }
-                        other => panic!("unexpected MCP operation {other}"),
-                    };
-                    axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, calls }
-    }
-
-    async fn calls(&self) -> Vec<Value> {
-        self.calls.lock().await.clone()
-    }
-
-    fn tool(&self, require_approval: &Value) -> Value {
-        json!({"type": "mcp", "server_label": "records", "server_url": self.url, "require_approval": require_approval})
-    }
-}
 
 /// How a later request reaches the response it resumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +50,7 @@ impl Chat {
             None
         };
         Self {
-            tools: json!([records.tool(&require_approval)]),
+            tools: json!([records.tool("records", &require_approval)]),
             fixture,
             records,
             conversation,
@@ -554,6 +496,33 @@ async fn ungated_calls_of_the_round_run_and_the_gated_one_waits() {
     assert_eq!(model_history(&chat, 1).await, history);
 }
 
+/// A call the token limit cut off asks for no approval, and the next turn needs no answer.
+#[tokio::test]
+async fn a_cut_off_call_asks_for_no_approval() {
+    for lookup in LOOKUPS {
+        let support::MockResponse::Json(body) = model_calls(&[(UPDATE, "A")]) else {
+            panic!("model calls are JSON");
+        };
+        let mut cut_off: Value = serde_json::from_str(&body).unwrap();
+        cut_off["status"] = json!("incomplete");
+        cut_off["incomplete_details"] = json!({"reason": "max_output_tokens"});
+        cut_off["output"][0]["status"] = json!("incomplete");
+        let model = vec![
+            support::MockResponse::Json(cut_off.to_string()),
+            support::text_response("Hello."),
+        ];
+        let chat = Chat::new(lookup, json!("always"), model).await;
+        let first = chat.run(chat.request(None, &json!("Update record A."))).await.unwrap();
+        assert_eq!(first.status, "incomplete", "{lookup:?}");
+        assert_eq!(kinds(&first), ["mcp_list_tools", "mcp_call"], "{lookup:?}");
+        assert_eq!(mcp_calls(&first)[0].status, Some(McpCallStatus::Failed), "{lookup:?}");
+
+        let second = chat.send(Some(&first.id), &json!("Say hello.")).await;
+        assert_eq!(kinds(&second), ["message"], "{lookup:?}");
+        assert!(chat.records.calls().await.is_empty(), "{lookup:?}");
+    }
+}
+
 /// Approving runs the call once with the arguments the model asked for, before the model continues; the next turn reads
 /// it from the history without running it again.
 #[tokio::test]
@@ -803,7 +772,7 @@ async fn an_approved_tool_must_still_be_available() {
     let first = chat.send(None, &json!("Update record A.")).await;
     let input = json!([answer(approval_requests(&first)[0], true)]);
     let mut narrowed = chat.request(Some(&first.id), &input);
-    let mut tool = chat.records.tool(&json!("always"));
+    let mut tool = chat.records.tool("records", &json!("always"));
     tool["allowed_tools"] = json!(["read_record"]);
     narrowed.tools = Some(serde_json::from_value(json!([tool])).unwrap());
     chat.refuses(

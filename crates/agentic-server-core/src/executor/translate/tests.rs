@@ -1970,10 +1970,20 @@ fn malformed_shell_arguments_fail_closed() {
             "name": "shell", "arguments": "", "status": "in_progress"}
     });
     translate(&mut accumulator, &mut translator, &added);
-    let done = serde_json::json!({
+    let arguments_done = serde_json::json!({
         "type": "response.function_call_arguments.done", "output_index": 0,
         "item_id": "fc_shell", "call_id": "call_shell", "name": "shell",
         "arguments": "not-json"
+    });
+    let frames = translate(&mut accumulator, &mut translator, &arguments_done).frames;
+    assert!(
+        frames.is_empty(),
+        "nothing is shown until the item says whether it was cut off"
+    );
+    let done = serde_json::json!({
+        "type": "response.output_item.done", "output_index": 0,
+        "item": {"id": "fc_shell", "type": "function_call", "call_id": "call_shell",
+            "name": "shell", "arguments": "not-json", "status": "completed"}
     });
 
     let error = RoundIngestion::translate_line(&mut accumulator, SseLine::parse(&sse(&done)), &mut translator)

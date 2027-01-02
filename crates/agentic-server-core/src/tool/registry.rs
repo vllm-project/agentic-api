@@ -551,7 +551,7 @@ impl ToolRegistry {
         }
         Some(GatewayDispatchResult {
             tool_type,
-            output: binding.execute(&call.call_id, &call.name, &call.arguments).await,
+            output: binding.execute(call).await,
         })
     }
 }

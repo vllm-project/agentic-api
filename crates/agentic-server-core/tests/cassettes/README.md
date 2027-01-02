@@ -50,6 +50,7 @@ than assuming that OpenAI and the gateway accept the same requests.
 | `conversation` | 23 | Responses attached to a conversation, manual item insertion/deletion, snapshots before and after mutations, response deletion, conversation deletion, then turns naming the deleted conversation and a never-created one (`store: true`, `store: false`, and the `{"id": ...}` form). |
 | `replayed-items` | 26 | Generated-ID reuse, two copies of an ID with different content, wrong-prefix IDs, function call/output history without public item IDs, seed immutability after probes; then a forced `get_weather` call resent with its output, with `conversation` and with `previous_response_id`, each `store: true` and `store: false`, listing each conversation after the resend. |
 | `call-ids` | Up to 17 | Function call history whose `call_id` repeats in one input (two calls and outputs, two calls and one output, one call and two outputs, a call repeated after its output) or is empty; `previous_response_id` continuations that repeat a stored turn's forced call or send its output twice, plus a normal control; conversations created with a repeated or empty `call_id`, or appended to with a reused one, then a turn. Each request names its case in `x-run-id`; a conversation's follow-ups run only after it is created. JSON only. |
+| `cut-off` | 8 | A function, custom and shell call and a text message, each cut off by `max_output_tokens`, then a text-only turn through `previous_response_id`. Each request carries its case in `x-run-id`; a refused continuation is recorded. Needs a model that supports the `shell` tool. The gateway side used vLLM 0.36.0 with `Qwen/Qwen3-30B-A3B-GPTQ-Int4` and the `hermes` tool parser. |
 | `tool-items` | 48 plus additional pages | Replay existing parallel builtin/client/mixed tools, shell, code interpreter, tool search, and the multi-agent review task; inspect complete input pages after each response and a final continuation. |
 | `background` | 25 (24 when continuing a cancelled response is refused) | `background: true`: a completed response (retrieval, input items, cancel, continuation, cancelling a foreground response); a long response cancelled while it runs (input items and continuation before and after, a second cancel, an unknown ID); the same in a conversation, with its items while running, after the cancel, and after a turn completes; and `store: false`. Status polls go to the provider directly and are not recorded. JSON only. |
 | `background-edges` | 33 (32 when the foreground turn sent during a background one is refused without an ID) | Background mode against other writers: deleting a response just created and one running (then retrieval, input items, cancel); a foreground turn in a conversation while a background turn on it runs (items while running and after, each turn's input items); and two turns answering one pending call, once with the foreground turn finishing first and once with the background turn finishing first (the conversation's items, also when the background turn has finished and the foreground turn has not, and a follow-up). Each request carries its case in `x-run-id`. JSON only. |
@@ -87,6 +88,23 @@ bodies remain inspectable, while its seed response follows the selected mode.
 Files are named `responses/response-<scenario>-<provider>.yaml`, with `-stream`
 appended to the scenario for streaming runs. Incomplete recordings remain `.yaml.tmp`
 and do not replace a previously validated capture.
+
+`responses/response-cut-off-gateway-tools-stream-vllm.yaml` completes the `cut-off` suite for tools the gateway runs.
+It holds what vLLM streamed to the gateway, so `cut_off_recordings_test` can replay it through current code and check
+that neither tool runs. `record_cut_off_gateway_tools.py` puts the recorder proxy between the gateway and vLLM 0.36.0.
+Start vLLM and the gateway in separate terminals first:
+
+```bash
+vllm serve Qwen/Qwen3-30B-A3B-GPTQ-Int4 --max-model-len 16384 \
+  --tool-call-parser hermes --enable-auto-tool-choice --reasoning-parser qwen3
+
+cargo build -p agentic-server --bin agentic-server
+YOU_API_KEY=unused AGENTIC_MCP_ALLOWED_HOSTS=learn.microsoft.com \
+  ./target/debug/agentic-server --llm-api-base http://127.0.0.1:7070 --skip-llm-ready-check
+
+python crates/agentic-server-core/tests/cassettes/record_cut_off_gateway_tools.py \
+  --vllm http://127.0.0.1:8000 --model Qwen/Qwen3-30B-A3B-GPTQ-Int4
+```
 
 The `tool-items` suite uses `replay_old_cassettes.py` through the shared recorder.
 It replays the original tool-enabled requests from the non-streaming OpenAI
@@ -686,6 +704,7 @@ These files use `sessions`, not the HTTP `turns` schema or synthesized SSE.
 | `record_web_search_cassettes.sh` | Matching web-search calls (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_max_tool_calls_cassettes.sh` | `max_tool_calls` validation, per-tool exhaustion, call counting, and WebSocket scenarios | gateway and OpenAI reference |
 | `record_code_interpreter_cassettes.sh` | One code-interpreter calculation; OpenAI blocking/SSE and gateway blocking/SSE/WebSocket | gateway and OpenAI reference |
+| `record_cut_off_gateway_tools.py` | A web search and an MCP call that `max_output_tokens` cuts off, each followed by a text-only turn (SSE) | gateway's upstream traffic to vLLM |
 | `record_messages_tool_choice.py` | Forced `any` and named Messages searches followed by an automatic answer (JSON + SSE) | gateway's upstream traffic to vLLM |
 | `record_image_input_cassettes.sh` | Matching two-turn image-input conversations (streaming + non-streaming) | gateway and OpenAI reference |
 | `record_text_file_input_cassettes.sh` | Inline text-file turns, `previous_response_id` continuation, and compaction (streaming + non-streaming) | gateway (compaction calls: direct vLLM) and OpenAI reference |

@@ -1,9 +1,8 @@
 use crate::types::event::MessageStatus;
 use crate::types::io::{ComputerAction, ComputerCall};
 use crate::types::io::{
-    ComputerCallOutputMessage, ComputerCallStatus, ComputerScreenshot, InOutItem, McpCall, OutputItem, OutputMessage,
-    OutputMessageContent, ReasoningTextContent, ShellCallOutputMessage, ShellCallStatus, ToolCallOutput,
-    ToolOutputContent,
+    ComputerCallOutputMessage, ComputerScreenshot, InOutItem, McpCall, OutputItem, OutputMessage, OutputMessageContent,
+    ReasoningTextContent, ShellCallOutputMessage, ToolCallOutput, ToolOutputContent,
 };
 use crate::types::tools::ResponsesTool;
 use crate::types::tools::names::COMPUTER_FUNCTION_NAME;
@@ -77,11 +76,7 @@ impl From<ShellCallOutputMessage> for FunctionToolResultMessage {
     fn from(output: ShellCallOutputMessage) -> Self {
         Self {
             id: output.id,
-            status: match output.status {
-                Some(ShellCallStatus::Completed) => Some(MessageStatus::Completed),
-                Some(ShellCallStatus::InProgress) => Some(MessageStatus::InProgress),
-                Some(ShellCallStatus::Incomplete) | None => None,
-            },
+            status: output.status.map(MessageStatus::from),
             call_id: output.call_id,
             // Command outputs contain only JSON-compatible values and string map keys.
             output: serde_json::to_string(&output.output)
@@ -110,12 +105,8 @@ impl From<ComputerCall> for InputFunctionToolCall {
                 actions: call.actions.as_deref().unwrap_or_default(),
             })
             .expect("computer actions serialize to JSON"),
-            status: match call.status {
-                Some(ComputerCallStatus::Completed) => Some(MessageStatus::Completed),
-                Some(ComputerCallStatus::InProgress) => Some(MessageStatus::InProgress),
-                Some(ComputerCallStatus::Incomplete) | None => None,
-            },
-            // The computer tool does not accept `async`; its calls always need their screenshot.
+            status: call.status.map(MessageStatus::from),
+            // The computer tool does not accept `async`.
             async_execution: false,
         }
     }
@@ -129,11 +120,7 @@ impl From<ComputerCallOutputMessage> for FunctionToolResultMessage {
         };
         Self {
             id: output.id,
-            status: match output.status {
-                Some(ComputerCallStatus::Completed) => Some(MessageStatus::Completed),
-                Some(ComputerCallStatus::InProgress) => Some(MessageStatus::InProgress),
-                Some(ComputerCallStatus::Incomplete) | None => None,
-            },
+            status: output.status.map(MessageStatus::from),
             call_id: output.call_id,
             output: ToolCallOutput::Content(vec![ToolOutputContent::InputImage(image)]),
         }

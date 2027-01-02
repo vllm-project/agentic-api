@@ -88,8 +88,7 @@ impl CompactionWindow {
     }
 
     /// Whether an item before the checkpoint stays in the window: a retained user message or
-    /// an async call still open at the checkpoint (`open` from [`open_async_call_ids`] over
-    /// the items before it).
+    /// a call whose ID is in `open`, those still open at the checkpoint or answered after it.
     #[must_use]
     pub(crate) fn retains_item<S: Borrow<str> + Eq + Hash>(
         self,
@@ -97,7 +96,7 @@ impl CompactionWindow {
         item: &InputItem,
         open: &HashSet<S>,
     ) -> bool {
-        self.retains_user_item(index, item) || (index < self.latest_index && retained_async_call(item, open))
+        self.retains_user_item(index, item) || (index < self.latest_index && retained_optional_output_call(item, open))
     }
 }
 
@@ -168,13 +167,13 @@ pub(crate) fn expand_carried_windows<'a>(
     expanded
 }
 
-/// Call IDs of async calls in `items` that have no output in `items`.
+/// Call IDs of the async calls in `items` that were not cut off and have no output in `items`.
 #[must_use]
 pub(crate) fn open_async_call_ids<T: Borrow<InputItem>>(items: &[T]) -> HashSet<&str> {
     let mut open = HashSet::new();
     for item in items {
         let item = item.borrow();
-        if item.is_async_call() {
+        if item.is_async_call() && !item.is_cut_off_call() {
             open.extend(item.call_id());
         } else if let Some(call_id) = item.output_call_id() {
             open.remove(call_id);
@@ -183,33 +182,33 @@ pub(crate) fn open_async_call_ids<T: Borrow<InputItem>>(items: &[T]) -> HashSet<
     open
 }
 
-/// Whether `item` is an async call whose call ID is in `ids`.
+/// Whether `item` is a call whose output is optional and whose call ID is in `ids`.
 ///
 /// A summary cannot stand in for a call whose output may still arrive: the output must find
 /// its call. Such calls stay in the model context even though a checkpoint supersedes the
 /// items around them.
-pub(crate) fn retained_async_call<S: Borrow<str> + Eq + Hash>(item: &InputItem, ids: &HashSet<S>) -> bool {
-    item.is_async_call() && item.call_id().is_some_and(|call_id| ids.contains(call_id))
+pub(crate) fn retained_optional_output_call<S: Borrow<str> + Eq + Hash>(item: &InputItem, ids: &HashSet<S>) -> bool {
+    item.output_is_optional() && item.call_id().is_some_and(|call_id| ids.contains(call_id))
 }
 
-/// Marks, by position, the async call records a retained history keeps through a compaction:
-/// every async call, and the last output that answers each one.
+/// Marks, by position, the call records a retained history keeps through a compaction:
+/// every call whose output is optional, and the last output that answers each one.
 ///
-/// Async calls accept outputs at any time, so a later output must still find and validate against
+/// These calls accept outputs at any time, so a later output must still find and validate against
 /// its call, and an answered call must still read as answered. One output per call is enough for
 /// both, so repeated outputs do not accumulate across compactions. The model view hides these
-/// records unless the call is still open or answered again after the checkpoint ([`model_items`]).
+/// records unless the call is async and still open, or answered again after the checkpoint ([`model_items`]).
 #[must_use]
-pub(crate) fn async_records(items: &[InputItem]) -> Vec<bool> {
+pub(crate) fn optional_output_records(items: &[InputItem]) -> Vec<bool> {
     let calls: HashSet<&str> = items
         .iter()
-        .filter(|item| item.is_async_call())
+        .filter(|item| item.output_is_optional())
         .filter_map(InputItem::call_id)
         .collect();
     let mut answered = HashSet::new();
     let mut records = vec![false; items.len()];
     for (record, item) in records.iter_mut().zip(items).rev() {
-        *record = item.is_async_call()
+        *record = item.output_is_optional()
             || item
                 .output_call_id()
                 .is_some_and(|call_id| calls.contains(call_id) && answered.insert(call_id));
@@ -219,9 +218,8 @@ pub(crate) fn async_records(items: &[InputItem]) -> Vec<bool> {
 
 /// The model-visible items of the latest compaction window.
 ///
-/// An async call from before the checkpoint stays visible while it is open there, or when a further
-/// output for it arrives after the checkpoint (async calls accept repeated outputs), so the model
-/// never receives an output without its call.
+/// A call from before the checkpoint stays visible while it is async and open there, or when an output
+/// for it arrives after the checkpoint, so the model never receives an output without its call.
 pub(crate) fn model_items<T: Borrow<InputItem>>(items: Vec<T>) -> impl Iterator<Item = T> {
     let window = latest_compaction_window(&items);
     let open: HashSet<String> = window.map_or_else(HashSet::new, |window| {
@@ -239,15 +237,15 @@ pub(crate) fn model_items<T: Borrow<InputItem>>(items: Vec<T>) -> impl Iterator<
     })
 }
 
-/// The items of the latest compaction window, plus the async call records from before it
-/// ([`async_records`]). MCP discovery is summarized with the old window and must be performed again afterward.
+/// The items of the latest compaction window, plus the call records from before it
+/// ([`optional_output_records`]). MCP discovery is summarized with the old window and must be performed again afterward.
 #[must_use]
 pub(crate) fn retain_window(history: Vec<InputItem>) -> Vec<InputItem> {
     let Some(window) = latest_compaction_window(&history) else {
         return history;
     };
     let retained: Vec<bool> = {
-        let records = async_records(&history[..window.latest_index()]);
+        let records = optional_output_records(&history[..window.latest_index()]);
         history
             .iter()
             .enumerate()

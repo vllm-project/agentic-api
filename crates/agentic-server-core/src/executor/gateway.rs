@@ -54,7 +54,7 @@ pub(super) async fn execute_gateway_call<'a>(
     Result<Result<ToolOutput, ToolError>, tokio::time::error::Elapsed>,
 ) {
     let permits = policy.acquire_execution_permits(binding, execution_slots).await;
-    let execution = binding.execute(&call.call_id, &call.name, &call.arguments);
+    let execution = binding.execute(call);
     let result = if timeout.is_zero() {
         Ok(execution.await)
     } else {

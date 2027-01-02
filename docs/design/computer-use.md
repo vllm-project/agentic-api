@@ -13,7 +13,8 @@ The shapes follow the `OpenAI` reference recordings in `tests/cassettes/computer
   single `screenshot` action. Pointer actions may carry `keys`, which the provider sends as an explicit `null` on
   clicks; it is kept as sent. A call cut off by `max_output_tokens` has `status: incomplete` and no `actions`. Such a
   call stays in the stored response, but a continuation leaves it out: it asks for nothing, so the next turn needs no
-  output for it. When the upstream cuts a response off inside its last item, a `computer` function call, the call is
+  output for it. A call marked `incomplete` whose batch did arrive keeps its `actions` and needs no output either, but
+  accepts one. When the upstream cuts a response off inside its last item, a `computer` function call, the call is
   restored this way. vLLM reports its arguments as partial text in a stream and as `{}` in a blocking response.
 - The gateway never adds `pending_safety_checks`. A provider that reports them has them preserved, and a client's
   `acknowledged_safety_checks` on the output is preserved.
@@ -115,8 +116,6 @@ Playwright client operated real Wikipedia pages through the gateway:
   and no `param`; the provider names the field.
 - When the upstream ends a turn with `response.failed`, the terminal event's `response.output` carries the
   model-facing `function_call` named `computer`, as it does for shell.
-- When an upstream marks a cut-off function call itself `incomplete`, a blocking response returns `incomplete` without
-  the call, as for every function tool; a stream returns the `computer_call`.
 - The gateway accepts no `item_reference` input for any item type, and the vLLM upstream does not honour an
   `allowed_tools` selector even when it names the lowered `computer` function (Qwen3.6 answers with raw tool-call
   text); `tool_choice: required` and a forced `computer` choice are honoured. Those two legs are `OpenAI`-only

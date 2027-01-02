@@ -124,10 +124,16 @@ impl SessionItem {
         let mut tool_error = None;
         if let InOutItem::Output(OutputItem::FunctionCall(call)) = &mut data {
             call.call_id.clone_from(&id);
-            // A client cannot run a call without object arguments. The call fails here, and the model sees the error.
-            if object_arguments(&call.arguments).is_none() {
-                tool_error = Some("Function call arguments must be a JSON object.".to_owned());
-            }
+            // A client cannot run a cut-off call or one without object arguments. The call fails here, and the model
+            // sees the error.
+            tool_error = call
+                .cut_off_error()
+                .or_else(|| {
+                    object_arguments(&call.arguments)
+                        .is_none()
+                        .then_some("Function call arguments must be a JSON object.")
+                })
+                .map(str::to_owned);
         }
         Ok(Some(Self {
             id,

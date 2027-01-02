@@ -74,8 +74,8 @@ impl ComputerHandler {
     }
 
     /// The public `computer_call`, incomplete and without actions, for a model call whose arguments stop before its
-    /// action batch ends; `None` for any other arguments. The call's own status does not say: vLLM marks
-    /// a call cut off by the token limit `completed`.
+    /// action batch ends; `None` for any other arguments. The call's own status may not say:
+    /// older vLLM versions mark a call cut off by the token limit `completed`.
     #[must_use]
     pub(crate) fn cut_off_item(call: &FunctionToolCall) -> Option<OutputItem> {
         let cut_off = match deserialize_from_str::<Value>(&call.arguments) {

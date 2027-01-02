@@ -61,6 +61,9 @@ pub enum MessageStatus {
 
     /// Message generation completed.
     Completed,
+
+    /// Generation stopped before the item was finished, for example at the token limit.
+    Incomplete,
 }
 
 impl MessageStatus {
@@ -70,6 +73,16 @@ impl MessageStatus {
         match self {
             Self::InProgress => "in_progress",
             Self::Completed => "completed",
+            Self::Incomplete => "incomplete",
+        }
+    }
+
+    /// The status of an item whose generation has ended.
+    #[must_use]
+    pub(crate) fn ended(self) -> Self {
+        match self {
+            Self::InProgress | Self::Completed => Self::Completed,
+            Self::Incomplete => Self::Incomplete,
         }
     }
 }
@@ -80,6 +93,7 @@ impl FromStr for MessageStatus {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
             "completed" => Self::Completed,
+            "incomplete" => Self::Incomplete,
             _ => Self::InProgress,
         })
     }
@@ -110,6 +124,11 @@ mod tests {
             "in_progress".parse::<MessageStatus>().unwrap(),
             MessageStatus::InProgress
         );
+        assert_eq!(
+            "incomplete".parse::<MessageStatus>().unwrap(),
+            MessageStatus::Incomplete
+        );
+        assert_eq!(MessageStatus::Incomplete.as_str(), "incomplete");
         assert_eq!("unknown".parse::<MessageStatus>().unwrap(), MessageStatus::InProgress);
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Record flat Responses API cassettes with the existing Python recorder.
-# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream.
+# RESPONSES_RECORD_SET=all|openai|gateway; RESPONSES_SCENARIO=all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|cut-off|item-id-prefixes|background|background-edges|background-stream.
 # RESPONSES_STREAM_MODE=nonstreaming|streaming|both (default: nonstreaming).
 set -euo pipefail
 
@@ -24,8 +24,8 @@ case "$RECORD_SET" in
     *) echo "RESPONSES_RECORD_SET must be all, openai, or gateway" >&2; exit 2 ;;
 esac
 case "$SCENARIO" in
-    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|item-id-prefixes|background|background-edges|background-stream) ;;
-    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, call-ids, item-id-prefixes, background, background-edges, or background-stream" >&2; exit 2 ;;
+    all|lifecycle|pagination|edge-cases|conversation|replayed-items|tool-items|call-ids|cut-off|item-id-prefixes|background|background-edges|background-stream) ;;
+    *) echo "RESPONSES_SCENARIO must be all, lifecycle, pagination, edge-cases, conversation, replayed-items, tool-items, call-ids, cut-off, item-id-prefixes, background, background-edges, or background-stream" >&2; exit 2 ;;
 esac
 case "$STREAM_MODE" in
     nonstreaming|streaming|both) ;;
@@ -53,6 +53,7 @@ record() {
         replayed-items) turns=26; mode=response-replayed-items ;;
         tool-items) turns=48; mode=response-tool-items; read_timeout="${HTTP_READ_TIMEOUT:-900}" ;;
         call-ids) turns=17; mode=response-call-ids ;;
+        cut-off) turns=8; mode=response-cut-off ;;
         item-id-prefixes) turns=11; mode=response-item-id-prefixes ;;
         background) turns=25; mode=response-background; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
         background-edges) turns=33; mode=response-background-edges; read_timeout="${HTTP_READ_TIMEOUT:-600}" ;;
@@ -154,6 +155,10 @@ elif scenario == "item-id-prefixes":
     assert posts[7:] == [("POST", "/v1/responses")] * 4
     stored = {item["id"] for item in turns[6]["response"]["body"]["data"]}
     assert all(turn["request"]["body"]["input"][0]["id"] in stored for turn in turns[7:])
+elif scenario == "cut-off":
+    assert [turn["request"]["headers"]["x-run-id"] for turn in turns] == [
+        f"{case}/{step}" for case in ("function", "custom", "shell", "message") for step in ("cut-off", "continue")]
+    assert all(turn["request"]["body"]["previous_response_id"] for turn in turns[1::2])
 elif scenario == "call-ids":
     cases = [turn["request"]["headers"]["x-run-id"] for turn in turns]
     assert cases[:9] == ["A", "A2", "B", "D", "H", "C0", "C1", "C2", "C3"], cases
@@ -189,7 +194,7 @@ CASSETTE_CHECK
 for provider in openai gateway; do
     if [[ "$RECORD_SET" != all && "$RECORD_SET" != "$provider" ]]; then continue; fi
     if [[ "$provider" == openai ]]; then model="$OPENAI_MODEL"; else model="$GATEWAY_MODEL"; fi
-    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids item-id-prefixes background background-edges background-stream; do
+    for scenario in lifecycle pagination edge-cases conversation replayed-items tool-items call-ids cut-off item-id-prefixes background background-edges background-stream; do
         if [[ "$SCENARIO" != all && "$SCENARIO" != "$scenario" ]]; then continue; fi
         # Source tool scenarios, ID admission probes, and background mode use
         # JSON. Capture them once even when both transports are selected.

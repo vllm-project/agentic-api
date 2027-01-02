@@ -4,10 +4,12 @@ use serde_json::Value;
 
 use super::async_execution::async_description;
 use super::declaration::ToolDeclaration;
+use crate::types::event::MessageStatus;
 use crate::types::io::{
     AllowedTool, CustomToolCall, FunctionTool, FunctionToolCall, FunctionToolType, OutputItem, ToolChoice,
 };
 use crate::types::tools::CustomToolParam;
+use crate::utils::partial_json::{decode_string_prefix, stops_early};
 
 use super::{ToolEntry, ToolError, ToolHandler, ToolType};
 
@@ -97,7 +99,7 @@ impl CustomHandler {
             status: Some(call.status),
             call_id: call.call_id.clone(),
             name: call.name.clone(),
-            input: input_from_arguments(&call.arguments),
+            input: input_from_arguments(&call.arguments, call.status),
             async_execution: call.async_execution,
         })
     }
@@ -196,14 +198,56 @@ fn stable_name_hash(value: &str) -> u64 {
     })
 }
 
-pub(crate) fn input_from_arguments(arguments: &str) -> String {
-    try_input_from_arguments(arguments).unwrap_or_else(|| {
+/// The raw input in a call's arguments. For a call that was cut off, it is the input that arrived.
+pub(crate) fn input_from_arguments(arguments: &str, status: MessageStatus) -> String {
+    let input = match status {
+        MessageStatus::Incomplete => cut_off_input(arguments),
+        MessageStatus::InProgress | MessageStatus::Completed => try_input_from_arguments(arguments),
+    };
+    input.unwrap_or_else(|| {
         tracing::debug!(
             argument_bytes = arguments.len(),
             "custom tool arguments did not match the normalized input envelope; forwarding raw arguments"
         );
         arguments.to_owned()
     })
+}
+
+/// The input in arguments that may stop early, or `None` when they are raw text.
+fn cut_off_input(arguments: &str) -> Option<String> {
+    if let Some(input) = try_input_from_arguments(arguments) {
+        return Some(input);
+    }
+    let encoded = match custom_input_start(arguments) {
+        Some(start) => &arguments[start..],
+        None if stops_before_input(arguments) => "",
+        None if stops_early(arguments) => arguments.trim_start().strip_prefix('"')?,
+        None => return None,
+    };
+    let input = decode_string_prefix(encoded).ok()?;
+    Some(input.map_or_else(String::new, |(input, _)| input))
+}
+
+fn stops_before_input(arguments: &str) -> bool {
+    let compact: String = arguments.split_whitespace().collect();
+    // vLLM can put `{}` before the arguments, or report partial ones as `{}`.
+    r#"{"input":"#.starts_with(compact.strip_prefix("{}").unwrap_or(&compact))
+}
+
+/// Where the text of the `input` string starts in arguments that may stop early.
+pub(crate) fn custom_input_start(arguments: &str) -> Option<usize> {
+    let original_len = arguments.len();
+    let arguments = arguments.trim_start();
+    let arguments = arguments.strip_prefix("{}").unwrap_or(arguments).trim_start();
+    let encoded = arguments
+        .strip_prefix('{')?
+        .trim_start()
+        .strip_prefix("\"input\"")?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    Some(original_len.saturating_sub(encoded.len()))
 }
 
 pub(crate) fn try_input_from_arguments(arguments: &str) -> Option<String> {
@@ -220,7 +264,27 @@ pub(crate) fn try_input_from_arguments(arguments: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::event::MessageStatus;
+
+    #[test]
+    fn a_cut_off_input_is_what_arrived() {
+        for (arguments, input) in [
+            ("{}", ""),
+            (r#"{ "inp"#, ""),
+            (r#"{"input":""#, ""),
+            (r#"{"input":"  "#, "  "),
+            (r#"{"input":"Once \"up\u00"#, "Once \"up"),
+            (r#"{}{"inp"#, ""),
+            (r#"{}{"input":"Once"#, "Once"),
+            (r#""Once upon"#, "Once upon"),
+            (r#""Once" upon"#, r#""Once" upon"#),
+            (r#"{"content":"Once"#, r#"{"content":"Once"#),
+            ("[1, 2", "[1, 2"),
+            ("Once upon", "Once upon"),
+        ] {
+            assert_eq!(input_from_arguments(arguments, MessageStatus::Incomplete), input);
+            assert_eq!(input_from_arguments(arguments, MessageStatus::Completed), arguments);
+        }
+    }
 
     #[test]
     fn function_fallback_uses_public_custom_tool_shape() {

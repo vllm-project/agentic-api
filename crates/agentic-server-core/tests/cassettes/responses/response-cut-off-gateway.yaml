@@ -1,0 +1,805 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Call save_note with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: function/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-0440-74b3-804c-21652b8f494a
+      object: response
+      created_at: 1798570380
+      model: qwen3
+      status: incomplete
+      output:
+      - type: reasoning
+        id: rs_ac76395d639c59a7
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_b5550186a30d83a3
+        role: assistant
+        status: incomplete
+        content:
+        - type: output_text
+          text: '<tool_call>
+
+            {"name": "save_note", "arguments": {"text": "The old lighthouse stood
+            alone on the rocky cliff, its beam sweeping across the dark ocean like
+            a guardian''s watchful eye. For decades, it had guided ships safely through
+            the treacherous waters, its light a beacon of hope for sailors lost in
+            the storm. But one night, the light failed. The storm had been fierce,
+            and the lighthouse keeper, an old man named Elias, had struggled to keep
+            the lamp lit. As the wind howled and the waves crashed against the'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 173
+        output_tokens: 120
+        total_tokens: 293
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 128
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+      tool_choice: required
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: 120
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_01a2c326-0440-74b3-804c-21652b8f494a
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: function/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-0b79-7d80-a254-bcb13d1fedca
+      object: response
+      created_at: 1798570380
+      model: qwen3
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_a6cb5e2b69c8bb57
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_9d5889b9859a3107
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK.'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 310
+        output_tokens: 7
+        total_tokens: 317
+        input_tokens_details:
+          cached_tokens: 128
+          cache_write_tokens: 128
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2c326-0440-74b3-804c-21652b8f494a
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+      tool_choice: auto
+      completed_at: 1798570380
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Call write_doc with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: custom/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-0c56-7db0-ac2b-310f98391b59
+      object: response
+      created_at: 1798570381
+      model: qwen3
+      status: incomplete
+      output:
+      - type: reasoning
+        id: rs_8c4593c2e763edab
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_a146586e9b82824a
+        role: assistant
+        status: incomplete
+        content:
+        - type: output_text
+          text: '<tool_call>
+
+            {"name": "write_doc", "arguments": {"input": "The old lighthouse stood
+            alone on the cliff, its white paint faded by years of salt and wind. For
+            generations, it had guided ships safely through the treacherous waters,
+            its beam sweeping across the dark sea like a guardian''s watchful eye.
+            But now, the light was dim, and the tower was silent.\n\nElias had been
+            the keeper for thirty years, ever since he was a young man. He had grown
+            up in the small village below, where the sea was'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 218
+        output_tokens: 120
+        total_tokens: 338
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 192
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+      tool_choice: required
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: 120
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_01a2c326-0c56-7db0-ac2b-310f98391b59
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: custom/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-104d-7ae3-83f0-521171f78ee1
+      object: response
+      created_at: 1798570381
+      model: qwen3
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_a576e1c500f3991b
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_a03fa877317d0e9d
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK.'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 355
+        output_tokens: 7
+        total_tokens: 362
+        input_tokens_details:
+          cached_tokens: 192
+          cache_write_tokens: 128
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2c326-0c56-7db0-ac2b-310f98391b59
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+      tool_choice: auto
+      completed_at: 1798570381
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Run one echo command that prints the full text of a 500-word story
+          about a lighthouse. /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: shell/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-113c-7772-bf1c-d34c7915b01f
+      object: response
+      created_at: 1798570382
+      model: qwen3
+      status: incomplete
+      output:
+      - type: reasoning
+        id: rs_aef9692852af9dab
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_bd7ed77068d05e64
+        role: assistant
+        status: incomplete
+        content:
+        - type: output_text
+          text: '<tool_call>
+
+            {"name": "shell", "arguments": {"commands": ["echo ''Once upon a time,
+            in a quiet coastal village, there stood a lonely lighthouse. Its tall,
+            white tower rose above the cliffs, a sentinel against the raging sea.
+            For decades, the lighthouse had guided ships safely through the treacherous
+            waters, its beam sweeping across the horizon like a guardian''s watchful
+            eye.\n\nThe lighthouse keeper, an old man named Elias, had spent his entire
+            life tending to the light. He lived alone in a small cottage at'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 278
+        output_tokens: 120
+        total_tokens: 398
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 256
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: required
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: 120
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_01a2c326-113c-7772-bf1c-d34c7915b01f
+      tools:
+      - type: shell
+        environment:
+          type: local
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: shell/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-1543-7803-8acf-aba91cfee853
+      object: response
+      created_at: 1798570382
+      model: qwen3
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_bec5671c4a86deee
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_8be06147bc047bb8
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK.'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 415
+        output_tokens: 7
+        total_tokens: 422
+        input_tokens_details:
+          cached_tokens: 256
+          cache_write_tokens: 128
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2c326-113c-7772-bf1c-d34c7915b01f
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: auto
+      completed_at: 1798570382
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Write a 500-word story about a lighthouse. /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: message/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-1647-7720-ad2f-842c6a621487
+      object: response
+      created_at: 1798570384
+      model: qwen3
+      status: incomplete
+      output:
+      - type: reasoning
+        id: rs_94d462024fccb14d
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_9901aee671ce5349
+        role: assistant
+        status: incomplete
+        content:
+        - type: output_text
+          text: '
+
+
+            In the quiet coastal town of Mariner''s Reach, the old lighthouse stood
+            like a sentinel against the sea. Its white stone walls had weathered storms
+            and time, and its beam, though dimmed by age, still reached out into the
+            dark, guiding ships safely home.
+
+
+            Every evening, as the sun dipped below the horizon, old Elias Moore climbed
+            the spiral staircase of the lighthouse, his boots creaking with each step.
+            He had been the keeper for over thirty years, and the lighthouse had become
+            more than a job—it was his life. The sea had'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 25
+        output_tokens: 120
+        total_tokens: 145
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 0
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details:
+        reason: max_output_tokens
+      error: null
+      previous_response_id: null
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: null
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: 120
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: qwen3
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_01a2c326-1647-7720-ad2f-842c6a621487
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.29.0
+      authorization: Bearer ***
+      x-run-id: message/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_01a2c326-1ae6-7372-b329-4bb40ed218ca
+      object: response
+      created_at: 1798570384
+      model: qwen3
+      status: completed
+      output:
+      - type: reasoning
+        id: rs_b749529c60985413
+        content:
+        - type: reasoning_text
+          text: '
+
+
+            '
+        summary: []
+      - type: message
+        id: msg_b8d2d9f28758a4fc
+        role: assistant
+        status: completed
+        content:
+        - type: output_text
+          text: '
+
+
+            OK.'
+          annotations: []
+          logprobs: []
+      usage:
+        input_tokens: 163
+        output_tokens: 7
+        total_tokens: 170
+        input_tokens_details:
+          cached_tokens: 0
+          cache_write_tokens: 128
+        output_tokens_details:
+          reasoning_tokens: 1
+      incomplete_details: null
+      error: null
+      previous_response_id: resp_01a2c326-1647-7720-ad2f-842c6a621487
+      instructions: null
+      max_tool_calls: null
+      service_tier: auto
+      tools: []
+      tool_choice: auto
+      completed_at: 1798570384
+      truncation: disabled
+      parallel_tool_calls: false
+      text:
+        format:
+          type: text
+      top_p: 0.95
+      presence_penalty: 0.0
+      frequency_penalty: 0.0
+      top_logprobs: 0
+      temperature: 0.6
+      reasoning: null
+      max_output_tokens: null
+      store: true
+      background: false
+      metadata: {}
+      safety_identifier: null
+      prompt_cache_key: null
+      prompt_cache_options: null

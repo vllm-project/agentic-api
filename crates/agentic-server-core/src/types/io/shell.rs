@@ -21,6 +21,17 @@ impl From<MessageStatus> for ShellCallStatus {
         match status {
             MessageStatus::InProgress => Self::InProgress,
             MessageStatus::Completed => Self::Completed,
+            MessageStatus::Incomplete => Self::Incomplete,
+        }
+    }
+}
+
+impl From<ShellCallStatus> for MessageStatus {
+    fn from(status: ShellCallStatus) -> Self {
+        match status {
+            ShellCallStatus::InProgress => Self::InProgress,
+            ShellCallStatus::Completed => Self::Completed,
+            ShellCallStatus::Incomplete => Self::Incomplete,
         }
     }
 }

@@ -94,6 +94,10 @@ extensions other than the stop controls above, and additional reasoning/text con
 support also depend on the loaded frontend/model. This profile does not establish
 Anthropic Messages parity, a gRPC adapter, or distributed cache routing.
 
+The adapter learns the stop reason after it has sent the output items, so an item cut off by the token limit is
+still reported as `completed` in an incomplete response: the next turn needs an output for a cut-off function call,
+and a cut-off custom or shell call usually fails the response.
+
 The Codex launcher preserves the gateway's reasoning-summary capability; direct mode does not advertise summaries
 or encrypted reasoning. Native request-validation failures retain their client error status and parameter, while
 engine failures keep their internal diagnostics out of API responses.

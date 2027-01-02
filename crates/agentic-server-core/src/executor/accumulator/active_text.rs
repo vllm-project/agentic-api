@@ -4,7 +4,6 @@ use super::active::Budget;
 use crate::events::EventPayload;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::response_budget::{RETAINED_CONTAINER_OVERHEAD_BYTES, RetainedAccount, RetainedSize};
-use crate::types::event::MessageStatus;
 use crate::types::io::{
     AgentMessageContent, ApplyDone, OutputItem, OutputMessage, OutputMessageContent, OutputTextContent, ReasoningOutput,
 };
@@ -198,7 +197,7 @@ impl MessageState {
                 MessagePart::Streaming { .. } => {}
             }
         }
-        self.item.status = MessageStatus::Completed;
+        self.item.status = self.item.status.ended();
         OutputItem::Message(self.item)
     }
 }

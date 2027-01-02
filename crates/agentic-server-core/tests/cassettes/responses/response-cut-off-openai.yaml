@@ -1,0 +1,896 @@
+turns:
+- filename: t1
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Call save_note with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: function/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: null
+      created_at: 1798561747
+      error: null
+      frequency_penalty: 0.0
+      id: resp_066b2a041bbf9c44006b33dfd2eecc87d18834d4fdd1359e07
+      image:
+        context_compression: disabled
+      incomplete_details:
+        reason: max_output_tokens
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 120
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - arguments: '{"text":"The night the lighthouse went dark, Ada was halfway through
+          peeling an apple. She finished in one long ribbon before climbing the stairs.
+          The lamp had failed twice that winter, and both times the harbor electrician
+          had told her there was no need to hurry. But then the radio clicked.\n\n“Is
+          somebody there?” a girl asked.\n\nAda set the apple on the windowsill. “This
+          is Bell Rock. Where are you?”\n\n“On the ferry. Dad went below to see about
+          the engine.'
+        call_id: call_de01a7d591e54c99831ef2c956ef5ad4
+        id: fc_066b2a041bbf9c44006b33dfd372b087d1b549f6f2266e8ffa
+        name: save_note
+        status: incomplete
+        type: function_call
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: incomplete
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: required
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - description: Save a note.
+        name: save_note
+        output_schema: null
+        parameters:
+          additionalProperties: false
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 71
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 120
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 191
+      user: null
+      metadata: {}
+- filename: t2
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_066b2a041bbf9c44006b33dfd2eecc87d18834d4fdd1359e07
+      tools:
+      - type: function
+        name: save_note
+        description: Save a note.
+        parameters:
+          type: object
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          additionalProperties: false
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: function/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1798561750
+      created_at: 1798561750
+      error: null
+      frequency_penalty: 0.0
+      id: resp_066b2a041bbf9c44006b33dfd616e887d1aa8287e2aa9df5a8
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OK
+          type: output_text
+        id: msg_066b2a041bbf9c44006b33dfd678fc87d191b4786aab60ce74
+        phase: final_answer
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_066b2a041bbf9c44006b33dfd2eecc87d18834d4fdd1359e07
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - description: Save a note.
+        name: save_note
+        output_schema: null
+        parameters:
+          additionalProperties: false
+          properties:
+            text:
+              type: string
+          required:
+          - text
+          type: object
+        strict: true
+        type: function
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 210
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 215
+      user: null
+      metadata: {}
+- filename: t3
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Call write_doc with the full text of a 500-word story about a lighthouse.
+          /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: custom/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: null
+      created_at: 1798561751
+      error: null
+      frequency_penalty: 0.0
+      id: resp_06ab0c582ca27119006b33dfd6f53887d1b88f0412d7f24467
+      image:
+        context_compression: disabled
+      incomplete_details:
+        reason: max_output_tokens
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 120
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - call_id: call_763f5a7a765d46008ee6f790fd66ed37
+        id: ctc_06ab0c582ca27119006b33dfd76f3c87d188a4706846bc3a53
+        input: 'On the morning the lighthouse was supposed to go dark, Mara found
+          a loaf of bread on its doorstep. The baker had dusted the crust with flour
+          in the shape of a star. Beneath it lay a note: For the last watch. She carried
+          both up the spiral stairs, leaving the door unlocked for anyone who might
+          come to say goodbye.
+
+
+          From the lantern room, she could see the harbor''s new navigation lights
+          blinking in pairs. They were brighter than her lamp and cheaper to run.
+          At noon, a man from the harbor office was coming'
+        name: write_doc
+        status: incomplete
+        type: custom_tool_call
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: incomplete
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: required
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - description: Write a document. The input is the full document text.
+        format:
+          type: text
+        name: write_doc
+        type: custom
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 79
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 120
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 199
+      user: null
+      metadata: {}
+- filename: t4
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_06ab0c582ca27119006b33dfd6f53887d1b88f0412d7f24467
+      tools:
+      - type: custom
+        name: write_doc
+        description: Write a document. The input is the full document text.
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: custom/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1798561754
+      created_at: 1798561754
+      error: null
+      frequency_penalty: 0.0
+      id: resp_06ab0c582ca27119006b33dfd9fedc87d1923101d693fc54b9
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OK
+          type: output_text
+        id: msg_06ab0c582ca27119006b33dfda70b487d1b5c3f93d91834d1b
+        phase: final_answer
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_06ab0c582ca27119006b33dfd6f53887d1b88f0412d7f24467
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - description: Write a document. The input is the full document text.
+        format:
+          type: text
+        name: write_doc
+        type: custom
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 218
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 223
+      user: null
+      metadata: {}
+- filename: t5
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Run one echo command that prints the full text of a 500-word story
+          about a lighthouse. /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+      tools:
+      - type: shell
+        environment:
+          type: local
+      tool_choice: required
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: shell/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      id: resp_04a07b209dc27f04006b33dfdadfa087d1b4801914c8da89f2
+      object: response
+      created_at: 1798561754
+      status: incomplete
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: null
+      error: null
+      frequency_penalty: 0.0
+      image:
+        context_compression: disabled
+      incomplete_details:
+        reason: max_output_tokens
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 120
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      output:
+      - id: sh_04a07b209dc27f04006b33dfdb7d7c87d18f7db77045a7954b
+        type: shell_call
+        status: completed
+        action:
+          commands:
+          - 'echo ''On the night the lighthouse went dark, Mara was peeling an orange
+            in the kitchen. She had removed the rind in one long ribbon, a trick her
+            father had taught her when she was seven. The sweep of light usually crossed
+            the kitchen wall every twelve seconds. When it missed its turn, she noticed
+            before the alarm rang upstairs at all.
+
+
+            At the top of the tower, the great lens stood perfectly still. Mara opened
+            the service panel and smelled burnt sugar. Below, waves were already washing
+            across the cause'
+          max_output_length: null
+          timeout_ms: null
+        call_id: call_HKxsQFJxazmxEmlCCJgNoDGu
+        environment: null
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: required
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools:
+      - type: shell
+        environment:
+          type: local
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 266
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 120
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 386
+      user: null
+      metadata: {}
+- filename: t6
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_04a07b209dc27f04006b33dfdadfa087d1b4801914c8da89f2
+      tools:
+      - type: shell
+        environment:
+          type: local
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: shell/continue
+      content-type: application/json
+  response:
+    status_code: 400
+    headers:
+      content-type: application/json
+    body:
+      error:
+        message: No tool output found for shell call call_HKxsQFJxazmxEmlCCJgNoDGu.
+        type: invalid_request_error
+        param: input
+        code: null
+- filename: t7
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Write a 500-word story about a lighthouse. /no_think
+      store: true
+      stream: false
+      max_output_tokens: 120
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: message/cut-off
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: null
+      created_at: 1798561759
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0c77dbf814b15e7f006b33dfdf4a1487d1a61909fa7459f63a
+      image:
+        context_compression: disabled
+      incomplete_details:
+        reason: max_output_tokens
+      input_transformations: []
+      instructions: null
+      max_output_tokens: 120
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: 'On the night the lighthouse went dark, Ada Vale was halfway through
+            teaching a gull to say her brother’s name.
+
+
+            “Thomas,” she said, holding up a sardine.
+
+
+            The gull swallowed the fish and made a noise like a chair being dragged
+            across a floor.
+
+
+            “Close enough.”
+
+
+            Then the beam stopped sweeping the kitchen wall.
+
+
+            Ada took the stairs two at a time. In the lantern room, the lamp was cold.
+            She checked the fuel line, struck a match, and watched the flame flatten
+            in a draft. One of the seaward panes had cracked. Every gust drove rain'
+          type: output_text
+        id: msg_0c77dbf814b15e7f006b33dfdf9ef487d197d17e67df93bc73
+        phase: final_answer
+        role: assistant
+        status: incomplete
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: null
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: incomplete
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 20
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 120
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 140
+      user: null
+      metadata: {}
+- filename: t8
+  request:
+    method: POST
+    path: /v1/responses
+    query_params: {}
+    body:
+      model: gpt-6.2-sol
+      input:
+      - role: user
+        content: Never mind. Reply with only OK. /no_think
+      store: true
+      stream: false
+      previous_response_id: resp_0c77dbf814b15e7f006b33dfdf4a1487d1a61909fa7459f63a
+    headers:
+      accept: '*/*'
+      user-agent: python-httpx/0.28.1
+      authorization: Bearer ***
+      x-run-id: message/continue
+      content-type: application/json
+  response:
+    status_code: 200
+    headers:
+      content-type: application/json
+    body:
+      access_programs:
+        cyber: standard
+      background: false
+      billing:
+        payer: developer
+      completed_at: 1798561763
+      created_at: 1798561763
+      error: null
+      frequency_penalty: 0.0
+      id: resp_0c77dbf814b15e7f006b33dfe3424487d18f3008b78040f413
+      image:
+        context_compression: disabled
+      incomplete_details: null
+      input_transformations: []
+      instructions: null
+      max_output_tokens: null
+      max_tool_calls: null
+      model: gpt-6.2-sol
+      moderation: null
+      object: response
+      output:
+      - content:
+        - annotations: []
+          logprobs: []
+          text: OK
+          type: output_text
+        id: msg_0c77dbf814b15e7f006b33dfe3aa9c87d1a3fa995134e0a9bd
+        phase: final_answer
+        role: assistant
+        status: completed
+        type: message
+      parallel_tool_calls: true
+      presence_penalty: 0.0
+      previous_response_id: resp_0c77dbf814b15e7f006b33dfdf4a1487d1a61909fa7459f63a
+      prompt_cache_key: null
+      prompt_cache_retention: 24h
+      reasoning:
+        context: all_turns
+        effort: medium
+        mode: standard
+        summary: null
+      safety_identifier: null
+      service_tier: default
+      status: completed
+      store: true
+      temperature: 1.0
+      text:
+        format:
+          type: text
+        verbosity: medium
+      tool_choice: auto
+      tool_usage:
+        image_gen:
+          input_tokens: 0
+          input_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          output_tokens: 0
+          output_tokens_details:
+            image_tokens: 0
+            text_tokens: 0
+          total_tokens: 0
+        web_search:
+          num_requests: 0
+      tools: []
+      top_logprobs: 0
+      top_p: 1.0
+      truncation: disabled
+      usage:
+        input_tokens: 159
+        input_tokens_details:
+          cache_write_tokens: 0
+          cache_write_tokens_details:
+            ttl_12h_tokens: 0
+            ttl_30m_tokens: 0
+          cached_tokens: 0
+        output_tokens: 5
+        output_tokens_details:
+          reasoning_tokens: 0
+        total_tokens: 164
+      user: null
+      metadata: {}

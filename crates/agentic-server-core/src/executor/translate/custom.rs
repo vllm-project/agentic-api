@@ -1,15 +1,15 @@
 use super::context::mark_async_call;
-use super::json_string::decode_string_prefix;
 use super::{CallExecution, ToolEvent, ToolTranslator, ensure_function_call_size};
 use crate::events::WireEvent;
 use crate::events::{EventFrame, SSEEventType};
 use crate::executor::accumulator::AccumulatedFunctionCall;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway_accumulator::synthetic_event_at;
-use crate::tool::custom::CustomToolMap;
+use crate::tool::custom::{CustomToolMap, custom_input_start, input_from_arguments, try_input_from_arguments};
 use crate::types::event::MessageStatus;
 use crate::types::io::{CustomToolCall, OutputItem};
 use crate::utils::common::serialize_to_value_or_custom_default;
+use crate::utils::partial_json::decode_string_prefix;
 use serde_json::{Map, Value};
 
 #[derive(Debug)]
@@ -68,9 +68,13 @@ impl ToolTranslator for CustomTranslator {
                 };
                 match event {
                     ToolEvent::Delta(_) => Ok(incremental_custom_delta(state, call.arguments())?.into_iter().collect()),
-                    ToolEvent::ArgumentsDone(_) => finish_custom_input(state, call.arguments()),
+                    // Only the finished item says whether arguments that don't parse were cut off.
+                    ToolEvent::ArgumentsDone(_) if try_input_from_arguments(call.arguments()).is_none() => {
+                        Ok(Vec::new())
+                    }
+                    ToolEvent::ArgumentsDone(_) => finish_custom_input(state, &call),
                     ToolEvent::Done(_) => {
-                        let mut frames = finish_custom_input(state, call.arguments())?;
+                        let mut frames = finish_custom_input(state, &call)?;
                         frames.push(custom_done_frame(state, &call, self.execution)?);
                         Ok(frames)
                     }
@@ -123,12 +127,15 @@ fn incremental_custom_delta(state: &mut CustomCallState, arguments: &str) -> Exe
     .map(Some)
 }
 
-fn finish_custom_input(state: &mut CustomCallState, arguments: &str) -> ExecutorResult<Vec<EventFrame>> {
+fn finish_custom_input(
+    state: &mut CustomCallState,
+    call: &AccumulatedFunctionCall<'_>,
+) -> ExecutorResult<Vec<EventFrame>> {
     if state.input_done {
         return Ok(Vec::new());
     }
-    ensure_function_call_size(arguments)?;
-    let input = crate::tool::custom::input_from_arguments(arguments);
+    ensure_function_call_size(call.arguments())?;
+    let input = input_from_arguments(call.arguments(), call.item.status);
     let Some(remaining) = input.strip_prefix(&state.emitted_input) else {
         return Err(ExecutorError::StreamError(
             "authoritative custom tool input contradicts streamed custom tool input".to_owned(),
@@ -168,7 +175,7 @@ fn custom_done_frame(
     let item = OutputItem::CustomToolCall(CustomToolCall {
         agent: call.item.agent.clone(),
         id: state.public_item_id.clone(),
-        status: Some(MessageStatus::Completed),
+        status: Some(call.item.status),
         call_id: call.item.call_id.clone(),
         input: state.emitted_input.clone(),
         name: call.item.name.clone(),
@@ -202,21 +209,6 @@ fn partial_custom_input(state: &mut CustomCallState, arguments: &str) -> Executo
     };
     state.input_cursor = state.input_cursor.saturating_add(consumed);
     Ok((!delta.is_empty()).then_some(delta))
-}
-
-fn custom_input_start(arguments: &str) -> Option<usize> {
-    let original_len = arguments.len();
-    let arguments = arguments.trim_start();
-    let arguments = arguments.strip_prefix("{}").unwrap_or(arguments).trim_start();
-    let encoded = arguments
-        .strip_prefix('{')?
-        .trim_start()
-        .strip_prefix("\"input\"")?
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start()
-        .strip_prefix('"')?;
-    Some(original_len.saturating_sub(encoded.len()))
 }
 
 impl CustomTranslator {

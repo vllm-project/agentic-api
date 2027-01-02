@@ -309,6 +309,19 @@ Continue a stored agent tree with `previous_response_id`, or replay the complete
 item history with `store:false` as described above. See
 [HTTP multi-agent execution](https://github.com/vllm-project/agentic-api/blob/main/ARCHITECTURE.md#http-multi-agent-execution).
 
+#### Output cut off by the token limit
+
+When the model server marks an output item `incomplete`, as vLLM does at `max_output_tokens`, the gateway returns
+the item as `incomplete` with what arrived: the arguments of a `function_call`, the `input` of a `custom_tool_call`,
+the commands of a `shell_call` or the text of a message. In a non-streaming response, vLLM may report a cut-off call
+as a message holding the text generated so far. The next turn needs no output for a cut-off call. It accepts one,
+except for a stored `tool_search_call` or `computer_call` without actions, which the next turn leaves out. OpenAI
+instead marks a cut-off `shell_call` as `completed` and rejects a next turn without its output.
+
+The gateway doesn't run a cut-off call to one of its own tools, or ask for its approval. A web search or MCP call is
+returned as `failed` (OpenAI returns an `mcp_call` as `incomplete`), and a hosted `tool_search_call` as `completed` with
+no tools loaded.
+
 #### Async client tools
 
 `async: true` on a `function` or `custom` tool, including a function member of a
@@ -321,7 +334,7 @@ an async call, always run through the executor; the llm-d split-execution backen
 
 The gateway matches the recorded OpenAI behavior:
 
-- A follow-up request may omit the outputs of pending async calls; a synchronous call
+- A follow-up request may omit the outputs of pending async calls; a finished synchronous call
   left unanswered is still rejected (`No tool output found for function call <id>.`).
 - An async call accepts repeated and conflicting outputs, and the model receives each one.
   An output whose `call_id` matches no call returns `400`, `param: input`,
@@ -350,7 +363,7 @@ compacts is stored with the summarized history, so its call is no longer reporte
 and a further output for that call reaches the model after the call. This holds over HTTP
 with `previous_response_id`, over a WebSocket session, and in multi-agent runs for calls the
 gateway emitted; in multi-agent mode, a further output for an async call that the client
-supplied in its own input is rejected with `400`. If the model
+supplied already answered in its own input is rejected with `400`. If the model
 keeps calling async tools instead of answering, the gateway stops after two such rounds in a
 row.
 

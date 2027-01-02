@@ -111,7 +111,7 @@ async fn live_discovery_does_not_recharge_mcp_metadata_on_ordinary_rounds() {
                 owner: ClientCallOwner {
                     agent_turn: turn.clone(),
                     kind: ClientCallKind::ToolSearch,
-                    async_execution: false,
+                    output_optional: false,
                 },
             }],
         )
@@ -356,7 +356,7 @@ async fn partial_input_waits_for_all_owner_calls_and_does_not_revive_interrupted
         owner: ClientCallOwner {
             agent_turn: turn.clone(),
             kind: ClientCallKind::Function,
-            async_execution: false,
+            output_optional: false,
         },
     });
     run.pending.register_calls(&run.registry, &registrations[..2]).unwrap();
@@ -408,12 +408,12 @@ async fn live_async_outputs_do_not_hold_their_owner_and_wake_an_idle_root() {
         turn: run.registry.get(&root).unwrap().turn,
     };
     let registrations =
-        [("sync_call", false), ("async_call", true)].map(|(id, async_execution)| ClientCallRegistration {
+        [("sync_call", false), ("async_call", true)].map(|(id, output_optional)| ClientCallRegistration {
             call_id: ClientCallId::try_from(id.to_owned()).unwrap(),
             owner: ClientCallOwner {
                 agent_turn: turn.clone(),
                 kind: ClientCallKind::Function,
-                async_execution,
+                output_optional,
             },
         });
     run.pending.register_calls(&run.registry, &registrations).unwrap();
@@ -495,7 +495,7 @@ async fn live_async_output_wakes_an_idle_subagent_when_a_slot_frees() {
             owner: ClientCallOwner {
                 agent_turn: turn.clone(),
                 kind: ClientCallKind::Function,
-                async_execution: true,
+                output_optional: true,
             },
         });
     run.pending.register_calls(&run.registry, &registrations).unwrap();
@@ -567,7 +567,7 @@ async fn async_output_accepted_during_a_round_survives_its_completion() {
         owner: ClientCallOwner {
             agent_turn: turn.clone(),
             kind: ClientCallKind::Function,
-            async_execution: true,
+            output_optional: true,
         },
     };
     run.pending.register_calls(&run.registry, &[registration]).unwrap();
@@ -614,7 +614,7 @@ async fn async_output_accepted_during_the_roots_final_round_is_read_next() {
         owner: ClientCallOwner {
             agent_turn: turn.clone(),
             kind: ClientCallKind::Function,
-            async_execution: true,
+            output_optional: true,
         },
     };
     run.pending.register_calls(&run.registry, &[registration]).unwrap();
@@ -713,7 +713,7 @@ async fn accepted_output_invalidates_inflight_compaction_without_losing_history(
                 owner: ClientCallOwner {
                     agent_turn: turn,
                     kind: ClientCallKind::Function,
-                    async_execution: false,
+                    output_optional: false,
                 },
             }],
         )
@@ -831,7 +831,7 @@ fn register_race_call(run: &mut MultiAgentRun, agent: &AgentIdentity) -> AgentTu
                 owner: ClientCallOwner {
                     agent_turn: turn.clone(),
                     kind: ClientCallKind::Function,
-                    async_execution: false,
+                    output_optional: false,
                 },
             }],
         )

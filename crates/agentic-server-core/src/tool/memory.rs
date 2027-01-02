@@ -95,7 +95,7 @@ impl GatewayExecutor for MemoryHandler {
         _: GatewayCallStatus,
         _: &Self::ExecutionParams,
     ) -> Option<OutputItem> {
-        Some(function_item(call, MessageStatus::Completed))
+        Some(function_item(call, call.status.ended()))
     }
 }
 
@@ -138,5 +138,31 @@ impl MemoryOperation {
             ),
             strict: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool::ownership::GatewayBinding;
+
+    #[tokio::test]
+    async fn a_cut_off_note_is_not_written_and_its_call_stays_incomplete() {
+        let access = MemoryAccess {
+            tenant: "owner".into(),
+            store: "memstore_one".into(),
+        };
+        let params = (Arc::new(access), MemoryOperation::WriteFile);
+        let binding = GatewayBinding::new(Arc::new(MemoryHandler::spec_only()), params);
+        let call = serde_json::from_value(json!({
+            "id":"fc_note","call_id":"call_note","name":"notes.write_file",
+            "arguments":r#"{"path":"a.md","text":"half"}"#,"status":"incomplete"
+        }))
+        .unwrap();
+        let error = binding.execute(&call).await.unwrap_err();
+        assert!(error.to_string().contains("cut off"), "{error}");
+        let output = ToolOutput::failure("call_note", "cut off");
+        let item = binding.public_output(&call, &output, GatewayCallStatus::Failed);
+        assert!(matches!(item, Some(OutputItem::FunctionCall(call)) if call.status == MessageStatus::Incomplete));
     }
 }

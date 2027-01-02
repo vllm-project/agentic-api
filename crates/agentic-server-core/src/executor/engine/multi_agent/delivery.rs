@@ -216,7 +216,7 @@ impl MultiAgentRun {
         Ok(())
     }
 
-    /// Starts a turn for each idle agent with client outputs it has not read: late async outputs,
+    /// Starts a turn for each idle agent with client outputs it has not read: late optional outputs,
     /// including one that arrived while its last round ran on older input. A subagent starts only
     /// while `max_concurrent_subagents` allows; the root is not counted. The rule reads the stored
     /// history, so an output waits only for a free slot, whichever request or live input delivered

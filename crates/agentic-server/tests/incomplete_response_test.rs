@@ -331,3 +331,72 @@ async fn completion_at_token_limit_remains_completed() {
         check_delivery_and_restart(transport, "response.completed", "completed", false, false).await;
     }
 }
+
+#[tokio::test]
+async fn a_cut_off_call_does_not_block_the_next_turn_on_the_same_socket() {
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let route_requests = Arc::clone(&requests);
+    let app = Router::new().route(
+        "/v1/responses",
+        post(move |Json(request): Json<Value>| {
+            let requests = Arc::clone(&route_requests);
+            async move {
+                let mut requests = requests.lock().await;
+                requests.push(request);
+                let (response, terminal_type) = if requests.len() == 1 {
+                    let mut response = response_body("incomplete", false, true, "");
+                    response["output"] = json!([{"id":"fc_note", "type":"function_call", "status":"incomplete",
+                        "call_id":"call_note", "name":"save_note", "arguments":"{\"text\":\"Once"}]);
+                    (response, "response.incomplete")
+                } else {
+                    (
+                        response_body("completed", false, false, "msg_followup"),
+                        "response.completed",
+                    )
+                };
+                Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(upstream_sse(&response, terminal_type)))
+                    .unwrap()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let _upstream_guard = AbortOnDrop(upstream.abort_handle());
+    let state = common::test_state(&common::test_config(&upstream_url)).await;
+    let (gateway_url, gateway) = common::spawn_gateway(state).await;
+    let _gateway_guard = AbortOnDrop(gateway.abort_handle());
+    let (mut socket, _) = connect_async(format!("{}/v1/responses", gateway_url.replace("http:", "ws:")))
+        .await
+        .unwrap();
+
+    let mut responses = Vec::<Value>::new();
+    for input in ["first turn", "next turn"] {
+        let request = json!({"type":"response.create", "model":"test-model", "input":input, "store":false,
+            "previous_response_id":responses.last().map(|response| &response["id"]),
+            "tools":[{"type":"function", "name":"save_note", "parameters":{"type":"object"}}]});
+        socket.send(Message::Text(request.to_string().into())).await.unwrap();
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+                .await
+                .expect("WebSocket deadline")
+                .expect("WebSocket event")
+                .unwrap();
+            let Message::Text(text) = message else { continue };
+            let event: Value = serde_json::from_str(&text).unwrap();
+            assert_ne!(event["type"], "error", "{input}: {event}");
+            if matches!(
+                event["type"].as_str(),
+                Some("response.completed" | "response.incomplete")
+            ) {
+                responses.push(event["response"].clone());
+                break;
+            }
+        }
+    }
+    assert_eq!(responses[0]["output"][0]["status"], "incomplete");
+    assert_eq!(responses[1]["output"][0]["content"][0]["text"], ANSWER);
+    assert_eq!(requests.lock().await[1]["input"][1]["call_id"], "call_note");
+}

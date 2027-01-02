@@ -1,13 +1,14 @@
 //! Public shell lifecycle translation for client-executed canonical function calls.
 
-use super::json_string::decode_string_prefix;
 use super::{ToolEvent, ToolTranslator, ensure_function_call_size};
 use crate::events::{EventFrame, SSEEventType};
 use crate::executor::accumulator::AccumulatedFunctionCall;
 use crate::executor::error::{ExecutorError, ExecutorResult};
 use crate::executor::gateway_accumulator::synthetic_event_at;
 use crate::tool::{ShellHandler, shell};
+use crate::types::event::MessageStatus;
 use crate::types::io::{OutputItem, ShellCall, ShellCallAction, ShellCallLimit, ShellCallStatus};
+use crate::utils::partial_json::decode_string_prefix;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -65,13 +66,19 @@ impl ToolTranslator for ShellTranslator {
                 };
                 match event {
                     ToolEvent::Delta(_) => incremental_shell_commands(state, call.arguments()),
+                    // Only the finished item says whether arguments that don't parse were cut off.
+                    ToolEvent::ArgumentsDone(_)
+                        if ShellHandler::action(call.arguments(), call.item.status).is_err() =>
+                    {
+                        Ok(Vec::new())
+                    }
                     ToolEvent::ArgumentsDone(_) | ToolEvent::Done(_) => {
                         let mut frames = Vec::new();
                         if !state.added {
                             frames.push(shell_added_frame(&call)?);
                             state.added = true;
                         }
-                        frames.extend(finish_shell_commands(state, call.arguments())?);
+                        frames.extend(finish_shell_commands(state, call.arguments(), call.item.status)?);
                         if matches!(event, ToolEvent::Done(_)) {
                             frames.push(shell_done_frame(&call)?);
                         }
@@ -108,25 +115,15 @@ fn shell_added_frame(call: &AccumulatedFunctionCall<'_>) -> ExecutorResult<Event
 }
 
 fn shell_done_frame(call: &AccumulatedFunctionCall<'_>) -> ExecutorResult<EventFrame> {
-    shell_frame(
-        SSEEventType::OutputItemDone,
-        call.output_index,
-        call.item.status.into(),
-        call,
-    )
-}
-
-fn shell_frame(
-    event_type: SSEEventType,
-    output_index: u32,
-    status: ShellCallStatus,
-    call: &AccumulatedFunctionCall<'_>,
-) -> ExecutorResult<EventFrame> {
-    let item = ShellHandler::output_item_with_status(call.item, status).ok_or_else(|| {
+    let item = ShellHandler::output_item(call.item).ok_or_else(|| {
         ExecutorError::StreamError("shell function call contains invalid action arguments".to_owned())
     })?;
     let item = serde_json::to_value(item).map_err(ExecutorError::JsonError)?;
-    synthetic_event_at(event_type, u64::from(output_index), [("item".to_owned(), item)])
+    synthetic_event_at(
+        SSEEventType::OutputItemDone,
+        u64::from(call.output_index),
+        [("item".to_owned(), item)],
+    )
 }
 
 fn shell_command_frame(
@@ -150,31 +147,12 @@ fn shell_command_frame(
     )
 }
 
-/// Find a top-level array field, skipping complete preceding values with serde.
-/// The command strings themselves use the same incremental JSON string decoder
-/// as custom tool input, including split escapes and Unicode surrogate pairs.
-fn shell_commands_start(arguments: &str) -> Option<usize> {
-    let mut rest = arguments.trim_start().strip_prefix('{')?.trim_start();
-    loop {
-        let mut key = serde_json::Deserializer::from_str(rest).into_iter::<String>();
-        let name = key.next()?.ok()?;
-        rest = rest[key.byte_offset()..].trim_start().strip_prefix(':')?.trim_start();
-        if name == "commands" {
-            let array = rest.strip_prefix('[')?;
-            return Some(arguments.len() - array.len());
-        }
-        let mut value = serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
-        value.next()?.ok()?;
-        rest = rest[value.byte_offset()..].trim_start().strip_prefix(',')?.trim_start();
-    }
-}
-
 fn incremental_shell_commands(state: &mut ShellCallState, arguments: &str) -> ExecutorResult<Vec<EventFrame>> {
     ensure_function_call_size(arguments)?;
     if state.completion != ShellCommandsCompletion::Streaming {
         return Ok(Vec::new());
     }
-    let Some(mut cursor) = state.cursor.or_else(|| shell_commands_start(arguments)) else {
+    let Some(mut cursor) = state.cursor.or_else(|| shell::commands_start(arguments)) else {
         return Ok(Vec::new());
     };
     let mut frames = Vec::new();
@@ -261,9 +239,13 @@ fn incremental_shell_commands(state: &mut ShellCallState, arguments: &str) -> Ex
     Ok(frames)
 }
 
-fn finish_shell_commands(state: &mut ShellCallState, arguments: &str) -> ExecutorResult<Vec<EventFrame>> {
+fn finish_shell_commands(
+    state: &mut ShellCallState,
+    arguments: &str,
+    status: MessageStatus,
+) -> ExecutorResult<Vec<EventFrame>> {
     ensure_function_call_size(arguments)?;
-    let action: ShellCallAction = serde_json::from_str(arguments).map_err(|error| {
+    let action = ShellHandler::action(arguments, status).map_err(|error| {
         ExecutorError::StreamError(format!(
             "shell function call contains invalid action arguments: {error}"
         ))
@@ -333,11 +315,19 @@ mod tests {
             completion: ShellCommandsCompletion::Streaming,
         };
         incremental_shell_commands(&mut state, r#"{"commands":["ec"#).unwrap();
-        let frames = finish_shell_commands(&mut state, r#"{"commands":["echo","pwd"]}"#).unwrap();
+        let frames =
+            finish_shell_commands(&mut state, r#"{"commands":["echo","pwd"]}"#, MessageStatus::Completed).unwrap();
         assert_eq!(frames[0].wire.rest["delta"], "ho");
         assert_eq!(state.commands, ["echo", "pwd"]);
-        assert!(finish_shell_commands(&mut state, r#"{"commands":["changed"]}"#).is_err());
-        assert!(finish_shell_commands(&mut state, r#"{"commands":["echo","pwd","extra"]}"#).is_err());
+        assert!(finish_shell_commands(&mut state, r#"{"commands":["changed"]}"#, MessageStatus::Completed).is_err());
+        assert!(
+            finish_shell_commands(
+                &mut state,
+                r#"{"commands":["echo","pwd","extra"]}"#,
+                MessageStatus::Completed
+            )
+            .is_err()
+        );
         assert!(incremental_shell_commands(&mut state, &"x".repeat(MAX_PENDING_FUNCTION_BYTES + 1)).is_err());
     }
 }

@@ -120,6 +120,9 @@ A client that declares a custom tool consumes the returned raw input, executes i
 `custom_tool_call_output` using the same `call_id`. On the stored WebSocket path, the gateway stores the assistant call
 before exposing `response.completed`, so an immediate close cannot lose the continuation state.
 
+A call cut off by the token limit is returned as `incomplete` with the raw input that arrived. The next turn needs no
+output for it, and accepts one.
+
 The upstream model decides whether to select a tool when `tool_choice` is `auto`. An explicit custom selector
 resolves to the same model-visible function name. Client-version tool availability remains separate from gateway
 support: a Codex version that sends grammar-constrained `apply_patch` needs the workaround in the

@@ -1769,6 +1769,47 @@ def _record_background_stream(client: httpx.Client, proxy_url: str, upstream_url
     request("streamed/get-starting-after", "GET", path, params={"starting_after": "10"})
 
 
+CUT_OFF_CASES = {
+    "function": ({"type": "function", "name": "save_note", "description": "Save a note.", "parameters": {
+        "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
+        "additionalProperties": False,
+    }}, "Call save_note with the full text of a 500-word story about a lighthouse. /no_think"),
+    "custom": ({"type": "custom", "name": "write_doc",
+                "description": "Write a document. The input is the full document text."},
+               "Call write_doc with the full text of a 500-word story about a lighthouse. /no_think"),
+    "shell": ({"type": "shell", "environment": {"type": "local"}},
+              "Run one echo command that prints the full text of a 500-word story about a lighthouse. /no_think"),
+    "message": (None, "Write a 500-word story about a lighthouse. /no_think"),
+}
+
+
+def _record_cut_off(
+    client: httpx.Client, proxy_url: str, model: str, stream: bool, *,
+    cases: dict[str, tuple[dict | None, str]] = CUT_OFF_CASES, max_output_tokens: int = 120,
+) -> None:
+    """Cut the call or message of each case off with `max_output_tokens`, continuing each from
+    `previous_response_id` with text only. Every request is labelled in `x-run-id`; a continuation's status is
+    recorded, not asserted.
+    """
+    def respond(case: str, prompt: str, **fields: Any) -> dict:
+        body = {"model": model, "input": [{"role": "user", "content": prompt}], "store": True, "stream": stream,
+                **fields}
+        if not stream:
+            return _item_request(client, proxy_url, "POST", "/v1/responses", body=body, headers={"x-run-id": case},
+                                 expected_status=None)
+        _, events = _stream_events(client, proxy_url, case, "POST", "/v1/responses", body=body)
+        return events[-1].get("response", events[-1]) if events else {}
+
+    for case, (tool, prompt) in cases.items():
+        tools = {"tools": [tool]} if tool else {}
+        forced = {"tool_choice": "required"} if tool else {}
+        response = respond(f"{case}/cut-off", prompt, max_output_tokens=max_output_tokens, **tools, **forced)
+        if response.get("status") != "incomplete":
+            raise RuntimeError(f"{case}: expected an incomplete response, got {response}")
+        respond(f"{case}/continue", "Never mind. Reply with only OK. /no_think",
+                previous_response_id=response["id"], **tools)
+
+
 def run_items(
     client: httpx.Client, proxy_url: str, model: str, scenario: str, stream: bool,
     *, max_output_tokens: int | None = None, upstream_url: str | None = None,
@@ -1866,6 +1907,9 @@ def run_items(
         return
     if scenario == "response-structured-output":
         _record_structured_output(client, proxy_url, model, stream)
+        return
+    if scenario == "response-cut-off":
+        _record_cut_off(client, proxy_url, model, stream)
         return
     if scenario == "response-call-ids":
         _record_call_ids(client, proxy_url, model)
@@ -4130,7 +4174,7 @@ def run_responses(
 )
 @click.option(
     "--items-scenario",
-    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
+    type=click.Choice(["continuation", "branch", "deletion", "pagination", "edge-cases", "item-id-prefixes", "concurrent-writes", "stale-compaction", *COMPACTION_SCENARIOS, *MCP_SCENARIOS, *TOOL_CHOICE_SCENARIOS, *COMPUTER_SCENARIOS, "competing-tool-outputs", "overlapping-multi-agent", "store-false", "multi-agent-store-false", "response-lifecycle", "response-pagination", "response-edge-cases", "response-conversation", "response-replayed-items", "response-tool-items", "response-call-ids", "response-cut-off", "response-item-id-prefixes", "response-structured-output", "response-background", "response-background-edges", "response-background-stream"]),
     default="continuation",
     help="Fixed Conversation Items or Responses API scenario (for --mode items).",
 )
@@ -4415,6 +4459,7 @@ def main(
                           26 if items_scenario == "response-replayed-items" else
                           48 if items_scenario == "response-tool-items" else
                           17 if items_scenario == "response-call-ids" else
+                          8 if items_scenario == "response-cut-off" else
                           9 if items_scenario == "response-structured-output" else
                           25 if items_scenario == "response-background" else
                           33 if items_scenario == "response-background-edges" else

@@ -196,7 +196,7 @@ impl MultiAgentRun {
             clock: pipeline.execution_clock().cloned(),
             max_retained_bytes: exec.responses_config.max_retained_bytes,
         };
-        // Late async outputs from this request, or parked by an earlier one at the subagent limit.
+        // Late optional outputs from this request, or parked by an earlier one at the subagent limit.
         run.resume_unread_agents();
         Ok(run)
     }

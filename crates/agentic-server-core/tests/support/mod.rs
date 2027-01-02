@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+pub mod mcp;
 pub mod replay;
 
 use std::fmt::Write as _;
@@ -23,7 +24,7 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-use agentic_core::executor::{BoxStream, ConversationHandler, ExecutionContext, ResponseHandler};
+use agentic_core::executor::{BoxStream, ConversationHandler, ExecuteRequest, ExecutionContext, ResponseHandler};
 use agentic_core::storage::{ConversationStore, DbPool, ResponseStore, create_pool_with_schema};
 use agentic_core::storage::{ResponseMetadata, StoreResult};
 use agentic_core::test_support::TestContext;
@@ -198,6 +199,19 @@ pub fn streamed_sse_event(chunk: &str) -> Option<Value> {
     let mut events = named_sse_events(chunk.lines());
     assert!(events.len() <= 1, "stream chunk contained multiple JSON events");
     events.pop()
+}
+
+/// Runs a request to its final response, which a stream reports in its last event, and returns the stream's events.
+pub async fn run_to_end(request: RequestPayload, ctx: &Arc<ExecutionContext>) -> (ResponsePayload, Vec<Value>) {
+    match ExecuteRequest::new(request, ctx.clone()).run().await.unwrap() {
+        Either::Left(response) => (response, Vec::new()),
+        Either::Right(stream) => {
+            let events = streamed_sse_events(&stream.collect::<Vec<_>>().await);
+            let last = events.last().unwrap();
+            let response = serde_json::from_value(last["response"].clone());
+            (response.unwrap_or_else(|_| panic!("no final response: {last}")), events)
+        }
+    }
 }
 
 /// A per-test HTTP mock server.  The server task is aborted when this struct

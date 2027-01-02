@@ -1,10 +1,17 @@
-//! Incremental decoding of a JSON string value whose closing quote may not have streamed yet.
+//! Reading JSON text that may stop before its end.
+
+use serde::de::IgnoredAny;
+
+/// Whether `text` is valid JSON up to its end but stops before the value is complete.
+pub(crate) fn stops_early(text: &str) -> bool {
+    serde_json::from_str::<IgnoredAny>(text).is_err_and(|error| error.is_eof())
+}
 
 /// Decodes the complete prefix of the JSON string body `encoded` (the text after its opening quote).
 ///
 /// Returns the decoded text and the bytes of `encoded` it consumed, or `None` when no complete
 /// character has arrived. A split escape or surrogate pair waits for the rest of it.
-pub(super) fn decode_string_prefix(encoded: &str) -> Result<Option<(String, usize)>, serde_json::Error> {
+pub(crate) fn decode_string_prefix(encoded: &str) -> Result<Option<(String, usize)>, serde_json::Error> {
     let end = complete_json_string_prefix(encoded);
     if end == 0 {
         return Ok(None);

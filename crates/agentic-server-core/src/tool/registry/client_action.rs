@@ -19,10 +19,11 @@ impl ToolRegistry {
 
     /// Turns each call of a round to an MCP tool that needs approval into the `mcp_approval_request` that asks for it.
     /// This is the only gate: a call the client approved later runs like any other. A request's ID is new, so it never
-    /// repeats an ID the model server reused.
+    /// repeats an ID the model server reused. A cut-off call never runs, so it asks for nothing.
     pub(crate) fn request_approvals(&self, output: &mut [OutputItem]) {
         for item in output {
             if let OutputItem::FunctionCall(call) = item
+                && !call.is_cut_off()
                 && let Some(entry) = self.lookup_call(call)
                 && let ToolOwnership::Gateway(Some(binding)) = &entry.ownership
                 && binding.needs_approval

@@ -567,12 +567,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_input_parts_are_only_valid_for_a_completed_assistant() {
+    fn empty_input_parts_are_only_valid_for_an_ended_assistant_turn() {
         for (role, status, valid) in [
             ("assistant", Some("completed"), true),
+            ("assistant", Some("incomplete"), true),
             ("assistant", None, false),
             ("assistant", Some("in_progress"), false),
             ("user", Some("completed"), false),
+            ("user", Some("incomplete"), false),
             ("developer", Some("completed"), false),
         ] {
             let mut message = json!({"role":role,"content":[]});
