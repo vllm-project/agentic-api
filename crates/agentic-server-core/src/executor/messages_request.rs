@@ -289,7 +289,10 @@ pub(super) fn rewrite_native_server_tools(
             .get_mut("tools")
             .and_then(|tools| tools.get_mut(index))
             .ok_or_else(|| invalid("missing declared tool in upstream request"))?;
-        *target = serde_json::to_value(MessagesToolFields::from(function))?;
+        *target = serde_json::to_value(MessagesToolFields {
+            cache_control: native.fields.cache_control.clone(),
+            ..MessagesToolFields::from(function)
+        })?;
         changed = true;
     }
     Ok((budgets, changed))
@@ -680,6 +683,19 @@ mod tests {
             assert!(used.admit(2), "{tool_type}");
             assert!(!used.admit(1), "{tool_type}: max_uses caps the request-wide total");
             assert!(untouched.admit(50), "{tool_type}: the other tool's budget is unlimited");
+        }
+    }
+
+    #[test]
+    fn native_web_tools_keep_cache_control_when_rewritten() {
+        for (tool_type, ..) in DOCUMENTED {
+            for cache_control in [json!({"type": "ephemeral", "ttl": "1h"}), Value::Null] {
+                let mut request = native_request(tool_type, &direct(&json!({"cache_control": cache_control})));
+                normalize_native_server_tools(&mut request).expect(tool_type);
+                let tool = &request["tools"][0];
+                assert!(tool.get("input_schema").is_some(), "{tool_type}");
+                assert_eq!(tool.get("cache_control"), Some(&cache_control), "{tool_type}");
+            }
         }
     }
 

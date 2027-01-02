@@ -741,6 +741,22 @@ requests, one search and a completed public response per cassette. Replay tests 
 request to the capture, check the query/result pairing and public lifecycle, repeat on the same gateway, and assert
 that Messages writes no conversation state.
 
+The native `web_search_20250305` regression uses the existing `messages-tool-*` responses as a local upstream
+for JSON and SSE. It sends a one-hour `cache_control` breakpoint through the gateway and checks the rewritten
+function on both the first request and the `tool_result` follow-up. Those recordings contain no tool breakpoint
+and provide no evidence of vLLM cache behavior.
+
+To record this case against a live vLLM server, use the model and gateway build above and a fresh output directory.
+Inspect both `messages-native-cache-control-*` captures in `$out` before adding them to the suite.
+
+```bash
+out=$(mktemp -d)
+python crates/agentic-server-core/tests/cassettes/record_messages_tool_choice.py \
+    --binary target/debug/agentic-server --vllm http://127.0.0.1:8000 \
+    --model RedHatAI/Qwen3-Coder-Next-NVFP4 --native-cache-control --output-dir "$out"
+python scripts/validate-cassettes.py "$out"
+```
+
 The `messages-client-*` recordings exercise named **client-executed function tools** with an unused gateway tool
 declared. vLLM returns `end_turn`; the gateway surfaces `tool_use`. The Anthropic SDK then executes `client_echo`,
 submits the output using the returned call ID, and receives the token from that output. Each cassette has two public

@@ -86,6 +86,9 @@ def run_client_tool(url, request):
 
 
 def record(binary, upstream, model, output, kind, stream, client_tool=False):
+    native_cache_control = kind == "native-cache-control"
+    if native_cache_control:
+        kind = "tool"
     searches = []
 
     class Search(BaseHTTPRequestHandler):
@@ -139,6 +142,9 @@ def record(binary, upstream, model, output, kind, stream, client_tool=False):
                                 "tool_choice": {"type": kind, "name": "web_search",
                                                 "disable_parallel_tool_use": kind == "tool"},
                             }
+                            if native_cache_control:
+                                request["tools"] = [{"type": "web_search_20250305", "name": "web_search",
+                                                     "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
                             if client_tool:
                                 run_client_tool(url, request)
                             else:
@@ -170,7 +176,20 @@ def record(binary, upstream, model, output, kind, stream, client_tool=False):
         turns = yaml.safe_load(output.read_text())["turns"]
         assert len(turns) == 2 and len(searches) == (0 if client_tool else 1), (len(turns), searches)
         assert all(t["response"]["status_code"] == 200 for t in turns)
-        assert turns[0]["request"]["body"] == request
+        if native_cache_control:
+            first, follow_up = (turn["request"]["body"] for turn in turns)
+            tool, = first["tools"]
+            assert tool["name"] == "web_search" and "type" not in tool and "input_schema" in tool
+            assert tool["cache_control"] == request["tools"][0]["cache_control"]
+            assert first == dict(request, tools=first["tools"])
+            assert follow_up["tools"] == first["tools"]
+            assistant, user = follow_up["messages"][-2:]
+            call, = (block for block in assistant["content"] if block["type"] == "tool_use")
+            result, = user["content"]
+            assert call["name"] == "web_search" and result["type"] == "tool_result"
+            assert result["tool_use_id"] == call["id"] and result["is_error"] is False
+        else:
+            assert turns[0]["request"]["body"] == request
         expected_choice = {"type": "auto"} if client_tool else {"type": "auto", "disable_parallel_tool_use": kind == "tool"}
         if kind == "any":
             expected_choice["name"] = "web_search"
@@ -187,11 +206,17 @@ def main():
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--vllm", required=True)
     parser.add_argument("--model", default="Qwen/Qwen3-4B")
-    parser.add_argument("--client-tool", action="store_true", help="Record a client-executed call and SDK continuation")
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument("--client-tool", action="store_true", help="Record a client-executed call and SDK continuation")
+    scenario.add_argument("--native-cache-control", action="store_true",
+                          help="Record a native web_search with a tool cache breakpoint and its follow-up (JSON and SSE)")
     parser.add_argument("--output-dir", type=Path, default=HERE / "messages/tool-choice")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    for kind in (("client",) if args.client_tool else ("any", "tool")):
+    kinds = ("client",) if args.client_tool else ("any", "tool")
+    if args.native_cache_control:
+        kinds = ("native-cache-control",)
+    for kind in kinds:
         for stream in (False, True):
             suffix = "streaming" if stream else "nonstreaming"
             output = args.output_dir / f"messages-{kind}-{args.model.replace('/', '-')}-{suffix}.yaml"

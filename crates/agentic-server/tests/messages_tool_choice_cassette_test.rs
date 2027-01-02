@@ -61,8 +61,7 @@ async fn infer(State(state): State<Replay>, Json(request): Json<Value>) -> Respo
         requests.push(request);
         index
     };
-    // Replay twice on one gateway. The test compares every actual request to
-    // the complete recorded body, independently of the production selector logic.
+    // Replay twice on one gateway to check that tool choice stays request-local.
     assert!(index < 4, "unexpected extra inference request");
     let response = &state.turns[index % 2]["response"];
     if response.get("sse").is_some() {
@@ -82,15 +81,35 @@ async fn search(State(state): State<Replay>, Query(query): Query<HashMap<String,
     }]}}))
 }
 
-fn assert_completion(body: &str, turns: &[Value], stream: bool) {
+fn assert_completion(body: &str, turns: &[Value], stream: bool, native_call: Option<&Value>) {
     // Both two-round recordings cost 326+430 input and 28+6 output tokens; the
     // public message reports that sum rather than the final round's usage.
-    let usage = json!({"input_tokens": 756, "output_tokens": 34});
+    let mut usage = json!({"input_tokens": 756, "output_tokens": 34});
+    if let Some(call) = native_call {
+        usage["server_tool_use"] = json!({"web_search_requests": 1});
+        let content = common::assembled_messages_content(body, stream);
+        let id = call["id"].as_str().unwrap();
+        assert_eq!(
+            common::shown_blocks(&content),
+            [
+                format!("server_tool_use srvtoolu_gw_{id}"),
+                format!("web_search_tool_result srvtoolu_gw_{id} 1 results"),
+                "text SEARCH_PROOF_雪".to_owned(),
+            ]
+        );
+        assert_eq!(content[0]["name"], "web_search");
+        assert_eq!(content[0]["input"], call["input"]);
+    }
     if !stream {
         let message: Value = serde_json::from_str(body).unwrap();
         let mut expected = turns[1]["response"]["body"].clone();
         expected["usage"] = usage;
-        assert_eq!(message, expected);
+        if native_call.is_some() {
+            assert_eq!(message["usage"], expected["usage"]);
+            assert_eq!(message["content"][2], expected["content"][0]);
+        } else {
+            assert_eq!(message, expected);
+        }
         assert_eq!(message["stop_reason"], "end_turn");
         assert!(message["content"].to_string().contains("SEARCH_PROOF_雪"));
         return;
@@ -211,11 +230,50 @@ fn cassette_model(kind: &str) -> &'static str {
     }
 }
 
+fn assert_tool_result(follow_up: &Value, client_tool: bool) -> &Value {
+    let history = follow_up["messages"].as_array().unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[1]["role"], "assistant");
+    assert_eq!(history[2]["role"], "user");
+    let call = history[1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["type"] == "tool_use")
+        .unwrap();
+    let result = &history[2]["content"][0];
+    assert_eq!(result["type"], "tool_result");
+    assert_eq!(result["tool_use_id"], call["id"]);
+    if !client_tool {
+        assert_eq!(result["is_error"], false);
+        let search: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        assert_eq!(search["query"], call["input"]["query"]);
+        assert_eq!(search["results"]["web"][0]["description"], "SEARCH_PROOF_雪");
+    }
+    call
+}
+
+fn assert_native_search_rounds(rounds: &[Value; 2], call: &Value, breakpoint: &Value) {
+    let tools = rounds.each_ref().map(|round| &round["tools"][0]);
+    assert_eq!(tools.map(|tool| tool.get("cache_control")), [Some(breakpoint); 2]);
+    assert_eq!(rounds[0]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(rounds[0]["tools"], rounds[1]["tools"]);
+    assert_eq!(tools[0]["name"], "web_search");
+    assert!(tools[0].get("type").is_none() && tools[0]["input_schema"].is_object());
+    assert_eq!(rounds[0]["tool_choice"]["type"], "tool");
+    assert_eq!(rounds[1]["tool_choice"]["type"], "auto");
+    assert_eq!(assert_tool_result(&rounds[1], false), call);
+}
+
 async fn replay(kind: &str, stream: bool) {
+    // The native case is a local gateway regression. Its upstream replays the
+    // named function's responses, which were recorded without a breakpoint.
+    let native_search = kind == "native";
+    let fixture = if native_search { "tool" } else { kind };
     let suffix = if stream { "streaming" } else { "nonstreaming" };
-    let model = cassette_model(kind);
+    let model = cassette_model(fixture);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "../agentic-server-core/tests/cassettes/messages/tool-choice/messages-{kind}-{model}-{suffix}.yaml"
+        "../agentic-server-core/tests/cassettes/messages/tool-choice/messages-{fixture}-{model}-{suffix}.yaml"
     ));
     let cassette: Value = serde_yml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let turns = Arc::new(cassette["turns"].as_array().unwrap().clone());
@@ -224,7 +282,7 @@ async fn replay(kind: &str, stream: bool) {
     let client_tool = kind == "client";
     assert_eq!(
         turns[0]["request"]["body"]["tool_choice"]["type"],
-        if client_tool { "tool" } else { kind }
+        if client_tool { "tool" } else { fixture }
     );
     assert_eq!(turns[1]["request"]["body"]["tool_choice"]["type"], "auto");
     let upstream = Replay {
@@ -253,11 +311,19 @@ async fn replay(kind: &str, stream: bool) {
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    let expected_requests: Vec<_> = turns.iter().map(|turn| turn["request"]["body"].clone()).collect();
+    let expected_requests = [&turns[0]["request"]["body"], &turns[1]["request"]["body"]];
+    let call = assert_tool_result(expected_requests[1], client_tool);
+    let mut request = expected_requests[0].clone();
+    if native_search {
+        request["tools"] = json!([{
+            "type": "web_search_20250305", "name": "web_search",
+            "cache_control": {"type": "ephemeral", "ttl": "1h"}
+        }]);
+    }
     for _ in 0..2 {
         let response = client
             .post(format!("{url}/v1/messages"))
-            .json(&expected_requests[0])
+            .json(&request)
             .send()
             .await
             .unwrap();
@@ -266,31 +332,19 @@ async fn replay(kind: &str, stream: bool) {
         if client_tool {
             continue_client_conversation(&client, &url, &body, &turns, stream).await;
         } else {
-            assert_completion(&body, &turns, stream);
+            assert_completion(&body, &turns, stream, native_search.then_some(call));
         }
     }
     {
         let actual = upstream.requests.lock().await;
         assert_eq!(actual.len(), 4);
         for rounds in actual.as_chunks::<2>().0 {
-            assert_eq!(
-                rounds.as_slice(),
-                expected_requests.as_slice(),
-                "complete provider requests must match the recording"
-            );
+            if native_search {
+                assert_native_search_rounds(rounds, call, &request["tools"][0]["cache_control"]);
+            } else {
+                assert_eq!(rounds.each_ref(), expected_requests, "full recorded provider requests");
+            }
         }
-    }
-    let history = expected_requests[1]["messages"].as_array().unwrap();
-    let call = history[1]["content"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|block| block["type"] == "tool_use")
-        .unwrap();
-    let result = &history[2]["content"][0];
-    assert_eq!(result["tool_use_id"], call["id"]);
-    if !client_tool {
-        assert_eq!(result["is_error"], false);
     }
     assert_eq!(
         *upstream.searches.lock().await,
@@ -310,6 +364,16 @@ async fn replay(kind: &str, stream: bool) {
     gateway.stop().await;
     provider.stop().await;
     context.storage_pool().unwrap().close().await;
+}
+
+#[tokio::test]
+async fn native_web_search_retains_cache_control_across_json_rounds() {
+    replay("native", false).await;
+}
+
+#[tokio::test]
+async fn native_web_search_retains_cache_control_across_sse_rounds() {
+    replay("native", true).await;
 }
 
 #[tokio::test]
