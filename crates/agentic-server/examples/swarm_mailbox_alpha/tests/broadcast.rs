@@ -6,8 +6,6 @@ use tokio::sync::Barrier;
 use super::*;
 use crate::store::MAX_PENDING_MESSAGES;
 
-const D: &str = "dddddddddddddddddddddddddddddddd";
-
 async fn three_workers(database: &Database) -> Router {
     let mut configuration = config(1);
     configuration.agents.push(AgentConfiguration {
@@ -112,7 +110,9 @@ async fn admission_is_atomic_and_full_queue_can_complete_with_reply() {
     .await
     .unwrap();
     let body = r#"{"content":"atomic broadcast"}"#;
-    assert_eq!(push(&app, "fanout", body).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let (status, error) = push(&app, "fanout", body).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(error, b"pending mailbox queue is full");
     assert_eq!(get_events(&app, 0).await.data.len(), 1);
     assert_eq!(
         call(&app, "POST", "deliveries/claim", D, None, "").await.0,

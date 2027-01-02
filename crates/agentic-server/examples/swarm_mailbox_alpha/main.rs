@@ -28,7 +28,7 @@ enum Error {
     Conflict,
     #[error("invalid request")]
     Invalid,
-    #[error("mailbox or review history is at capacity")]
+    #[error("pending mailbox queue is full")]
     Full,
     #[error("mailbox clock unavailable")]
     Clock(#[from] SystemTimeError),
@@ -139,7 +139,7 @@ impl Service {
                 },
             );
         }
-        let store = Store::open(database, &configuration.swarm, workers.values()).await?;
+        let store = Store::open(database, &configuration.swarm, &reviewer, &workers).await?;
         Ok(Self {
             swarm: configuration.swarm,
             reviewer,

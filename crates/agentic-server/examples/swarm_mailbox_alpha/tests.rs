@@ -15,6 +15,7 @@ use crate::{AgentConfiguration, Configuration, Service, router, serve};
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccc";
+const D: &str = "dddddddddddddddddddddddddddddddd";
 const READER: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
 
 fn config(generation: i64) -> Configuration {
@@ -309,4 +310,110 @@ async fn guarded_claim_does_not_lease_unrelated_work_or_skip_the_head() {
     assert_eq!(call(&app, "POST", &path, B, Some("ack"), &body).await.0, StatusCode::OK);
     let second: Delivery = parse(call(&app, "POST", &guarded, B, None, "").await, StatusCode::OK);
     assert_eq!(second.message.broadcast_id, Some(later.id));
+}
+
+#[tokio::test]
+async fn expired_receipt_remains_valid_only_until_reclaim() {
+    for reclaim in [false, true] {
+        let database = Database::new();
+        let app = router(Service::new(config(1), &database.url()).await.unwrap());
+        let message = send(&app, StatusCode::CREATED).await;
+        let first = claim(&app, B).await;
+        let pool = sqlx::SqlitePool::connect(&database.url()).await.unwrap();
+        sqlx::query("UPDATE mailbox_messages SET lease_until = 0 WHERE id = ?")
+            .bind(&message.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let path = format!("messages/{}/complete", message.id);
+        let mut body = format!(r#"{{"receipt":"{}","reply":"done"}}"#, first.receipt);
+        if reclaim {
+            let next = claim(&app, B).await;
+            assert_ne!(first.receipt, next.receipt);
+            assert_eq!(
+                call(&app, "POST", &path, B, Some("done"), &body).await.0,
+                StatusCode::CONFLICT
+            );
+            body = body.replace(&first.receipt, &next.receipt);
+        }
+        let complete = || call(&app, "POST", &path, B, Some("done"), &body);
+        let result: Completed = parse(complete().await, StatusCode::OK);
+        let replay: Completed = parse(complete().await, StatusCode::OK);
+        assert_eq!(result.reply_message_id, replay.reply_message_id);
+        assert_eq!(get_events(&app, 0).await.data.len(), if reclaim { 5 } else { 4 });
+        assert_eq!(claim(&app, A).await.message.id, result.reply_message_id.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn restart_requires_the_same_credentials_and_replacement_requires_fresh_ones() {
+    let database = Database::new();
+    let url = database.url();
+    Service::new(config(1), &url).await.unwrap();
+    for (generation, attempt, token) in [(2, "b2", B), (2, "b1", C), (1, "b1", C), (1, "b2", C)] {
+        let mut invalid = config(generation);
+        invalid.agents[1].attempt_id = attempt.into();
+        invalid.agents[1].token = token.into();
+        assert!(Service::new(invalid, &url).await.is_err());
+    }
+    // No failed configuration advanced the generation or consumed a new token.
+    Service::new(config(1), &url).await.unwrap();
+    Service::new(config(2), &url).await.unwrap();
+    Service::new(config(2), &url).await.unwrap();
+
+    let mut reused_token = config(3);
+    reused_token.agents[1].token = B.into();
+    assert!(Service::new(reused_token, &url).await.is_err());
+    let mut reused_attempt = config(3);
+    reused_attempt.agents[1].attempt_id = "b1".into();
+    reused_attempt.agents[1].token = D.into();
+    assert!(Service::new(reused_attempt, &url).await.is_err());
+    let mut reviewer = config(2);
+    reviewer.reviewer_token = B.into();
+    assert!(Service::new(reviewer, &url).await.is_err());
+}
+
+#[tokio::test]
+async fn concurrent_replacements_cannot_share_a_generation() {
+    let database = Database::new();
+    let url = database.url();
+    Service::new(config(1), &url).await.unwrap();
+    let mut other = config(2);
+    other.agents[1].token = D.into();
+    other.agents[1].attempt_id = "other".into();
+    let (first, second) = tokio::join!(Service::new(config(2), &url), Service::new(other, &url));
+    assert_ne!(first.is_ok(), second.is_ok());
+    let (winner, loser) = if first.is_ok() { (C, D) } else { (D, C) };
+    let app = router(first.or(second).unwrap());
+    let message = send(&app, StatusCode::CREATED).await;
+    assert_eq!(
+        call(&app, "POST", "deliveries/claim", loser, None, "").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(claim(&app, winner).await.message.id, message.id);
+}
+
+#[tokio::test]
+async fn missing_credential_history_cannot_silently_enroll_a_replacement() {
+    let database = Database::new();
+    let url = database.url();
+    let original = router(Service::new(config(1), &url).await.unwrap());
+    let message = send(&original, StatusCode::CREATED).await;
+    drop(original);
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    // Simulate the previous alpha schema, which recorded no token digests.
+    sqlx::query("DROP TABLE mailbox_credentials")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for generation in [1, 2] {
+        let error = Service::new(config(generation), &url).await.err().unwrap();
+        assert!(error.to_string().contains("missing worker credential history"));
+    }
+    let pending: String = sqlx::query_scalar("SELECT id FROM mailbox_messages WHERE settled = 0")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pending, message.id);
 }

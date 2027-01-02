@@ -32,6 +32,18 @@ CREATE TABLE IF NOT EXISTS mailbox_agents (
     attempt_id TEXT NOT NULL,
     generation INTEGER NOT NULL
 );
+-- A reviewer has no worker identity. Keep retired digests so a later generation
+-- cannot accidentally give an old bearer token access to another identity.
+CREATE TABLE IF NOT EXISTS mailbox_credentials (
+    token_digest BLOB NOT NULL PRIMARY KEY,
+    agent_id TEXT REFERENCES mailbox_agents(id),
+    attempt_id TEXT,
+    generation INTEGER,
+    CHECK ((agent_id IS NULL AND attempt_id IS NULL AND generation IS NULL)
+        OR (agent_id IS NOT NULL AND attempt_id IS NOT NULL AND generation IS NOT NULL)),
+    UNIQUE(agent_id, generation),
+    UNIQUE(agent_id, attempt_id)
+);
 CREATE INDEX IF NOT EXISTS mailbox_pending ON mailbox_messages(sequence) WHERE settled = 0;
 CREATE TABLE IF NOT EXISTS mailbox_broadcasts (
     id TEXT PRIMARY KEY,

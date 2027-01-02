@@ -26,10 +26,13 @@ leasing that message or skipping ahead. Omit the parameter to accept any message
 Send, broadcast, and complete require an `Idempotency-Key` header. Repeating an identical send returns the original message
 ID (200 instead of 201); reusing its key with different content or a different recipient returns 409. Repeating a
 settled completion with the same key, delivery receipt and reply returns the original reply ID to the current
-recipient, even after a worker replacement. Replay writes no new events. Pending work requires a live lease from
-the current attempt. Repeated claims by that attempt return its receipt until the 30-second lease expires.
-Expiration or replacement makes the message available with a fresh receipt. A valid optional reply, completion and review events commit in one SQLite transaction. GET never
-changes delivery state. The single-writer transaction allocates cursor positions in committed order. No pruning is
+recipient, even after a worker replacement. Replay writes no new events.
+
+Repeated claims by the current attempt return the same receipt for 30 seconds. After expiry, the current
+attempt can still complete with that receipt until a new claim replaces it.
+After reclaim or worker replacement, the old receipt returns 409 for pending work.
+A valid optional reply, completion and review events commit in one SQLite transaction.
+GET never changes delivery state. The single-writer transaction allocates cursor positions in committed order. No pruning is
 implemented, so current cursors are valid for the lifetime of this database. This slice does not guarantee exactly
 once worker execution or atomicity with effects outside the broker.
 
@@ -92,12 +95,17 @@ queries `GET /events` with the separate reviewer credential. Run the executable 
 The example accepts 2 to 64 worker identities. The full-swarm test holds 63 recipient leases at once,
 retries each completion concurrently and checks every reply and event page.
 
-The same swarm and membership may reopen a database. To replace a worker, bootstrap the broker with that worker's
-new token, attempt ID and greater generation. These changes take effect transactionally; an old server process
-sharing this same SQLite database cannot mutate state for an old generation. This is local alpha authentication, not
-dynamic registration or multi-tenant security. Use a new database to change membership. The example limits request
-and message sizes, per-swarm pending count and page size; the message and event history have no retention policy. Database files may
-contain plaintext message content: keep the directory private.
+To reopen the same swarm, keep each worker's token, attempt ID and generation unchanged. To replace a worker,
+use a fresh token, an attempt ID never used by that worker and a greater generation. The broker records token
+digests and rejects reuse across attempts, workers or roles. Registration is transactional. A broker sharing
+this SQLite database cannot mutate state for a replaced generation.
+
+Earlier alpha databases lack token history. Before upgrading, drain pending work with the old broker, stop it
+and keep its database for reference. Start the new broker with a fresh database. Do not mix broker versions.
+
+Authentication is local to the alpha broker. Use a new database to change membership. The example limits request
+and message sizes, the number of pending messages per swarm and the page size. Message and event history have
+no retention policy. Keep the directory private because database files may contain plaintext messages.
 
 Not included: shared PostgreSQL and Kubernetes deployment, agent registration/controller lifecycle, tenant auth
 and policy, retention, tool registration and the CLI adapter, cross-harness transport tests, or Conversations item

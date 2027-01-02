@@ -2,7 +2,10 @@
 //! event positions reflect commit visibility, never just ID allocation order.
 mod broadcast;
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use agentic_core::types::swarm_alpha::{
     Complete, Completed, Delivery, Event, EventKind, EventPage, Message, SendMessage,
@@ -156,11 +159,51 @@ async fn enqueue(
     })
 }
 
+// A token can only reopen its original identity. The unique constraints also
+// prevent a new token from taking over an existing generation or attempt.
+async fn register_credential(
+    tx: &mut Transaction<'_, Sqlite>,
+    digest: &[u8; 32],
+    worker: Option<&Identity>,
+) -> anyhow::Result<()> {
+    let agent = worker.map(|w| w.agent.as_str());
+    let attempt = worker.map(|w| w.attempt.as_str());
+    let generation = worker.map(|w| w.generation);
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM mailbox_credentials
+         WHERE token_digest = ? AND agent_id IS ? AND attempt_id IS ? AND generation IS ?)",
+    )
+    .bind(digest.as_slice())
+    .bind(agent)
+    .bind(attempt)
+    .bind(generation)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !known {
+        let inserted = sqlx::query(
+            "INSERT INTO mailbox_credentials (token_digest, agent_id, attempt_id, generation)
+             VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(digest.as_slice())
+        .bind(agent)
+        .bind(attempt)
+        .bind(generation)
+        .execute(&mut **tx)
+        .await?;
+        if inserted.rows_affected() == 0 {
+            anyhow::ensure!(worker.is_some(), "reviewer token was previously assigned to a worker");
+            anyhow::bail!("worker replacement requires a fresh token, a fresh attempt ID and a higher generation");
+        }
+    }
+    Ok(())
+}
+
 impl Store {
-    pub async fn open<'a>(
+    pub async fn open(
         database: &str,
         swarm: &str,
-        workers: impl Iterator<Item = &'a Identity>,
+        reviewer: &[u8; 32],
+        workers: &HashMap<[u8; 32], Identity>,
     ) -> anyhow::Result<Self> {
         use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
         use std::{str::FromStr, time::Duration};
@@ -173,8 +216,8 @@ impl Store {
             .max_connections(4)
             .connect_with(options)
             .await?;
-        sqlx::raw_sql(include_str!("schema.sql")).execute(&pool).await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::raw_sql(include_str!("schema.sql")).execute(&mut *tx).await?;
         let scope: Option<String> = sqlx::query_scalar("SELECT swarm FROM mailbox_scope")
             .fetch_optional(&mut *tx)
             .await?;
@@ -189,9 +232,18 @@ impl Store {
         let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mailbox_agents")
             .fetch_one(&mut *tx)
             .await?;
-        let mut configured = 0;
-        for worker in workers {
-            configured += 1;
+        // Older alpha databases did not record which tokens owned their attempts.
+        let unbound: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM mailbox_agents a WHERE NOT EXISTS (
+                SELECT 1 FROM mailbox_credentials c WHERE c.agent_id = a.id
+                AND c.generation = a.generation AND c.attempt_id = a.attempt_id))",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(!unbound, "missing worker credential history, use a new alpha database");
+        register_credential(&mut tx, reviewer, None).await?;
+        let configured = i64::try_from(workers.len())?;
+        for (digest, worker) in workers {
             let inserted = sqlx::query(
                 "INSERT INTO mailbox_agents (id, attempt_id, generation) VALUES (?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET attempt_id = excluded.attempt_id, generation = excluded.generation
@@ -204,6 +256,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             anyhow::ensure!(inserted.rows_affected() == 1, "worker attempt configuration is stale");
+            register_credential(&mut tx, digest, Some(worker)).await?;
         }
         let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mailbox_agents")
             .fetch_one(&mut *tx)
@@ -309,7 +362,6 @@ impl Store {
             return Err(Error::Conflict);
         }
         // The current recipient may recover a committed result across replacement.
-        // Only a live lease from the current attempt can change pending work.
         if row.settled {
             if row.complete_key.as_deref() != Some(key) || row.completion_reply != input.reply {
                 return Err(Error::Conflict);
@@ -319,11 +371,9 @@ impl Store {
                 reply_message_id: row.reply_id,
             });
         }
-        let now = timestamp()?;
-        if row.attempt.as_deref() != Some(&worker.attempt)
-            || row.delivery_generation != Some(worker.generation)
-            || row.lease_until.is_none_or(|until| until <= now)
-        {
+        // Expiry permits reclaim. Only a new claim (which changes the receipt
+        // under this same write lock) or worker replacement fences pending work.
+        if row.attempt.as_deref() != Some(&worker.attempt) || row.delivery_generation != Some(worker.generation) {
             return Err(Error::Conflict);
         }
         // The replacement reply is net-zero for the pending limit; do both in this transaction.
