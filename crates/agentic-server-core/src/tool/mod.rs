@@ -39,10 +39,7 @@ pub(crate) use function::{McpDiscoveryState, SelectedNames};
 pub use handler::{
     GatewayExecutor, GatewayToolEventPlan, ToolChoiceSelector, ToolError, ToolHandler, ToolOutput, ToolOutputStatus,
 };
-pub use mcp::{
-    McpApprovalError, McpClient, McpClientPool, McpDiscoveredHandler, McpError, McpHandler, McpOperation,
-    McpServerEntry,
-};
+pub use mcp::{McpApprovalError, McpClient, McpDiscoveredHandler, McpError, McpHandler, McpOperation, McpServerEntry};
 pub use ownership::{GatewayBinding, ToolOwnership};
 pub use registry::{GatewayDispatchResult, ToolEntry, ToolRegistry, ToolType};
 pub use shell::ShellHandler;

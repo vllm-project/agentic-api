@@ -9,7 +9,7 @@ use super::file_search::handler::{FileSearchExecutor, FileSearchHandler};
 use super::mcp::approval::MCP_APPROVAL_SCOPE;
 use super::mcp::handler::McpServerToolSet;
 use super::mcp::pool::{allowed_hosts_from_env, server_entry_from_param};
-use super::mcp::{McpClient, McpClientPool, McpDiscoveredHandler, McpHandler, McpServerEntry};
+use super::mcp::{McpDiscoveredHandler, McpHandler, McpServerConnection};
 use super::normalize::code_interpreter_unavailable_error;
 use super::web_fetch::{WebFetchExecutor, WebFetchHandler};
 use super::web_search::{WebSearchExecutor, WebSearchHandler};
@@ -57,8 +57,7 @@ impl From<Arc<WebSearchExecutor>> for GatewayExecutorRegistration {
 #[derive(Clone, Default)]
 pub struct GatewayExecutors {
     mcp: HashMap<String, Vec<McpDiscoveredHandler>>,
-    mcp_configs: HashMap<String, McpServerEntry>,
-    mcp_clients: Arc<RwLock<HashMap<String, Arc<McpClient>>>>,
+    mcp_configured: HashMap<String, Arc<McpServerConnection>>,
     mcp_discovered: Arc<RwLock<HashMap<String, Vec<McpDiscoveredHandler>>>>,
     mcp_allowed_hosts: Vec<String>,
     web_search: Option<Arc<WebSearchExecutor>>,
@@ -103,8 +102,16 @@ impl GatewayExecutors {
             include_file_search_results: false,
             mcp_approvals: false,
             mcp: HashMap::new(),
-            mcp_configs: config.mcp_servers.clone(),
-            mcp_clients: Arc::new(RwLock::new(HashMap::new())),
+            mcp_configured: config
+                .mcp_servers
+                .iter()
+                .map(|(label, entry)| {
+                    (
+                        label.clone(),
+                        Arc::new(McpServerConnection::configured(label.clone(), entry.clone())),
+                    )
+                })
+                .collect(),
             mcp_discovered: Arc::new(RwLock::new(HashMap::new())),
             mcp_allowed_hosts: if config.mcp_allowed_hosts.is_empty() {
                 allowed_hosts_from_env()
@@ -249,9 +256,10 @@ impl GatewayExecutors {
             let ResponsesTool::Mcp(param) = tool else {
                 continue;
             };
-            let Some(entry) = self.mcp_configs.get(param.server_label.trim()) else {
+            let Some(server) = self.mcp_configured.get(param.server_label.trim()) else {
                 continue;
             };
+            let entry = server.entry();
             if param.defer_loading.is_none() {
                 param.defer_loading = entry.defer_loading();
             }
@@ -304,7 +312,7 @@ impl GatewayExecutors {
             ));
         }
         let configured_handlers = self.mcp.get(server_label);
-        let configured_server = self.mcp_configs.contains_key(server_label);
+        let configured_server = self.mcp_configured.contains_key(server_label);
         // Request validation ran the declaration's own checks already; a caller that builds a registry directly
         // reaches discovery without it.
         McpHandler::spec_from_param(param).validate(param)?;
@@ -341,12 +349,15 @@ impl GatewayExecutors {
             });
         }
 
-        let Some((_, entry)) = server_entry_from_param(param, &self.mcp_allowed_hosts) else {
+        let Some((label, entry)) = server_entry_from_param(param, &self.mcp_allowed_hosts) else {
             return Err(ToolError::Config(format!(
                 "MCP server '{server_label}' has no valid request-declared configuration"
             )));
         };
-        let handler = Arc::new(McpHandler::deferred(entry, false).with_result_format(param.result_format));
+        let handler = Arc::new(
+            McpHandler::deferred(Arc::new(McpServerConnection::declared(label, entry)))
+                .with_result_format(param.result_format),
+        );
         let tool_set = McpHandler::discover_tools(param, &handler, param.allowed_tools.as_deref(), listing).await?;
         let discovered_handlers = tool_set.discovered_handlers;
         self.mcp.insert(server_label.to_owned(), discovered_handlers.clone());
@@ -373,46 +384,21 @@ impl GatewayExecutors {
                 None => McpHandler::server_tool_set_from_handlers(label, handlers),
             });
         }
-        let entry = self
-            .mcp_configs
+        let server = self
+            .mcp_configured
             .get(label)
-            .cloned()
             .ok_or_else(|| ToolError::Config(format!("configured MCP server '{label}' is missing")))?;
-        if listing.is_some() || !param.discovered_tools.is_empty() {
-            let handler = Arc::new(McpHandler::deferred(entry.clone(), true).with_result_format(param.result_format));
-            return McpHandler::discover_tools(param, &handler, entry.allowed_tools(), listing).await;
-        }
-        let cached_client = self.mcp_clients.read().await.get(label).cloned();
-        let client = if let Some(client) = cached_client {
-            client
-        } else {
-            let pool = McpClientPool::from_config(HashMap::from([(label.to_owned(), entry.clone())])).await;
-            let client = pool.get(label).cloned().ok_or_else(|| {
-                ToolError::Execution(format!(
-                    "configured MCP server '{label}' failed to connect: {}",
-                    pool.connection_error(label).unwrap_or("unknown connection error")
-                ))
-            })?;
-            self.mcp_clients
-                .write()
-                .await
-                .insert(label.to_owned(), Arc::clone(&client));
-            client
-        };
-        let handler = Arc::new(McpHandler::tool_call(client).with_result_format(param.result_format));
-        let tool_set = McpHandler::discover_tools(param, &handler, entry.allowed_tools(), None).await?;
-        let handlers = tool_set.discovered_handlers;
+        let restored = listing.is_some() || !param.discovered_tools.is_empty();
+        let handler = Arc::new(McpHandler::deferred(Arc::clone(server)).with_result_format(param.result_format));
+        let tool_set = McpHandler::discover_tools(param, &handler, server.entry().allowed_tools(), listing).await?;
         // An empty listing may be a server still starting up; rediscover it next time.
-        if !handlers.is_empty() {
+        if !restored && !tool_set.discovered_handlers.is_empty() {
             self.mcp_discovered
                 .write()
                 .await
-                .insert(label.to_owned(), handlers.clone());
+                .insert(label.to_owned(), tool_set.discovered_handlers.clone());
         }
-        Ok(McpServerToolSet {
-            discovered_handlers: handlers,
-            ..tool_set
-        })
+        Ok(tool_set)
     }
 }
 
@@ -444,8 +430,7 @@ impl std::fmt::Debug for GatewayExecutors {
         let mut debug = f.debug_struct("GatewayExecutors");
         debug
             .field("mcp_server_handlers", &self.mcp.len())
-            .field("mcp_server_configs", &self.mcp_configs.len())
-            .field("mcp_clients", &Arc::strong_count(&self.mcp_clients))
+            .field("mcp_configured", &self.mcp_configured.len())
             .field("mcp_discovered", &Arc::strong_count(&self.mcp_discovered))
             .field("mcp_allowed_hosts", &self.mcp_allowed_hosts)
             .field("web_search", &self.web_search.is_some())

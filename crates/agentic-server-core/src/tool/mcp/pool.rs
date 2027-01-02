@@ -1,10 +1,9 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-use super::client::McpClient;
+use super::client::{McpClient, McpError};
 use crate::types::tools::McpToolParam;
 use crate::utils::{parse_comma_list, trim_non_empty};
 
@@ -78,87 +77,23 @@ impl McpServerEntry {
             Self::Http { defer_loading, .. } | Self::Stdio { defer_loading, .. } => *defer_loading,
         }
     }
-}
 
-#[derive(Default)]
-pub struct McpClientPool {
-    clients: HashMap<String, Arc<McpClient>>,
-    connection_errors: HashMap<String, String>,
-}
-
-impl McpClientPool {
-    pub async fn from_params_with_allowed_hosts(params: &[McpToolParam], allowed_hosts: &[String]) -> Self {
-        let servers: HashMap<String, McpServerEntry> = params
-            .iter()
-            .filter_map(|param| server_entry_from_param(param, allowed_hosts))
-            .collect();
-        Self::from_request_entries(servers).await
-    }
-
-    /// Connect validated request-declared servers without trace context or baggage.
-    pub(crate) async fn from_request_entries(servers: HashMap<String, McpServerEntry>) -> Self {
-        Self::connect_all(servers, false).await
-    }
-
-    /// Connect the servers an operator configured. They are trusted with the
-    /// caller's trace context and baggage.
-    pub async fn from_config(servers: HashMap<String, McpServerEntry>) -> Self {
-        Self::connect_all(servers, true).await
-    }
-
-    async fn connect_all(servers: HashMap<String, McpServerEntry>, propagate_trace_context: bool) -> Self {
-        let mut clients = HashMap::with_capacity(servers.len());
-        let mut connection_errors = HashMap::new();
-
-        for (server_label, entry) in servers {
-            let result = match entry {
-                McpServerEntry::Http { url, headers, .. } => McpClient::connect(&url, headers).await,
-                McpServerEntry::Stdio {
-                    command,
-                    args,
-                    env,
-                    cwd,
-                    ..
-                } => McpClient::connect_stdio(&command, &args, env.as_ref(), cwd.as_deref()).await,
-            };
-
-            let result = result.map(|client| {
-                if propagate_trace_context {
-                    client.with_trace_context_propagation()
-                } else {
-                    client
-                }
-            });
-            match result {
-                Ok(client) => {
-                    clients.insert(server_label, Arc::new(client));
-                }
-                Err(error) => {
-                    let error_message = error.to_string();
-                    tracing::warn!(
-                        server_label = %server_label,
-                        error = %error_message,
-                        "failed to connect MCP server from config"
-                    );
-                    connection_errors.insert(server_label, error_message);
-                }
-            }
-        }
-
-        Self {
-            clients,
-            connection_errors,
-        }
-    }
-
-    #[must_use]
-    pub fn get(&self, server_label: &str) -> Option<&Arc<McpClient>> {
-        self.clients.get(server_label)
-    }
-
-    #[must_use]
-    pub fn connection_error(&self, server_label: &str) -> Option<&str> {
-        self.connection_errors.get(server_label).map(String::as_str)
+    pub(super) async fn connect(&self, propagate_trace_context: bool) -> Result<McpClient, McpError> {
+        let client = match self {
+            Self::Http { url, headers, .. } => McpClient::connect(url, headers.clone()).await?,
+            Self::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+                ..
+            } => McpClient::connect_stdio(command, args, env.as_ref(), cwd.as_deref()).await?,
+        };
+        Ok(if propagate_trace_context {
+            client.with_trace_context_propagation()
+        } else {
+            client
+        })
     }
 }
 
