@@ -96,6 +96,8 @@ RECORDED_HEADERS = {
     "user-agent",
     "accept",
     "x-run-id",
+    "anthropic-beta",
+    "anthropic-version",
     "openai-beta",
     "idempotency-key",
 }

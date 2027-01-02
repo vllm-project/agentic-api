@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -43,6 +44,33 @@ def wait_for_gateway(client, url, process, log):
             pass
         time.sleep(0.1)
     raise RuntimeError(log.read_text())
+
+
+@contextmanager
+def local_search(searches):
+    class Search(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            assert self.path.startswith("/v1/search?")
+            searches.append(self.path)
+            body = json.dumps(SEARCH_RESULT, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    search = ThreadingHTTPServer(("127.0.0.1", 0), Search)
+    thread = threading.Thread(target=search.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{search.server_port}"
+    finally:
+        search.shutdown()
+        search.server_close()
+        thread.join()
 
 
 def run_client_tool(url, request):
@@ -87,25 +115,7 @@ def run_client_tool(url, request):
 
 def record(binary, upstream, model, output, kind, stream, client_tool=False):
     searches = []
-
-    class Search(BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-        def do_GET(self):
-            assert self.path.startswith("/v1/search?")
-            searches.append(self.path)
-            body = json.dumps(SEARCH_RESULT, ensure_ascii=False).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    search = ThreadingHTTPServer(("127.0.0.1", 0), Search)
-    thread = threading.Thread(target=search.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with local_search(searches) as search_url:
         with tempfile.TemporaryDirectory(prefix="messages-choice-") as directory:
             proxy_port, gateway_port = free_port(), free_port()
             while gateway_port == proxy_port:
@@ -113,7 +123,7 @@ def record(binary, upstream, model, output, kind, stream, client_tool=False):
             proxy = _start_proxy(output, upstream, proxy_port)
             try:
                 env = dict(os.environ, AGENTIC_API_HOME=directory, YOU_API_KEY="local-test-key",
-                           YOU_API_BASE_URL=f"http://127.0.0.1:{search.server_port}", RUST_LOG="error")
+                           YOU_API_BASE_URL=search_url, RUST_LOG="error")
                 for key in list(env):
                     if key.startswith(("OIDC_", "DATABASE_", "MESSAGES_GATEWAY_")) or key == "OPENAI_API_KEY":
                         env.pop(key)
@@ -176,10 +186,6 @@ def record(binary, upstream, model, output, kind, stream, client_tool=False):
             expected_choice["name"] = "web_search"
         assert turns[1]["request"]["body"]["tool_choice"] == expected_choice
         print(f"Validated {output.name}: two provider requests, {len(searches)} gateway searches, completed answer.")
-    finally:
-        search.shutdown()
-        search.server_close()
-        thread.join()
 
 
 def main():

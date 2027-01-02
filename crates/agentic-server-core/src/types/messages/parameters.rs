@@ -215,6 +215,7 @@ pub enum ContextEdit {
 #[serde(untagged)]
 pub enum ThinkingKeep {
     All(KeepAll),
+    AllTurns(AllThinkingTurns),
     Recent(ThinkingTurns),
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,6 +223,15 @@ pub enum ThinkingKeep {
 #[serde(rename_all = "snake_case")]
 pub enum KeepAll {
     All,
+}
+
+/// The object spelling of `keep: "all"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AllThinkingTurns {
+    #[serde(rename = "type")]
+    pub kind: KeepAll,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

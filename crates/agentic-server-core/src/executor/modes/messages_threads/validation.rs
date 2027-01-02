@@ -51,7 +51,7 @@ pub(super) fn validate_request(request: &MessagesRequest, betas: &[String]) -> R
                 matches!(
                     edit,
                     ContextEdit::ClearThinking {
-                        keep: Some(ThinkingKeep::All(_)),
+                        keep: Some(ThinkingKeep::All(_) | ThinkingKeep::AllTurns(_)),
                         ..
                     }
                 )

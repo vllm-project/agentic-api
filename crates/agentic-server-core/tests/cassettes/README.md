@@ -799,6 +799,31 @@ checks owner isolation and rejection of an already-consumed parent without extra
 Messages does not write Responses, items, or conversations. No provider is contacted during replay.
 Pass `--database-url` with an isolated PostgreSQL database to exercise the live recording flow on PostgreSQL too.
 
+### Messages keep-all tool loop and thread continuation (Anthropic)
+
+`record_messages_threads.py --anthropic-keep-all` records one JSON scenario. The gateway creates a thread with
+`clear_thinking_20251015.keep` set to `{"type":"all"}`. After a restart the client sends only the matching
+`client_echo` result as new input. The gateway then executes `web_search` against the local search fixture and
+returns the answer. The proxy captures three stateless Anthropic requests, including both `tool_result` blocks.
+The thread checkpoint and restart are gateway behavior. Only the context-management beta goes upstream.
+
+For a live recording, install `recorder-requirements.txt`, supply `ANTHROPIC_API_KEY` through the environment and
+set `ANTHROPIC_MODEL` to a model supporting adaptive thinking and context editing. This makes billable requests.
+Run from the repository root:
+
+```bash
+cargo build --locked -p agentic-server --bin agentic-server
+python crates/agentic-server-core/tests/cassettes/record_messages_threads.py \
+  --binary target/debug/agentic-server --anthropic-keep-all --model "$ANTHROPIC_MODEL"
+cargo test --locked -p agentic-server --test messages_threads_cassette_test \
+  recorded_keep_all_continues_through_gateway_search -- --ignored --exact
+```
+
+The recorder requires a thinking or redacted thinking block before a tool result, matching call IDs, one local
+search and the search token in the answer. Review both `messages/threads/messages-thread-keep-all-anthropic-nonstreaming`
+files for sensitive data before committing the upstream YAML and public JSON together. Remove the test's
+`#[ignore]` with that pair so normal CI runs the offline replay.
+
 ### Text-only (OpenAI)
 
 ```bash
