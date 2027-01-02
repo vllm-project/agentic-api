@@ -22,7 +22,7 @@ HISTORY_STORE_MODULES = (STORAGE + "response", STORAGE + "conversation", STORAGE
 HISTORY_CODEC_MODULES = HISTORY_STORE_MODULES + tuple(
     STORAGE + name for name in ("models/response", "models/conversation", "models/item", "models/agent_session", "models/agent_session_request")
 )
-TENANT_OWNER = CORE + "types/conversations.rs"
+TENANT_OWNER = CORE + "types/tenant.rs"
 RUST_BACKUP = re.compile(r"\.rs(?:\.(?:bak[0-9]*|orig|rej)|~)$")
 
 

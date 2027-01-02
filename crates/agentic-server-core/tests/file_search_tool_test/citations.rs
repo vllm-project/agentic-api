@@ -140,7 +140,11 @@ async fn citation_fixtures_survive_json_sse_storage_and_continuation() {
                         .collect();
                     assert_eq!(deltas, case.deltas.concat(), "{} delta reconstruction", case.name);
                 }
-                let mut stored = ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+                let mut stored = ctx
+                    .resp_handler
+                    .get_snapshot("default_tenant", &response.id)
+                    .await
+                    .unwrap();
                 assert!(!serde_json::to_value(&stored.output).unwrap()[0]["results"].is_null());
                 stored.apply_include(if include_results {
                     &[ItemInclude::FileSearchCallResults]
@@ -200,7 +204,11 @@ async fn native_upstream_citations_survive_without_gateway_file_search() {
             let (response, events) = collect(ExecuteRequest::new(request, Arc::clone(&ctx)).run().await.unwrap()).await;
             let output = serde_json::to_value(&response.output).unwrap();
             assert_eq!(output, native["response"]["output"]);
-            let stored = ctx.resp_handler.get_snapshot(&response.id).await.unwrap();
+            let stored = ctx
+                .resp_handler
+                .get_snapshot("default_tenant", &response.id)
+                .await
+                .unwrap();
             assert_eq!(serde_json::to_value(stored.output).unwrap(), output);
             if streaming {
                 let parts: Vec<_> = events

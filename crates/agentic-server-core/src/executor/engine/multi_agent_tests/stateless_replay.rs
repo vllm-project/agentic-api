@@ -62,7 +62,12 @@ async fn attributed_continuation_preserves_resolved_single_agent_history() {
             })));
             let completed = response(continuation, exec.clone()).await;
             assert_eq!(completed.status, "completed");
-            assert!(exec.resp_handler.get_snapshot(&completed.id).await.is_err());
+            assert!(
+                exec.resp_handler
+                    .get_snapshot("default_tenant", &completed.id)
+                    .await
+                    .is_err()
+            );
             server.abort();
         }
     }
@@ -84,7 +89,12 @@ async fn complete_history_runs_without_a_synthetic_checkpoint() {
                     .iter()
                     .any(|item| matches!(item, OutputItem::Compaction(_)))
             );
-            assert!(exec.resp_handler.get_snapshot(&completed.id).await.is_err());
+            assert!(
+                exec.resp_handler
+                    .get_snapshot("default_tenant", &completed.id)
+                    .await
+                    .is_err()
+            );
             history.extend(completed.output.into_iter().map(InOutItem::Output));
             history.push(deserialize_from_value(json!({"role":"user","content":"continue"})).unwrap());
             let ctx = rehydrate(request.clone(), &exec, None).await.unwrap();
@@ -192,13 +202,19 @@ async fn recorded_client_authored_agent_message_is_accepted() {
                     .iter()
                     .any(|item| matches!(item, OutputItem::Compaction(_)))
             );
-            assert!(exec.resp_handler.get_snapshot(&result.id).await.is_err());
+            assert!(
+                exec.resp_handler
+                    .get_snapshot("default_tenant", &result.id)
+                    .await
+                    .is_err()
+            );
             server.abort();
         }
     }
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn stateless_partial_namespace_discovery_reaches_forked_children() {
     let loaded: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -236,7 +252,12 @@ async fn stateless_partial_namespace_discovery_reaches_forked_children() {
         for _ in 0..3 {
             request.input = ResponsesInput::Items(history.clone());
             let completed = response(request.clone(), exec.clone()).await;
-            assert!(exec.resp_handler.get_snapshot(&completed.id).await.is_err());
+            assert!(
+                exec.resp_handler
+                    .get_snapshot("default_tenant", &completed.id)
+                    .await
+                    .is_err()
+            );
             let mut outputs = Vec::new();
             for item in &completed.output {
                 let output = match item {

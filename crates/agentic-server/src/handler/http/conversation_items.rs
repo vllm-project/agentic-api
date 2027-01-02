@@ -1,17 +1,20 @@
 //! HTTP transport for conversation item CRUD.
 
+use axum::Extension;
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use agentic_core::types::CreateItemRequest;
 use agentic_core::types::io::ItemInclude;
 #[cfg(feature = "openapi")]
 use agentic_core::types::{ConversationResponse, InOutItem, ListItemsResponse};
-use agentic_core::types::{CreateItemRequest, DEFAULT_TENANT_ID};
 
 use super::super::common::{error_response, executor_error_response, read_json};
+use super::super::tenant::tenant_for;
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
+use crate::auth::AuthenticatedPrincipal;
 
 #[cfg_attr(feature = "openapi", utoipa::path(
     post,
@@ -30,6 +33,7 @@ use crate::app::AppState;
 ))]
 pub async fn create_item(State(state): State<AppState>, Path(conversation_id): Path<String>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let tenant = tenant_for(parts.extensions.get());
     let request: CreateItemRequest = match read_json(body, state.max_request_body_size).await {
         Ok(request) => request,
         Err(error) => return error,
@@ -38,7 +42,7 @@ pub async fn create_item(State(state): State<AppState>, Path(conversation_id): P
     match state
         .exec_ctx
         .conv_handler
-        .create_items(DEFAULT_TENANT_ID, &conversation_id, request.items)
+        .create_items(&tenant, &conversation_id, request.items)
         .await
     {
         Ok(response) => IncludeQuery::parse(parts.uri.query()).response(response),
@@ -63,8 +67,10 @@ pub async fn create_item(State(state): State<AppState>, Path(conversation_id): P
 pub async fn list_items(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
     RawQuery(raw): RawQuery,
 ) -> Response {
+    let tenant = tenant_for(principal.as_deref());
     let query = match ListItemsQuery::parse(raw.as_deref()) {
         Ok(query) => query,
         Err(error) => return *error,
@@ -92,7 +98,7 @@ pub async fn list_items(
     match state
         .exec_ctx
         .conv_handler
-        .list_items(DEFAULT_TENANT_ID, &conversation_id, query.page())
+        .list_items(&tenant, &conversation_id, query.page())
         .await
     {
         Ok(response) => IncludeQuery::from(query.include).response(response),
@@ -117,12 +123,14 @@ pub async fn list_items(
 pub async fn retrieve_item(
     State(state): State<AppState>,
     Path((conversation_id, item_id)): Path<(String, String)>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
     RawQuery(query): RawQuery,
 ) -> Response {
+    let tenant = tenant_for(principal.as_deref());
     match state
         .exec_ctx
         .conv_handler
-        .retrieve_item(DEFAULT_TENANT_ID, &conversation_id, &item_id)
+        .retrieve_item(&tenant, &conversation_id, &item_id)
         .await
     {
         Ok(response) => IncludeQuery::parse(query.as_deref()).response(response),
@@ -147,11 +155,13 @@ pub async fn retrieve_item(
 pub async fn delete_item(
     State(state): State<AppState>,
     Path((conversation_id, item_id)): Path<(String, String)>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
 ) -> Response {
+    let tenant = tenant_for(principal.as_deref());
     match state
         .exec_ctx
         .conv_handler
-        .delete_item(DEFAULT_TENANT_ID, &conversation_id, &item_id)
+        .delete_item(&tenant, &conversation_id, &item_id)
         .await
     {
         Ok(conversation) => axum::Json(conversation).into_response(),

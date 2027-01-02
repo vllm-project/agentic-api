@@ -2170,7 +2170,7 @@ async fn multi_agent_stores_the_hosted_pair_once() {
     .expect("request");
     run(payload, Arc::clone(&context)).await;
     let items = conversations
-        .rehydrate(&conversation.id)
+        .rehydrate("default_tenant", &conversation.id)
         .await
         .expect("conversation items");
     let kinds: Vec<_> = items

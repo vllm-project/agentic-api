@@ -309,6 +309,7 @@ impl WsMultiplexer {
         let state = Arc::clone(&self.state);
         let upstream_headers = self.upstream_headers.clone();
         let principal = self.principal.clone();
+        let tenant = crate::handler::tenant::tenant_for(principal.as_deref());
         let outbound_tx = self.outbound_tx.clone();
         let stream_id = work.stream_id().cloned();
         let input_bytes = work.input_bytes();
@@ -332,6 +333,7 @@ impl WsMultiplexer {
                         *request,
                         RequestExecution {
                             state: &state,
+                            tenant,
                             upstream_headers,
                             outbound_tx: &outbound_tx,
                             disposal: &disposal,

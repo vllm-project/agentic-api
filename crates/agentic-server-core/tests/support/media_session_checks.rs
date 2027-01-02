@@ -118,9 +118,9 @@ async fn combined_media_text_compaction_promotes_and_restores_canonical_image_hi
         );
         assert!(!requests[2]["input"].to_string().contains(&old_answer));
     }
-    assert!(store.get(&first.id).await.unwrap_err().is_not_found());
+    assert!(store.get("default_tenant", &first.id).await.unwrap_err().is_not_found());
     let durable = ResponsesInput::from(InOutItem::into_input_items(
-        store.rehydrate(&second.id).await.unwrap().1,
+        store.rehydrate("default_tenant", &second.id).await.unwrap().1,
     ));
     // Automatic compaction carries retained media inside its checkpoint. Inspect the existing model projection
     // to verify the image survives storage without requiring a duplicate top-level user message.

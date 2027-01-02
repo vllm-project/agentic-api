@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
+const TENANT: &str = agentic_core::types::tenant::DEFAULT_TENANT_ID;
+
 type Requests = Arc<Mutex<Vec<Value>>>;
 
 const PRIVATE_HISTORY_FIXTURE: &str = "tests/fixtures/multi_agent_private_search_history.json";
@@ -195,7 +197,7 @@ async fn multi_agent_history_holds_the_public_search_pair() {
     .await;
     let (context, responses, _) = durable_context(llm_url).await;
     let response = run(multi_agent_request(&json!("weather?")), &context).await;
-    let stored = responses.get(&response.id).await.expect("stored response");
+    let stored = responses.get(TENANT, &response.id).await.expect("stored response");
     let tree = stored.metadata.multi_agent_tree.expect("multi-agent tree");
     let history = serde_json::to_value(&tree.agents[0].history).expect("history JSON");
     let types: Vec<_> = history

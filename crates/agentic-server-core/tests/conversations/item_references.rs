@@ -13,7 +13,14 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
     let responses = ResponseStore::new(store.pool_arc());
     let original = message_with_id("msg_history", "stored content");
     responses
-        .persist("resp_history", None, vec![original], None, &ResponseMetadata::default())
+        .persist(
+            "default_tenant",
+            "resp_history",
+            None,
+            vec![original],
+            None,
+            &ResponseMetadata::default(),
+        )
         .await
         .unwrap();
     let target = store
@@ -27,8 +34,23 @@ async fn repeated_response_history_public_id_is_refused_across_conversation_batc
         .await
         .unwrap_err();
     assert!(matches!(error, StorageError::ItemConflict));
-    assert!(store.rehydrate(&target.conversation_id).await.unwrap().items.is_empty());
-    assert_eq!(responses.rehydrate("resp_history").await.unwrap().1.len(), 1);
+    assert!(
+        store
+            .rehydrate("default_tenant", &target.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        responses
+            .rehydrate("default_tenant", "resp_history")
+            .await
+            .unwrap()
+            .1
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -39,6 +61,7 @@ async fn response_history_public_ids_are_reused_in_order() {
     let second = message_with_id("msg_second", "second content");
     responses
         .persist(
+            "default_tenant",
             "resp_two_items",
             None,
             vec![first.clone(), second.clone()],
@@ -67,7 +90,11 @@ async fn response_history_public_ids_are_reused_in_order() {
         vec![Some("msg_first"), Some("msg_second")]
     );
     assert_eq!(
-        store.rehydrate(&target.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("default_tenant", &target.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![first.clone(), second.clone()]
     );
     let retrieved = store
@@ -80,11 +107,15 @@ async fn response_history_public_ids_are_reused_in_order() {
         .await
         .unwrap();
     assert_eq!(
-        store.rehydrate(&target.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("default_tenant", &target.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![second.clone()]
     );
     assert_eq!(
-        responses.rehydrate("resp_two_items").await.unwrap().1,
+        responses.rehydrate("default_tenant", "resp_two_items").await.unwrap().1,
         vec![first, second]
     );
 }
@@ -110,7 +141,7 @@ async fn reused_item_preserves_content_and_response_snapshot() {
         .await
         .unwrap();
     assert_eq!(added.len(), 1);
-    let rows = conversation_rows(&store, &target.conversation_id).await;
+    let rows = conversation_rows(&store, "tenant", &target.conversation_id).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].seq, Some(0));
     assert_eq!(
@@ -141,6 +172,7 @@ async fn reused_item_preserves_content_and_response_snapshot() {
     assert!(matches!(error, StorageError::ItemAlreadyInConversation));
     persist_turn(
         &store,
+        "tenant",
         &target.conversation_id,
         "resp_references",
         vec![],
@@ -148,17 +180,24 @@ async fn reused_item_preserves_content_and_response_snapshot() {
     )
     .await
     .unwrap();
-    let before = store.rehydrate(&target.conversation_id).await.unwrap();
+    let before = store.rehydrate("tenant", &target.conversation_id).await.unwrap();
     store
         .delete_item("tenant", &target.conversation_id, "msg_original")
         .await
         .unwrap();
-    assert!(store.rehydrate(&target.conversation_id).await.unwrap().items.is_empty());
+    assert!(
+        store
+            .rehydrate("tenant", &target.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     assert_eq!(
-        store.rehydrate(&source.conversation_id).await.unwrap().items,
+        store.rehydrate("tenant", &source.conversation_id).await.unwrap().items,
         vec![message_with_id("msg_original", "original content")]
     );
-    let snapshot = response_rows(&store, "resp_references").await;
+    let snapshot = response_rows(&store, "tenant", "resp_references").await;
     assert_eq!(snapshot.len(), before.items.len());
     assert!(
         snapshot
@@ -189,7 +228,14 @@ async fn reused_item_cannot_read_another_tenants_content() {
             .await
             .is_err()
     );
-    assert!(store.rehydrate(&target.conversation_id).await.unwrap().items.is_empty());
+    assert!(
+        store
+            .rehydrate("other", &target.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
 }
 
 /// Several stored rows can share one public ID: the original row and every reference to it.
@@ -224,12 +270,24 @@ async fn public_id_matching_many_rows_inserts_one_row() {
         .await
         .unwrap();
     assert_eq!(added.len(), 1);
-    let rows = conversation_rows(&store, &second_target.conversation_id).await;
+    let rows = conversation_rows(&store, "tenant", &second_target.conversation_id).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].public_id, "msg_many");
     assert_eq!(
-        store.rehydrate(&second_target.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("tenant", &second_target.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![message_with_id("msg_many", "original content")]
     );
-    assert_eq!(store.rehydrate(&source.conversation_id).await.unwrap().items.len(), 1);
+    assert_eq!(
+        store
+            .rehydrate("tenant", &source.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }

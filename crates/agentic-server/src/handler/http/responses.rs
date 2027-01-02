@@ -1,3 +1,4 @@
+use axum::Extension;
 use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
@@ -12,12 +13,15 @@ use agentic_core::types::io::DeletedResponse;
 use agentic_core::types::request_response::{CompactRequest, RequestPayload};
 
 use super::super::common::{executor_error_response, read_json, sse_response};
+use super::super::tenant::tenant_for;
 use super::items::{IncludeQuery, ListItemsQuery};
 use crate::app::AppState;
+use crate::auth::AuthenticatedPrincipal;
 
-async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload) -> Response {
+async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPayload, tenant: &str) -> Response {
     let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
     match ExecuteRequest::new(payload, Arc::clone(&state.exec_ctx))
+        .with_tenant(tenant)
         .with_upstream_headers(headers)
         .run_http()
         .await
@@ -46,6 +50,7 @@ async fn execute_responses(state: &AppState, parts: Parts, payload: RequestPaylo
 ))]
 pub async fn responses(State(state): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let tenant = tenant_for(parts.extensions.get());
     let payload: RequestPayload = match read_json(body, state.max_request_body_size).await {
         Ok(payload) => payload,
         Err(response) => return response,
@@ -64,7 +69,7 @@ pub async fn responses(State(state): State<AppState>, req: Request) -> Response 
         "executing HTTP responses request"
     );
 
-    execute_responses(&state, parts, payload).await
+    execute_responses(&state, parts, payload, &tenant).await
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(
@@ -81,12 +86,13 @@ pub async fn responses(State(state): State<AppState>, req: Request) -> Response 
 ))]
 pub async fn compact_response(State(state): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let tenant = tenant_for(parts.extensions.get());
     let request: CompactRequest = match read_json(body, state.max_request_body_size).await {
         Ok(request) => request,
         Err(response) => return response,
     };
     let headers = upstream_request_headers(&parts.headers, &state.proxy_state.config, ProxyAuth::OpenAiBearer);
-    match execute_compaction(request, state.exec_ctx.as_ref(), Some(headers)).await {
+    match execute_compaction(request, state.exec_ctx.as_ref(), Some(headers), &tenant).await {
         Ok(response) => axum::Json(response).into_response(),
         Err(error) => executor_error_response(error),
     }
@@ -117,10 +123,12 @@ fn streamed_retrieval(query: Option<&str>) -> bool {
 ))]
 pub async fn retrieve_response(
     State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
     Path(response_id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    match state.exec_ctx.resp_handler.get_snapshot(&response_id).await {
+    let tenant = tenant_for(principal.as_deref());
+    match state.exec_ctx.resp_handler.get_snapshot(&tenant, &response_id).await {
         Ok(payload) if streamed_retrieval(query.as_deref()) => {
             executor_error_response(BackgroundError::streamed_retrieval(&payload).into())
         }
@@ -145,8 +153,13 @@ pub async fn retrieve_response(
     security(("bearer_auth" = [])),
     tag = "responses",
 ))]
-pub async fn cancel_response(State(state): State<AppState>, Path(response_id): Path<String>) -> Response {
-    match state.exec_ctx.background_jobs().cancel(&response_id).await {
+pub async fn cancel_response(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
+    Path(response_id): Path<String>,
+) -> Response {
+    let tenant = tenant_for(principal.as_deref());
+    match state.exec_ctx.background_jobs().cancel(&tenant, &response_id).await {
         Ok(payload) => axum::Json(payload).into_response(),
         Err(error) => executor_error_response(error),
     }
@@ -168,8 +181,13 @@ pub async fn cancel_response(State(state): State<AppState>, Path(response_id): P
     security(("bearer_auth" = [])),
     tag = "responses",
 ))]
-pub async fn delete_response(State(state): State<AppState>, Path(response_id): Path<String>) -> Response {
-    match state.exec_ctx.resp_handler.delete(&response_id).await {
+pub async fn delete_response(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
+    Path(response_id): Path<String>,
+) -> Response {
+    let tenant = tenant_for(principal.as_deref());
+    match state.exec_ctx.resp_handler.delete(&tenant, &response_id).await {
         Ok(()) => {
             // A job running here stops now; one on another instance stops at its next lease renewal.
             state.exec_ctx.background_jobs().stop_local(&response_id);
@@ -203,6 +221,7 @@ pub async fn delete_response(State(state): State<AppState>, Path(response_id): P
 ))]
 pub async fn list_input_items(
     State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedPrincipal>>,
     Path(response_id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
@@ -210,10 +229,11 @@ pub async fn list_input_items(
         Ok(query) => query,
         Err(error) => return *error,
     };
+    let tenant = tenant_for(principal.as_deref());
     match state
         .exec_ctx
         .resp_handler
-        .list_input_items(&response_id, query.page())
+        .list_input_items(&tenant, &response_id, query.page())
         .await
     {
         Ok(page) => IncludeQuery::from(query.include).response(page),

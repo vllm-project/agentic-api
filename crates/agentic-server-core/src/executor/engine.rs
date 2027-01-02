@@ -452,6 +452,7 @@ mod tests {
             enriched_request: payload,
             new_input_items: Vec::new(),
             response_id: "resp_test".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -512,6 +513,7 @@ mod tests {
             enriched_request: mcp_payload,
             new_input_items: Vec::new(),
             response_id: "resp_mcp".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -529,6 +531,7 @@ mod tests {
             enriched_request: plain_payload,
             new_input_items: Vec::new(),
             response_id: "resp_plain".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -613,6 +616,7 @@ mod tests {
             enriched_request: payload,
             new_input_items: Vec::new(),
             response_id: "resp_discovery".to_owned(),
+            tenant_id: "default_tenant".to_owned(),
             conversation_id: None,
             checkpoint: None,
             continuation: None,
@@ -765,7 +769,7 @@ mod tests {
         };
 
         let (_, history) = response_store
-            .rehydrate(&response.id)
+            .rehydrate("default_tenant", &response.id)
             .await
             .expect("compaction trigger response rehydrates");
         assert_eq!(history.len(), 2);
@@ -871,7 +875,7 @@ mod tests {
         }));
         assert!(
             response_store
-                .get(response_id)
+                .get("default_tenant", response_id)
                 .await
                 .expect_err("oversized terminal response must not be persisted")
                 .is_not_found()

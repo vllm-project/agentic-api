@@ -156,23 +156,26 @@ pub async fn renew(pool: &DbPool, id: &str, owner: &str, lease_expires_at: i64) 
 ///
 /// # Errors
 /// Returns an error if the query fails.
-pub async fn active_lease(pool: &DbPool, id: &str) -> DbResult<Option<i64>> {
+pub async fn active_lease<'e, E>(executor: E, id: &str) -> DbResult<Option<i64>>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Any>,
+{
     sqlx::query_scalar(
         "SELECT background_lease_expires_at FROM responses \
          WHERE id = $1 AND background_status IN ('queued', 'in_progress')",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
 }
 
-/// Up to `limit` active rows whose lease expired before `now`, oldest expiry first.
+/// Up to `limit` active rows whose lease expired before `now`, oldest expiry first, as `(id, tenant_id)`.
 ///
 /// # Errors
 /// Returns an error if the query fails.
-pub async fn expired(pool: &DbPool, now: i64, limit: i64) -> DbResult<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT id FROM responses \
+pub async fn expired(pool: &DbPool, now: i64, limit: i64) -> DbResult<Vec<(String, Option<String>)>> {
+    sqlx::query_as(
+        "SELECT id, tenant_id FROM responses \
          WHERE background_status IN ('queued', 'in_progress') AND background_lease_expires_at < $1 \
          ORDER BY background_lease_expires_at, id LIMIT $2",
     )

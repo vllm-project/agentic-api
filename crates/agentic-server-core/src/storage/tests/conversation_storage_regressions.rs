@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::storage::models::Item;
 use crate::storage::models::{conversation as conversation_model, item as item_model, response as response_model};
 use crate::storage::types::item::encode;
+use crate::types::tenant::DEFAULT_TENANT_ID;
 use agentic_core::executor::{ConversationHandler, ExecutorError};
 use agentic_core::storage::{
     ConversationStore, DbPool, ResponseMetadata, ResponseStore, StoreResult, create_pool_with_schema,
@@ -53,8 +54,8 @@ async fn test_store() -> TestStore {
 }
 
 /// Stored rows of a conversation in sequence order, for checks below the public item API.
-async fn conversation_rows(store: &TestStore, conversation_id: &str) -> Vec<Item> {
-    conversation_model::get_with_items(store.pool(), conversation_id)
+async fn conversation_rows(store: &TestStore, tenant_id: &str, conversation_id: &str) -> Vec<Item> {
+    conversation_model::get_with_items(store.pool(), tenant_id, conversation_id)
         .await
         .unwrap()
         .expect("conversation exists")
@@ -62,8 +63,8 @@ async fn conversation_rows(store: &TestStore, conversation_id: &str) -> Vec<Item
 }
 
 /// Stored history rows of a response in order, for checks below the public item API.
-async fn response_rows(store: &TestStore, response_id: &str) -> Vec<Item> {
-    let response = response_model::get(store.pool(), response_id)
+async fn response_rows(store: &TestStore, tenant_id: &str, response_id: &str) -> Vec<Item> {
+    let response = response_model::get(store.pool(), tenant_id, response_id)
         .await
         .unwrap()
         .expect("response exists");
@@ -101,6 +102,7 @@ async fn regression_response_items_are_visible() {
         .unwrap();
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_review",
         vec![regression_message("from response persistence")],
@@ -108,7 +110,15 @@ async fn regression_response_items_are_visible() {
     )
     .await
     .unwrap();
-    assert_eq!(store.rehydrate(&conv.conversation_id).await.unwrap().items.len(), 1);
+    assert_eq!(
+        store
+            .rehydrate("default_tenant", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     let rows = store
         .list_items("default_tenant", &conv.conversation_id, 100, None, ItemOrder::Asc)
         .await
@@ -127,7 +137,7 @@ async fn regression_delete_preserves_items() {
         )
         .await
         .unwrap();
-    let rows = conversation_rows(&store, &conv.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conv.conversation_id).await;
     store.delete("default_tenant", &conv.conversation_id).await.unwrap();
     assert!(item_row_exists(&store, &rows[0].id).await);
 }
@@ -188,6 +198,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
     // OpenAI stores a turn that ran while an item was deleted after the remaining items.
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_after_deletion",
         vec![regression_message("based on deleted history")],
@@ -195,7 +206,7 @@ async fn regression_turn_after_an_item_deletion_appends() {
     )
     .await
     .unwrap();
-    let snapshot = store.rehydrate(&conv.conversation_id).await.unwrap();
+    let snapshot = store.rehydrate("default_tenant", &conv.conversation_id).await.unwrap();
     assert_eq!(snapshot.items.len(), 2);
     assert_eq!(snapshot.items[1], regression_message("based on deleted history"));
 }
@@ -243,7 +254,7 @@ async fn insert_with_ids(
         .collect::<StoreResult<Vec<_>>>()?;
     let mut tx = pool.begin().await?;
     crate::storage::models::conversation::lock_in_tx(&mut tx, id).await?;
-    item_model::create_in_tx(&mut tx, items, Some(id)).await?;
+    item_model::create_in_tx(&mut tx, items, Some(id), DEFAULT_TENANT_ID).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -258,6 +269,7 @@ async fn deletion_preserves_stored_response_history() {
     let inputs = vec![regression_message("keep response history")];
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_kept",
         inputs.clone(),
@@ -274,9 +286,13 @@ async fn deletion_preserves_stored_response_history() {
         .await
         .unwrap();
     let response_store = ResponseStore::new(store.pool_arc());
-    assert_eq!(response_store.rehydrate("resp_kept").await.unwrap().1, inputs);
+    assert_eq!(
+        response_store.rehydrate("default_tenant", "resp_kept").await.unwrap().1,
+        inputs
+    );
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_kept_two",
         inputs.clone(),
@@ -285,7 +301,14 @@ async fn deletion_preserves_stored_response_history() {
     .await
     .unwrap();
     store.delete("default_tenant", &conv.conversation_id).await.unwrap();
-    assert_eq!(response_store.rehydrate("resp_kept_two").await.unwrap().1, inputs);
+    assert_eq!(
+        response_store
+            .rehydrate("default_tenant", "resp_kept_two")
+            .await
+            .unwrap()
+            .1,
+        inputs
+    );
 }
 
 #[tokio::test]
@@ -300,6 +323,7 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
     let second = regression_message("OK");
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_before_manual",
         vec![first.clone()],
@@ -313,6 +337,7 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
         .unwrap();
     persist_turn(
         &store,
+        "default_tenant",
         &conv.conversation_id,
         "resp_after_manual",
         vec![second.clone()],
@@ -327,15 +352,27 @@ async fn response_checkpoint_preserves_manual_items_after_conversation_deletion(
 
     let response_store = ResponseStore::new(store.pool_arc());
     assert_eq!(
-        response_store.rehydrate("resp_before_manual").await.unwrap().1,
+        response_store
+            .rehydrate("default_tenant", "resp_before_manual")
+            .await
+            .unwrap()
+            .1,
         vec![first.clone()]
     );
     assert_eq!(
-        response_store.rehydrate("resp_after_manual").await.unwrap().1,
+        response_store
+            .rehydrate("default_tenant", "resp_after_manual")
+            .await
+            .unwrap()
+            .1,
         vec![first.clone(), manual, second.clone()]
     );
     assert_eq!(
-        store.rehydrate(&conv.conversation_id).await.unwrap().items,
+        store
+            .rehydrate("default_tenant", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![first, second]
     );
 }
@@ -379,7 +416,15 @@ async fn item_operations_reject_another_tenant_and_another_conversations_cursor(
             .await
             .is_err()
     );
-    assert_eq!(store.rehydrate(&conv.conversation_id).await.unwrap().items.len(), 1);
+    assert_eq!(
+        store
+            .rehydrate("tenant_a", &conv.conversation_id)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -405,7 +450,14 @@ async fn regression_invalid_item_id_rejects_entire_batch_before_writing() {
         .await
         .unwrap_err();
     assert!(matches!(&error, ExecutorError::ClientItem(error) if error.param() == "items[1].id"));
-    assert!(store.rehydrate(&conversation.id).await.unwrap().items.is_empty());
+    assert!(
+        store
+            .rehydrate("default_tenant", &conversation.id)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     let error = handler
         .create("default_tenant", &ConversationMetadata::new(), &[invalid])
         .await
@@ -440,7 +492,7 @@ async fn regression_database_rejects_duplicate_items_and_rolls_back_all_batches(
         .await
         .unwrap_err();
     assert!(matches!(error, StorageError::ItemAlreadyInConversation));
-    let rows = conversation_rows(&store, &conversation.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conversation.conversation_id).await;
     assert_eq!(rows.len(), 1, "failed insertion must leave the history unchanged");
     assert_eq!(rows[0].public_id, "msg_existing");
     assert_eq!(
@@ -455,7 +507,7 @@ async fn regression_database_rejects_duplicate_items_and_rolls_back_all_batches(
         )
         .await
         .unwrap();
-    let rows = conversation_rows(&store, &conversation.conversation_id).await;
+    let rows = conversation_rows(&store, "default_tenant", &conversation.conversation_id).await;
     assert_eq!(rows[1].public_id, "msg_new_0");
     assert_eq!(rows[1].seq, Some(1));
 }
@@ -517,7 +569,10 @@ async fn regression_concurrent_insert_checks_membership_under_the_conversation_l
         panic!("exactly one insert should succeed");
     };
     assert!(matches!(error, StorageError::ItemAlreadyInConversation));
-    let snapshot = store.rehydrate(&conversation.conversation_id).await.unwrap();
+    let snapshot = store
+        .rehydrate("default_tenant", &conversation.conversation_id)
+        .await
+        .unwrap();
     assert_eq!(
         snapshot.items.iter().map(InOutItem::id).collect::<Vec<_>>(),
         created.iter().map(InOutItem::id).collect::<Vec<_>>()
@@ -535,25 +590,42 @@ async fn response_history_keeps_each_occurrence_of_a_public_id() {
     let updated = message_with_id("msg_reused", "updated");
     let metadata = ResponseMetadata::default();
     responses
-        .persist("resp_first", None, vec![original.clone()], None, &metadata)
+        .persist(
+            "default_tenant",
+            "resp_first",
+            None,
+            vec![original.clone()],
+            None,
+            &metadata,
+        )
         .await
         .unwrap();
 
     let replay = vec![original.clone(), updated.clone(), original.clone()];
     responses
-        .persist("resp_replay", None, replay.clone(), None, &metadata)
+        .persist("default_tenant", "resp_replay", None, replay.clone(), None, &metadata)
         .await
         .unwrap();
-    assert_eq!(responses.rehydrate("resp_replay").await.unwrap().1, replay);
     assert_eq!(
-        responses.rehydrate("resp_first").await.unwrap().1,
+        responses.rehydrate("default_tenant", "resp_replay").await.unwrap().1,
+        replay
+    );
+    assert_eq!(
+        responses.rehydrate("default_tenant", "resp_first").await.unwrap().1,
         vec![original.clone()]
     );
 
     responses
         .persist(
+            "default_tenant",
             "resp_next",
-            Some(&responses.get("resp_replay").await.expect("parent").into()),
+            Some(
+                &responses
+                    .get("default_tenant", "resp_replay")
+                    .await
+                    .expect("parent")
+                    .into(),
+            ),
             vec![updated.clone()],
             None,
             &metadata,
@@ -562,8 +634,11 @@ async fn response_history_keeps_each_occurrence_of_a_public_id() {
         .unwrap();
     let mut expected = replay;
     expected.push(updated);
-    assert_eq!(responses.rehydrate("resp_next").await.unwrap().1, expected);
-    let rows = response_rows(&store, "resp_next").await;
+    assert_eq!(
+        responses.rehydrate("default_tenant", "resp_next").await.unwrap().1,
+        expected
+    );
+    let rows = response_rows(&store, "default_tenant", "resp_next").await;
     assert_eq!(
         rows.iter()
             .map(|row| &row.id)
@@ -590,6 +665,7 @@ async fn response_history_does_not_reuse_another_tenants_item() {
     let supplied = message_with_id("msg_shared", "supplied content");
     responses
         .persist(
+            "default_tenant",
             "resp_shared",
             None,
             vec![supplied.clone()],
@@ -598,12 +674,19 @@ async fn response_history_does_not_reuse_another_tenants_item() {
         )
         .await
         .unwrap();
-    assert_eq!(responses.rehydrate("resp_shared").await.unwrap().1, vec![supplied]);
     assert_eq!(
-        store.rehydrate(&conversation.conversation_id).await.unwrap().items,
+        responses.rehydrate("default_tenant", "resp_shared").await.unwrap().1,
+        vec![supplied]
+    );
+    assert_eq!(
+        store
+            .rehydrate("other_tenant", &conversation.conversation_id)
+            .await
+            .unwrap()
+            .items,
         vec![original]
     );
-    let rows = response_rows(&store, "resp_shared").await;
+    let rows = response_rows(&store, "default_tenant", "resp_shared").await;
     assert_eq!(rows[0].public_id, "msg_shared");
     assert_eq!(rows[0].tenant_id.as_deref(), Some("default_tenant"));
 }
@@ -618,13 +701,16 @@ async fn response_history_batches_keep_order_and_roll_back_together() {
         .collect();
     let metadata = ResponseMetadata::default();
     responses
-        .persist("resp_batches", None, items.clone(), None, &metadata)
+        .persist("default_tenant", "resp_batches", None, items.clone(), None, &metadata)
         .await
         .unwrap();
-    assert_eq!(responses.rehydrate("resp_batches").await.unwrap().1, items);
+    assert_eq!(
+        responses.rehydrate("default_tenant", "resp_batches").await.unwrap().1,
+        items
+    );
 
     let error = responses
-        .persist("resp_batches", None, items, None, &metadata)
+        .persist("default_tenant", "resp_batches", None, items, None, &metadata)
         .await
         .unwrap_err();
     assert!(error.is_unique_violation());

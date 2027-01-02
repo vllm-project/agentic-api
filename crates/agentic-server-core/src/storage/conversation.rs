@@ -68,25 +68,25 @@ impl ConversationStore {
         let id = uuid7_str("conv_");
         let mut tx = self.pool()?.begin().await?;
         let row = conversation::create_in_tx(&mut tx, &id, Some(tenant_id), Some(&metadata)).await?;
-        item::create_in_tx(&mut tx, items, Some(&id)).await?;
+        item::create_in_tx(&mut tx, items, Some(&id), tenant_id).await?;
         tx.commit().await?;
         row.try_into()
     }
 
-    /// Rehydrates a conversation: its items and the checkpoint a turn continues (the latest turn's metadata and the
-    /// history rows).
+    /// Rehydrates a tenant-owned conversation: its items and the checkpoint a turn continues (the latest turn's
+    /// metadata and the history rows).
     ///
     /// # Errors
     ///
-    /// Returns an error if the conversation does not exist, a stored item is invalid or missing its sequence number,
-    /// the turn's metadata is missing or invalid, or the database query fails.
-    pub async fn rehydrate(&self, conversation_id: &str) -> StoreResult<ConversationSnapshot> {
+    /// Returns an error if the conversation does not exist or belongs to another tenant, a stored item is invalid or
+    /// missing its sequence number, the turn's metadata is missing or invalid, or the database query fails.
+    pub async fn rehydrate(&self, tenant_id: &str, conversation_id: &str) -> StoreResult<ConversationSnapshot> {
         let pool = self.pool()?;
         let Some(ConversationHistory {
             latest_response_id,
             latest_turn,
             items: rows,
-        }) = conversation::get_with_items(pool, conversation_id).await?
+        }) = conversation::get_with_items(pool, tenant_id, conversation_id).await?
         else {
             return Err(StorageError::ConversationNotFound {
                 id: conversation_id.to_owned(),
@@ -129,8 +129,13 @@ impl ConversationStore {
     ///
     /// Returns [`StorageError::ConversationConflict`] if the checkpoint requires the latest turn and another turn was
     /// stored since, and [`StorageError`] if the conversation was not found or a database operation fails.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a conversation turn write needs its tenant, target, checkpoint, response, items, snapshot, and metadata"
+    )]
     pub async fn persist(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         response_id: &str,
@@ -145,7 +150,7 @@ impl ConversationStore {
             metadata,
             claim: None,
         };
-        self.insert(conversation_id, checkpoint, turn).await
+        self.insert(tenant_id, conversation_id, checkpoint, turn).await
     }
 
     /// [`Self::persist`] for a background turn stored as `queued` before it runs. The response keeps the request's
@@ -156,6 +161,7 @@ impl ConversationStore {
     /// As [`Self::persist`].
     pub(crate) async fn enqueue_background(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         turn: QueuedTurn<'_>,
@@ -167,11 +173,12 @@ impl ConversationStore {
             metadata: turn.metadata,
             claim: Some(turn.claim),
         };
-        self.insert(conversation_id, checkpoint, turn).await
+        self.insert(tenant_id, conversation_id, checkpoint, turn).await
     }
 
     async fn insert(
         &self,
+        tenant_id: &str,
         conversation_id: &str,
         checkpoint: &ResponseCheckpoint,
         turn: TurnWrite<'_>,
@@ -189,9 +196,7 @@ impl ConversationStore {
         let metadata_json = String::try_from(metadata)?;
 
         let mut tx = pool.begin().await?;
-        let conversation = conversation::lock_in_tx(&mut tx, conversation_id)
-            .await
-            .map_err(|error| conversation_error(error, conversation_id))?;
+        let conversation = lock_owned(&mut tx, tenant_id, conversation_id).await?;
         if checkpoint.requires_latest && conversation.latest_response_id != checkpoint.response_id {
             return Err(StorageError::ConversationConflict {
                 conversation_id: conversation_id.to_owned(),
@@ -200,21 +205,25 @@ impl ConversationStore {
         // The response keeps the history the turn continued, as OpenAI does: items added to or removed from the
         // conversation while the turn ran are not part of it.
         let mut history_item_ids = checkpoint.history_item_ids.clone();
+        // The turn's items and response belong to the conversation's tenant, so tenant-scoped reads find them.
         // A queued background turn's items join the conversation when it finishes.
         let joins = claim.is_none().then_some(conversation_id);
-        let created = item::create_in_tx(&mut tx, new_items, joins).await?;
+        let created = item::create_in_tx(&mut tx, new_items, joins, tenant_id).await?;
         history_item_ids.extend(created.into_iter().map(|row| row.id));
         let history_item_ids_json = encode_history(&history_item_ids)?;
 
         response::create_in_tx(
             &mut tx,
-            response_id,
-            Some(conversation_id),
-            // A conversation turn never continues a previous response.
-            None,
-            Some(&history_item_ids_json),
-            snapshot_json.as_deref(),
-            Some(&metadata_json),
+            response::NewResponse {
+                id: response_id,
+                tenant_id,
+                conversation_id: Some(conversation_id),
+                // A conversation turn never continues a previous response.
+                previous_response_id: None,
+                history_item_ids: Some(&history_item_ids_json),
+                snapshot: snapshot_json.as_deref(),
+                metadata: Some(&metadata_json),
+            },
         )
         .await?;
         match claim {
@@ -276,7 +285,7 @@ impl ConversationStore {
         tenant_id: &str,
         ids: &[String],
     ) -> StoreResult<HashMap<String, InOutItem>> {
-        item::get_tenant_items_by_public_id(self.pool()?, tenant_id, ids)
+        item::get_items_by_public_id(self.pool()?, tenant_id, ids)
             .await?
             .iter()
             .map(|row| Ok((row.public_id.clone(), decode_public(row)?)))
@@ -292,7 +301,7 @@ impl ConversationStore {
 
         let mut tx = self.pool()?.begin().await?;
         lock_owned(&mut tx, tenant_id, id).await?;
-        let rows = item::create_in_tx(&mut tx, items, Some(id)).await?;
+        let rows = item::create_in_tx(&mut tx, items, Some(id), tenant_id).await?;
         tx.commit().await?;
         rows.iter().map(decode_public).collect()
     }
